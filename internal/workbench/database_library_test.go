@@ -17,6 +17,7 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
 )
@@ -334,8 +335,9 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
 		profile := databaseProfile{ID: "database_layout", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
-		state.recordDatabaseHistory(profile.ID, profile.Kind, "SHOW TABLES", true, time.Now())
-		state.saveDatabaseFavorite(profile.ID, profile.Kind, "Tables", "SHOW TABLES")
+		state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT * FROM a_very_long_table_name WHERE status = 'pending' ORDER BY created_at DESC", true, time.Now())
+		state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT another_very_long_column_name FROM a_very_long_table_name WHERE created_at > '2026-01-01'", true, time.Now().Add(-time.Minute))
+		state.saveDatabaseFavorite(profile.ID, profile.Kind, "A very long saved query name that must stay inside its control", "SHOW TABLES")
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"users"}}}}
 		w := &databaseWindow{owner: state, profile: profile, client: client, ctx: ctx, cancel: cancel, schemaMode: true, schemaKind: "mysql-tables"}
@@ -358,6 +360,21 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
 			t.Fatal(err)
 		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("database window layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+		w.confirmQuery = true
+		w.pendingQuery = "EVAL " + strconv.Quote(strings.Repeat("redis.call('SET', KEYS[1], ARGV[1]); ", 40)) + " 1 " + strconv.Quote(strings.Repeat("key", 40))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("long confirmation layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+		w.act(hitDatabaseWindowCancel)
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}

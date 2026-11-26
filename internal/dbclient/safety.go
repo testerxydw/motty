@@ -49,7 +49,7 @@ func redisCommandNeedsConfirmation(statement string) bool {
 var mysqlConfirmationKeywords = [...]string{
 	"INSERT", "UPDATE", "DELETE", "REPLACE", "DROP", "ALTER", "CREATE", "TRUNCATE", "RENAME",
 	"GRANT", "REVOKE", "LOAD", "CALL", "DO", "SET", "HANDLER", "LOCK", "UNLOCK", "OPTIMIZE",
-	"REPAIR", "ANALYZE", "INSTALL", "UNINSTALL", "RESET", "FLUSH", "EXECUTABLE_COMMENT", "UNTERMINATED_SQL",
+	"REPAIR", "ANALYZE", "INSTALL", "UNINSTALL", "RESET", "FLUSH", "EXECUTABLE_COMMENT", "UNTERMINATED_SQL", "AMBIGUOUS_SQL",
 	"INTO OUTFILE", "INTO DUMPFILE", "FOR UPDATE", "FOR SHARE", "LOCK IN SHARE MODE",
 }
 
@@ -69,9 +69,12 @@ func mysqlSQLKeywords(statement string) string {
 	for pos := 0; pos < len(statement); {
 		switch {
 		case statement[pos] == '\'' || statement[pos] == '"' || statement[pos] == '`':
-			next, ok := skipMySQLQuoted(statement, pos)
+			next, ok, ambiguous := skipMySQLQuoted(statement, pos)
 			if !ok {
 				return " UNTERMINATED_SQL "
+			}
+			if ambiguous {
+				return " AMBIGUOUS_SQL "
 			}
 			result.WriteByte(' ')
 			pos = next

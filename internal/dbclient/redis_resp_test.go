@@ -253,8 +253,38 @@ func TestFormatRedisResultDefensiveLimit(t *testing.T) {
 
 func TestFormatRedisScanKeepsCursorAndBoundsKeys(t *testing.T) {
 	t.Parallel()
+	for _, test := range []struct {
+		name  string
+		reply string
+	}{
+		{name: "RESP2", reply: "*3\r\n$2\r\n42\r\n$3\r\none\r\n$3\r\ntwo\r\n"},
+		{name: "RESP3", reply: "*2\r\n$2\r\n42\r\n*2\r\n$3\r\none\r\n$3\r\ntwo\r\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			parser := newRedisReplyParser()
+			if _, err := parser.Write([]byte(test.reply)); err != nil {
+				t.Fatal(err)
+			}
+			value, truncated, err := parser.result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := formatRedisScan(value)
+			want := Result{Columns: []string{"Cursor", "Key"}, Cursor: "42", Rows: [][]string{{"42", "one"}, {"42", "two"}}}
+			if truncated || !reflect.DeepEqual(result, want) {
+				t.Fatalf("scan = %#v, want %#v", result, want)
+			}
+		})
+	}
+
 	parser := newRedisReplyParser()
-	if _, err := parser.Write([]byte("*3\r\n$2\r\n42\r\n$3\r\none\r\n$3\r\ntwo\r\n")); err != nil {
+	var reply strings.Builder
+	reply.WriteString("*1002\r\n$1\r\n0\r\n")
+	for i := 0; i < 1001; i++ {
+		reply.WriteString("$1\r\nx\r\n")
+	}
+	if _, err := parser.Write([]byte(reply.String())); err != nil {
 		t.Fatal(err)
 	}
 	value, truncated, err := parser.result()
@@ -262,14 +292,14 @@ func TestFormatRedisScanKeepsCursorAndBoundsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := formatRedisScan(value)
-	want := Result{Columns: []string{"Cursor", "Key"}, Cursor: "42", Rows: [][]string{{"42", "one"}, {"42", "two"}}}
-	if truncated || !reflect.DeepEqual(result, want) {
-		t.Fatalf("scan = %#v, want %#v", result, want)
+	result.Truncated = result.Truncated || truncated
+	if result.Cursor != "0" || len(result.Rows) != maxRedisRows-1 || !result.Truncated {
+		t.Fatalf("bounded scan cursor=%q rows=%d truncated=%v", result.Cursor, len(result.Rows), result.Truncated)
 	}
 
 	parser = newRedisReplyParser()
-	var reply strings.Builder
-	reply.WriteString("*1002\r\n$1\r\n0\r\n")
+	reply.Reset()
+	reply.WriteString("*2\r\n$1\r\n0\r\n*1001\r\n")
 	for i := 0; i < 1001; i++ {
 		reply.WriteString("$1\r\nx\r\n")
 	}
@@ -282,7 +312,7 @@ func TestFormatRedisScanKeepsCursorAndBoundsKeys(t *testing.T) {
 	}
 	result = formatRedisScan(value)
 	result.Truncated = result.Truncated || truncated
-	if result.Cursor != "0" || len(result.Rows) != maxRedisRows-1 || !result.Truncated {
-		t.Fatalf("bounded scan cursor=%q rows=%d truncated=%v", result.Cursor, len(result.Rows), result.Truncated)
+	if result.Cursor != "0" || len(result.Rows) != maxRedisRows || !result.Truncated {
+		t.Fatalf("bounded RESP3 scan cursor=%q rows=%d truncated=%v", result.Cursor, len(result.Rows), result.Truncated)
 	}
 }

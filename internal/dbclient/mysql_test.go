@@ -345,6 +345,77 @@ func TestMySQLCancellationDiscardsConnection(t *testing.T) {
 	}
 }
 
+func TestMySQLCancellationInterruptsCommandQueueWait(t *testing.T) {
+	blocked := make(chan struct{})
+	conn := startFakeMySQL(t, fakeMySQLReply{}, []fakeMySQLStep{{
+		query: "SELECT n FROM items",
+		reply: fakeMySQLReply{
+			columns: []fakeMySQLColumn{{name: "n", typ: 0x08}},
+			rows:    [][]fakeMySQLValue{{mysqlBulk("1")}},
+			blockAt: 0,
+			blocked: blocked,
+		},
+	}})
+	client, err := Connect(context.Background(), Config{
+		Kind:    MySQL,
+		Timeout: 3 * time.Second,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return conn, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := client.Query(firstCtx, "SELECT n FROM items", 1)
+		firstDone <- err
+	}()
+	select {
+	case <-blocked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fake server did not receive the blocking query")
+	}
+
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	secondStarted := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		close(secondStarted)
+		_, err := client.Query(secondCtx, "SELECT 1", 1)
+		secondDone <- err
+	}()
+	<-secondStarted
+	cancelSecond()
+	select {
+	case err := <-secondDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued Query error = %v; want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled queued MySQL Query waited for the active command")
+	}
+	select {
+	case err := <-firstDone:
+		t.Fatalf("active Query returned while its server reply was blocked: %v", err)
+	default:
+	}
+	cancelFirst()
+	select {
+	case err := <-firstDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("active Query error = %v; want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("active MySQL Query did not stop after cancellation")
+	}
+}
+
 func TestMySQLDefaultRowLimit(t *testing.T) {
 	statement := "SELECT n FROM items"
 	rows := make([][]fakeMySQLValue, 1001)
@@ -417,6 +488,25 @@ func TestReadMySQLRowsScansAtMostLimitPlusOne(t *testing.T) {
 	}
 	if exact.scanCalls != 2 || result.Truncated {
 		t.Fatalf("exact limit scanned %d rows, result = %#v", exact.scanCalls, result)
+	}
+}
+
+func TestReadMySQLRowsCapsPositiveLimitForNullRows(t *testing.T) {
+	t.Parallel()
+	values := make([][]any, maxMySQLRows+1)
+	for i := range values {
+		values[i] = []any{nil}
+	}
+	rows := &boundedMySQLRows{values: values}
+	result, err := readMySQLRows(rows, maxMySQLRows+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != maxMySQLRows || !result.Truncated || result.ValueTruncated {
+		t.Fatalf("row-cap result: rows=%d truncated=%v valueTruncated=%v", len(result.Rows), result.Truncated, result.ValueTruncated)
+	}
+	if rows.index != maxMySQLRows+1 {
+		t.Fatalf("scanned %d rows; want limit plus one look-ahead", rows.index)
 	}
 }
 

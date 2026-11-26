@@ -23,7 +23,9 @@ const (
 	// Redis selects the Redis protocol.
 	Redis Kind = "redis"
 
-	defaultTimeout = 15 * time.Second
+	defaultTimeout  = 15 * time.Second
+	defaultRowLimit = 1000
+	maxMySQLRows    = 10000
 )
 
 var errClientClosed = errors.New("dbclient: client is closed")
@@ -62,17 +64,19 @@ type Result struct {
 
 // Client owns either a MySQL or Redis client.
 type Client struct {
-	kind       Kind
-	mysql      *sql.DB
-	mysqlConn  *sql.Conn
-	redis      *redis.Client
-	redisConns *redisConnectionTracker
-	tlsConfig  string
-	dialConfig string
-	timeout    time.Duration
-	closeOnce  sync.Once
-	commandMu  sync.Mutex
-	closeErr   error
+	kind        Kind
+	mysql       *sql.DB
+	mysqlConn   *sql.Conn
+	redis       *redis.Client
+	redisConns  *redisConnectionTracker
+	tlsConfig   string
+	dialConfig  string
+	timeout     time.Duration
+	closeOnce   sync.Once
+	commandInit sync.Once
+	commandGate chan struct{}
+	closed      chan struct{}
+	closeErr    error
 }
 
 // Connect opens a connection and verifies it with Ping.
@@ -97,8 +101,10 @@ func (c *Client) Close() error {
 		return nil
 	}
 	c.closeOnce.Do(func() {
-		c.commandMu.Lock()
-		defer c.commandMu.Unlock()
+		c.initCommands()
+		close(c.closed)
+		<-c.commandGate
+		defer func() { c.commandGate <- struct{}{} }()
 		switch {
 		case c.mysql != nil:
 			if c.mysqlConn != nil {
@@ -181,9 +187,52 @@ func normalizeConfig(cfg Config) Config {
 
 func normalizeLimit(limit int) int {
 	if limit <= 0 {
-		return 1000
+		return defaultRowLimit
 	}
-	return limit
+	return min(limit, maxMySQLRows)
+}
+
+func (c *Client) initCommands() {
+	c.commandInit.Do(func() {
+		c.commandGate = make(chan struct{}, 1)
+		c.commandGate <- struct{}{}
+		c.closed = make(chan struct{})
+	})
+}
+
+func (c *Client) beginCommand(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	ctx, cancel, err := c.commandContext(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	c.initCommands()
+	select {
+	case <-c.commandGate:
+	case <-ctx.Done():
+		cancel()
+		return nil, nil, ctx.Err()
+	case <-c.closed:
+		cancel()
+		return nil, nil, errClientClosed
+	}
+	select {
+	case <-c.closed:
+		c.commandGate <- struct{}{}
+		cancel()
+		return nil, nil, errClientClosed
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		c.commandGate <- struct{}{}
+		cancel()
+		return nil, nil, err
+	}
+	return ctx, cancel, nil
+}
+
+func (c *Client) endCommand(cancel context.CancelFunc) {
+	cancel()
+	c.commandGate <- struct{}{}
 }
 
 func (c *Client) commandContext(ctx context.Context) (context.Context, context.CancelFunc, error) {

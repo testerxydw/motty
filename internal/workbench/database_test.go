@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -54,6 +55,34 @@ func TestDatabaseProfileDialogEnablesEditableFields(t *testing.T) {
 	if !state.databaseForm.serverField.Disabled {
 		t.Fatal("TLS server name should stay disabled until TLS is enabled")
 	}
+}
+
+func TestDatabaseChoiceSnippetsAreBoundedAndMarkTruncation(t *testing.T) {
+	if got := databaseChoiceSnippet("short", 10); got != "short" {
+		t.Fatalf("short snippet = %q", got)
+	}
+	if got := databaseChoiceSnippet("abcdefghijklmnop", 10); got != "abcdefghij…" {
+		t.Fatalf("truncated snippet = %q", got)
+	}
+	if got := databaseChoiceSnippet("你好世界你好世界", 5); !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("Unicode snippet is invalid or unmarked: %q", got)
+	}
+}
+
+func TestDatabaseConnectionErrorIsVisibleInDangerColor(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w := &databaseWindow{owner: state, connectError: "dial tcp 127.0.0.1:3306: connection refused"}
+	var canvas gfx.Canvas
+	w.paint(&canvas, gfx.Size{Width: databaseWindowMinWidth, Height: databaseWindowMinHeight})
+	for _, painted := range canvas.Texts() {
+		if painted.Value == w.connectError {
+			if painted.Style.Color != state.pal.danger {
+				t.Fatalf("connection error color = %+v, want danger %+v", painted.Style.Color, state.pal.danger)
+			}
+			return
+		}
+	}
+	t.Fatal("connection error detail was not painted")
 }
 
 func TestDatabaseProfileUsesVaultAndSurvivesRestart(t *testing.T) {

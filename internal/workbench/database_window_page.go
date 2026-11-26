@@ -18,6 +18,14 @@ func (w *databaseWindow) resultNotice() string {
 	return w.result.Notice
 }
 
+func databaseChoiceSnippet(value string, limit int) string {
+	value = cleanSnippetText(value, limit+1)
+	if len(value) > limit {
+		return cleanSnippetText(value, limit) + "…"
+	}
+	return value
+}
+
 func (w *databaseWindow) declareWindow(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
@@ -111,18 +119,18 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 					ids[index] = entry.ID
 				}
 				status := m.HistoryOK
-				if ui.Choice(c, &w.historyChoice, ids, func(id string) string {
+				if ui.Select(c, &w.historyChoice, ids, func(id string) string {
 					for _, entry := range history {
 						if entry.ID == id {
 							status = m.HistoryOK
 							if !entry.Succeeded {
 								status = m.HistoryFail
 							}
-							return status + " · " + entry.At.Format("01-02 15:04") + " · " + cleanSnippetText(entry.Statement, 50)
+							return status + " · " + entry.At.Format("01-02 15:04") + " · " + databaseChoiceSnippet(entry.Statement, 20)
 						}
 					}
 					return ""
-				}).Width(230).Shrink(1).FillHeight().Changed() {
+				}).Width(300).Shrink(1).FillHeight().Changed() {
 					if entry, ok := w.selectedHistory(); ok {
 						w.setQuery(entry.Statement)
 					}
@@ -140,10 +148,10 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 				for index, entry := range favorites {
 					ids[index] = entry.ID
 				}
-				if ui.Choice(c, &w.favoriteChoice, ids, func(id string) string {
+				if ui.Select(c, &w.favoriteChoice, ids, func(id string) string {
 					for _, entry := range favorites {
 						if entry.ID == id {
-							return cleanSnippetText(entry.Name, 35)
+							return databaseChoiceSnippet(entry.Name, 22)
 						}
 					}
 					return ""
@@ -218,7 +226,11 @@ func (w *databaseWindow) declareResult(c ui.C) {
 				message = w.resultNotice()
 			}
 			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(pal.muted).LineHeight(22).Pad(12)
+				tint := pal.muted
+				if w.connectError != "" || w.actionError != "" || w.resultError != "" {
+					tint = pal.danger
+				}
+				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(22).Pad(12)
 			})
 			return
 		}
@@ -276,7 +288,7 @@ func (w *databaseWindow) declareDestructiveDialog(c ui.C) {
 			ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
 			ui.Container(c).FillWidth().MaxHeight(120).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
 				ui.Scroll(c).Fill().Children(func() {
-					ui.Text(c, w.pendingQuery).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Pad(10)
+					ui.Paragraph(c, w.pendingQuery, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18).Pad(10)
 				})
 			})
 		})

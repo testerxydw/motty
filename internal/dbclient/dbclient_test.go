@@ -44,6 +44,8 @@ func TestNormalizeLimit(t *testing.T) {
 		{limit: 1, want: 1},
 		{limit: 1000, want: 1000},
 		{limit: 2500, want: 2500},
+		{limit: maxMySQLRows, want: maxMySQLRows},
+		{limit: maxMySQLRows + 1, want: maxMySQLRows},
 	} {
 		if got := normalizeLimit(test.limit); got != test.want {
 			t.Errorf("normalizeLimit(%d) = %d; want %d", test.limit, got, test.want)
@@ -154,6 +156,57 @@ func TestClientNilAndCommandContext(t *testing.T) {
 	defer commandCancel()
 	if !errors.Is(commandCtx.Err(), context.Canceled) {
 		t.Fatalf("commandContext error = %v; want context.Canceled", commandCtx.Err())
+	}
+}
+
+func TestClientCommandGateCancellationAndClose(t *testing.T) {
+	client := &Client{timeout: time.Second}
+	_, activeCancel, err := client.beginCommand(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	queuedCtx, cancelQueued := context.WithCancel(context.Background())
+	queuedDone := make(chan error, 1)
+	go func() {
+		_, _, err := client.beginCommand(queuedCtx)
+		queuedDone <- err
+	}()
+	cancelQueued()
+	select {
+	case err := <-queuedDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued command error = %v; want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled command remained queued")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- client.Close() }()
+	<-client.closed
+	lateDone := make(chan error, 1)
+	go func() {
+		_, _, err := client.beginCommand(context.Background())
+		lateDone <- err
+	}()
+	select {
+	case err := <-lateDone:
+		if !errors.Is(err, errClientClosed) {
+			t.Fatalf("command after Close error = %v; want errClientClosed", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("command after Close remained queued")
+	}
+
+	client.endCommand(activeCancel)
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not finish after the active command")
 	}
 }
 

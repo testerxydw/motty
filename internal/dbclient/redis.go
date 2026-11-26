@@ -106,8 +106,12 @@ func (c *Client) redisCommand(ctx context.Context, statement string, exec bool) 
 	if c == nil || c.redis == nil || c.kind != Redis {
 		return Result{}, errClientClosed
 	}
-	c.commandMu.Lock()
-	defer c.commandMu.Unlock()
+	interruptible := contextNeedsInterrupt(ctx)
+	ctx, cancel, err := c.beginCommand(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer c.endCommand(cancel)
 	tokens, err := tokenize(statement)
 	if err != nil {
 		return Result{}, err
@@ -115,12 +119,6 @@ func (c *Client) redisCommand(ctx context.Context, statement string, exec bool) 
 	if len(tokens) == 0 {
 		return Result{}, errors.New("dbclient: empty Redis command")
 	}
-	interruptible := contextNeedsInterrupt(ctx)
-	ctx, cancel, err := c.commandContext(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	defer cancel()
 
 	args := make([]any, len(tokens))
 	for i, token := range tokens {

@@ -173,16 +173,14 @@ func (c *Client) queryMySQL(ctx context.Context, statement string, limit int) (R
 	if c == nil || c.mysql == nil || c.kind != MySQL {
 		return Result{}, errClientClosed
 	}
-	c.commandMu.Lock()
-	defer c.commandMu.Unlock()
-	if strings.TrimSpace(statement) == "" {
-		return Result{}, errors.New("dbclient: empty MySQL statement")
-	}
-	ctx, cancel, err := c.commandContext(ctx)
+	ctx, cancel, err := c.beginCommand(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	defer cancel()
+	defer c.endCommand(cancel)
+	if strings.TrimSpace(statement) == "" {
+		return Result{}, errors.New("dbclient: empty MySQL statement")
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -190,7 +188,6 @@ func (c *Client) queryMySQL(ctx context.Context, statement string, limit int) (R
 		return Result{}, fmt.Errorf("dbclient: reserve MySQL connection: %w", err)
 	}
 
-	limit = normalizeLimit(limit)
 	rows, err := c.mysqlConn.QueryContext(ctx, statement)
 	if err != nil {
 		queryErr := fmt.Errorf("dbclient: MySQL query: %w", err)
@@ -229,6 +226,7 @@ type mysqlRows interface {
 }
 
 func readMySQLRows(rows mysqlRows, limit int) (Result, error) {
+	limit = normalizeLimit(limit)
 	columns, err := rows.Columns()
 	if err != nil {
 		return Result{}, fmt.Errorf("dbclient: MySQL columns: %w", err)
@@ -323,16 +321,14 @@ func (c *Client) execMySQL(ctx context.Context, statement string, args ...any) (
 	if c == nil || c.mysql == nil || c.kind != MySQL {
 		return Result{}, errClientClosed
 	}
-	c.commandMu.Lock()
-	defer c.commandMu.Unlock()
-	if strings.TrimSpace(statement) == "" {
-		return Result{}, errors.New("dbclient: empty MySQL statement")
-	}
-	ctx, cancel, err := c.commandContext(ctx)
+	ctx, cancel, err := c.beginCommand(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	defer cancel()
+	defer c.endCommand(cancel)
+	if strings.TrimSpace(statement) == "" {
+		return Result{}, errors.New("dbclient: empty MySQL statement")
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -385,8 +381,8 @@ func mysqlWithSelect(statement string) bool {
 		}
 		switch statement[pos] {
 		case '\'', '"', '`':
-			next, ok := skipMySQLQuoted(statement, pos)
-			if !ok {
+			next, ok, ambiguous := skipMySQLQuoted(statement, pos)
+			if !ok || ambiguous {
 				return false
 			}
 			pos = next
@@ -495,11 +491,16 @@ func skipMySQLSpaceAndComments(statement string, pos int) int {
 	return pos
 }
 
-func skipMySQLQuoted(statement string, pos int) (int, bool) {
+func skipMySQLQuoted(statement string, pos int) (int, bool, bool) {
 	quote := statement[pos]
 	pos++
+	ambiguous := false
 	for pos < len(statement) {
 		if statement[pos] == '\\' && quote != '`' {
+			// The session sql_mode determines whether this quote is escaped or closes the literal.
+			if pos+1 < len(statement) && statement[pos+1] == quote {
+				ambiguous = true
+			}
 			pos += 2
 			continue
 		}
@@ -508,11 +509,11 @@ func skipMySQLQuoted(statement string, pos int) (int, bool) {
 				pos += 2
 				continue
 			}
-			return pos + 1, true
+			return pos + 1, true, ambiguous
 		}
 		pos++
 	}
-	return pos, false
+	return pos, false, ambiguous
 }
 
 func formatMySQLValue(value any) string {

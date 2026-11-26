@@ -444,7 +444,12 @@ func formatRedisScan(value *redisReplyValue) Result {
 	}
 	result.Cursor = formatRedisReplyKey(value.array[0])
 	result.Truncated = value.truncated
-	for index, item := range value.array[1:] {
+	keys := value.array[1:]
+	if len(value.array) == 2 && (value.array[1].kind == '*' || value.array[1].kind == '~' || value.array[1].kind == '>') {
+		keys = value.array[1].array
+		result.Truncated = result.Truncated || value.array[1].truncated
+	}
+	for index, item := range keys {
 		if index == maxRedisRows {
 			result.Truncated = true
 			break
