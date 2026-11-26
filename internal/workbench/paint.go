@@ -134,6 +134,7 @@ const (
 	iconSFTPUploadDirectory
 	iconSFTPNewFile
 	iconSFTPNewDirectory
+	iconDatabase
 )
 
 // terminalPage reports whether the window shows the panes of a workspace rather
@@ -151,7 +152,7 @@ func (state *State) paintsHostsPage() bool {
 		return false
 	}
 	switch state.activeSection {
-	case sectionWorkspaces, sectionDashboard, sectionKeys, sectionForwards, sectionProxies,
+	case sectionWorkspaces, sectionDatabases, sectionDashboard, sectionKeys, sectionForwards, sectionProxies,
 		sectionSettings, sectionKnownHosts, sectionNotes, sectionSnippets, sectionSessionLogs, sectionDebug:
 		return false
 	}
@@ -2903,6 +2904,7 @@ var lucideIcons = [...]gfx.Icon{
 	iconSFTPUploadDirectory: icons.SftpUploadFolder,
 	iconSFTPNewFile:         icons.SftpNewFile,
 	iconSFTPNewDirectory:    icons.SftpNewFolder,
+	iconDatabase:            icons.MitDatabase,
 }
 
 func paintIcon(canvas *gfx.Canvas, kind uint8, bounds gfx.Rect, foreground gfx.Color) {
@@ -3015,6 +3017,10 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareUpdateProgress(c)
 	case modalProxyProfile:
 		state.declareProxyProfileDialog(c)
+	case modalDatabaseProfile:
+		state.declareDatabaseProfileDialog(c)
+	case modalDeleteDatabase:
+		state.declareDatabaseDeleteDialog(c)
 	case modalNewHost:
 		state.declareHostDialog(c)
 	case modalTerminalInput:

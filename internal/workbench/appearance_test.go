@@ -35,6 +35,12 @@ func (system *fakeSystem) switchTo(look app.Appearance) {
 	system.changed()
 }
 
+func openAppearanceSettings(t testing.TB, state *State) {
+	t.Helper()
+	state.Click(hitSettings)
+	state.Click(hitSettingsCategoryList.At(int(settingsAppearance)))
+}
+
 func TestFirstRunOpensDarkWhateverTheSystemShows(t *testing.T) {
 	for _, look := range []app.Appearance{app.AppearanceLight, app.AppearanceDark, app.AppearanceUnknown} {
 		system := &fakeSystem{look: look}
@@ -69,7 +75,7 @@ func TestFollowingTheSystemIsWrittenSoItKeepsFollowing(t *testing.T) {
 	system := &fakeSystem{look: app.AppearanceLight}
 	options := system.options(freshOptions(t))
 	first := newTestState(t, options)
-	first.Click(hitSettings)
+	openAppearanceSettings(t, first)
 	clickSettingsChoice(t, first, first.messages.SettingsAppearanceSystem)
 	if first.appearance != appearanceLight {
 		t.Fatalf("the chosen system is light but the look is %v", first.appearance)
@@ -94,7 +100,7 @@ func TestTheWindowFollowsASwitchOfTheSystemWhileRunning(t *testing.T) {
 	if system.watchers != 1 {
 		t.Fatalf("%d watchers registered, want one", system.watchers)
 	}
-	state.Click(hitSettings)
+	openAppearanceSettings(t, state)
 	clickSettingsChoice(t, state, state.messages.SettingsAppearanceSystem)
 
 	system.switchTo(app.AppearanceLight)
@@ -115,7 +121,7 @@ func TestAPinnedLookIgnoresTheSystem(t *testing.T) {
 	system := &fakeSystem{look: app.AppearanceDark}
 	options := system.options(freshOptions(t))
 	state := newTestState(t, options)
-	state.Click(hitSettings)
+	openAppearanceSettings(t, state)
 	clickSettingsChoice(t, state, state.messages.SettingsAppearanceLight)
 	if state.appearance != appearanceLight || state.appearanceMode != appearancePinnedLight {
 		t.Fatalf("look %v mode %v", state.appearance, state.appearanceMode)
@@ -155,7 +161,7 @@ func TestTheWindowBarButtonFlipsTheLookAndPinsIt(t *testing.T) {
 func TestChoosingSystemInSettingsFollowsItAtOnce(t *testing.T) {
 	system := &fakeSystem{look: app.AppearanceLight}
 	state := newTestState(t, system.options(freshOptions(t)))
-	state.Click(hitSettings)
+	openAppearanceSettings(t, state)
 	clickSettingsChoice(t, state, state.messages.SettingsAppearanceDark)
 	if state.appearance != appearanceDark {
 		t.Fatal("setup: dark was not chosen")
@@ -212,7 +218,7 @@ func TestWhatTheSystemDrawsFollowsAPinnedLookAndIsGivenBackWhenFollowing(t *test
 	if len(asked) == 0 || asked[len(asked)-1] != app.AppearanceDark {
 		t.Fatalf("at start the dark default is pinned at the system too: %v", asked)
 	}
-	state.Click(hitSettings)
+	openAppearanceSettings(t, state)
 	clickSettingsChoice(t, state, state.messages.SettingsAppearanceLight)
 	if asked[len(asked)-1] != app.AppearanceLight {
 		t.Fatalf("pinned light: %v", asked)

@@ -89,12 +89,15 @@ import (
 // writers would drop the new toolbar key and silently move it back.
 // Version 28 preserves the device-local interface text size as a pixel number:
 // an older full save would drop the field and reset the size.
+// Version 29 adds database profile records: an older writer would drop records
+// of a kind it does not know.
 // Toolbar preferences use optional setting records. Older clients preserve
 // unknown setting IDs, so promoting them from local state needs no new epoch.
-const configFormat = 28
+const configFormat = 29
 
 const (
 	kindSetting             = "setting"
+	kindDatabaseProfile     = "database-profile"
 	kindWorkspaceTemplate   = "workspace-template"
 	localKey                = "state"
 	developmentWorkspaceKey = "development_workspace"
@@ -212,6 +215,7 @@ var entityFields = []entityField{
 	}},
 	{field: "autofill_rules", kind: "autofill", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
 	{field: "credentials", kind: "credential", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
+	{field: "database_profiles", kind: kindDatabaseProfile, key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
 	{field: "proxy_profiles", kind: "proxy-profile", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
 	{field: "sftp_bookmarks", kind: "bookmark", key: func(fields map[string]json.RawMessage) string {
 		if name := fieldText(fields, "name"); name != "" {

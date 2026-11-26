@@ -23,6 +23,7 @@ const (
 	syncCategoryForwards    syncCategory = "forwards"
 	syncCategoryWorkspaces  syncCategory = "workspaces"
 	syncCategoryCredentials syncCategory = "credentials"
+	syncCategoryDatabases   syncCategory = "databases"
 	syncCategoryKeys        syncCategory = "keys"
 	syncCategoryAI          syncCategory = "ai"
 	syncCategoryRules       syncCategory = "rules"
@@ -39,6 +40,7 @@ var syncCategories = [...]syncCategory{
 	syncCategoryForwards,
 	syncCategoryWorkspaces,
 	syncCategoryCredentials,
+	syncCategoryDatabases,
 	syncCategoryKeys,
 	syncCategoryAI,
 	syncCategoryRules,
@@ -66,6 +68,8 @@ func recordSyncCategory(kind string) (syncCategory, bool) {
 		return syncCategoryWorkspaces, true
 	case "credential":
 		return syncCategoryCredentials, true
+	case kindDatabaseProfile:
+		return syncCategoryDatabases, true
 	case "proxy-profile":
 		return syncCategorySettings, true
 	case kindAIProvider, kindAICLIProvider:
@@ -88,6 +92,8 @@ func secretSyncCategory(name string) (syncCategory, bool) {
 		return syncCategorySettings, true
 	case strings.HasPrefix(name, "credential:"):
 		return syncCategoryCredentials, true
+	case strings.HasPrefix(name, "database:"):
+		return syncCategoryDatabases, true
 	case strings.HasPrefix(name, "proxy-profile:"):
 		return syncCategorySettings, true
 	case strings.HasPrefix(name, "sshkey:"), strings.HasPrefix(name, "passphrase:"):

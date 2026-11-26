@@ -22,6 +22,7 @@ const (
 	navPageKnownHosts
 	navPageSnippets
 	navPageNotes
+	navPageDatabases
 	navPageCount
 )
 
@@ -68,6 +69,8 @@ func (page navPage) key() string {
 		return "snippets"
 	case navPageNotes:
 		return "notes"
+	case navPageDatabases:
+		return "databases"
 	}
 	return ""
 }
@@ -131,6 +134,7 @@ var sidebarPages = [...]sidebarPage{
 	{navPageKnownHosts, hitKnownHosts, iconKnown, sectionKnownHosts},
 	{navPageSnippets, hitSnippets, iconSnippets, sectionSnippets},
 	{navPageNotes, hitNotes, iconNotebook, sectionNotes},
+	{navPageDatabases, hitDatabases, iconDatabase, sectionDatabases},
 }
 
 // navPageLabel is a page's name as the sidebar and the settings row show it.
@@ -157,6 +161,8 @@ func (state *State) navPageLabel(page navPage) string {
 		return m.NavSnippets
 	case navPageNotes:
 		return state.noteText("Notes", "笔记")
+	case navPageDatabases:
+		return m.Database.Title
 	}
 	return ""
 }

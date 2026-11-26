@@ -11,6 +11,7 @@ RACE_PACKAGES = \
 	./internal/backup \
 	./internal/cmdhistory \
 	./internal/configstore \
+	./internal/dbclient \
 	./internal/desktop \
 	./internal/desktop/rdp \
 	./internal/desktop/vnc \

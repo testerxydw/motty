@@ -24,6 +24,7 @@ type sectionBodies struct {
 	snippets         snippetsSectionUI
 	sessionLogs      sessionLogsSectionUI
 	workspaceLibrary workspaceLibrarySectionUI
+	databaseLibrary  databaseLibrarySectionUI
 	dashboard        dashboardSectionUI
 }
 
@@ -43,6 +44,8 @@ func (state *State) declareCatalogSection(c ui.C) {
 	switch state.activeSection {
 	case sectionWorkspaces:
 		state.declareWorkspaceLibrary(c)
+	case sectionDatabases:
+		state.declareDatabaseLibrary(c)
 	case sectionKeys:
 		state.declareKeysWorkspace(c)
 	case sectionForwards:

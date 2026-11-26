@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"motty/internal/configstore"
+	"motty/internal/dbclient"
 	"motty/internal/monitoring"
 )
 
@@ -91,6 +92,8 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		// hides or excludes: restoreLocal applies both, and the sync scope test
 		// holds that one computer's selection never reaches another.
 		"hidden_nav": true, "sync_excluded": true,
+		// SQL text and favorites belong to this computer, not the shared profiles.
+		"database_history": true, "database_favorites": true,
 		// The multi-line paste confirmation belongs to this computer. Its
 		// absence in a saved state means on, which a shared setting could not
 		// express when another device turns it back on.
@@ -133,11 +136,24 @@ func richState() savedState {
 		ForwardBindAddresses: map[string]string{"web": "0.0.0.0"},
 		Proxies:              []savedProxy{{TargetAddress: "a.example.com", TargetUser: "me", TargetPort: 2222, JumpAddress: "b.example.com", JumpUser: "me", JumpPort: 22}},
 		Autofill:             []savedAutofill{{ID: "r1", Name: "sudo", Pattern: "password", Send: "vault"}},
-		SFTPBookmarks:        []savedBookmark{{Host: "host_a", Path: "/var/log"}},
-		Shortcuts:            []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
-		OutboundProxy:        &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
-		IdentityFiles:        []string{"/Users/me/.ssh/id_ed25519"},
-		Workspace:            "settings",
+
+		DatabaseProfiles: []savedDatabaseProfile{
+			{ID: "database_mysql", Name: "Production", Kind: "mysql", Address: "db.example.com:3306", Database: "app", Username: "writer", CredentialID: "credential_db", HostID: "host_b", TLS: true, ServerName: "db.example.com"},
+			{ID: "database_redis", Name: "Cache", Kind: "redis", Address: "cache.example.com:6379", Database: "2"},
+		},
+		DatabaseHistory: []savedDatabaseHistoryEntry{
+			{ID: "history_mysql", ProfileID: "database_mysql", Kind: "mysql", Statement: "SELECT  *\nFROM app.orders;", Succeeded: true, At: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)},
+			{ID: "history_redis", ProfileID: "database_redis", Kind: "redis", Statement: "SCAN 0 COUNT 200", Succeeded: true, At: time.Date(2026, 11, 4, 9, 1, 0, 0, time.UTC)},
+		},
+		DatabaseFavorites: []savedDatabaseFavorite{
+			{ID: "favorite_mysql", ProfileID: "database_mysql", Kind: "mysql", Name: "Orders", Statement: "SELECT  *\nFROM app.orders;"},
+		},
+
+		SFTPBookmarks: []savedBookmark{{Host: "host_a", Path: "/var/log"}},
+		Shortcuts:     []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
+		OutboundProxy: &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
+		IdentityFiles: []string{"/Users/me/.ssh/id_ed25519"},
+		Workspace:     "settings",
 	}
 }
 
@@ -162,6 +178,85 @@ func TestAStateComesBackFromItsRecordsAsItWas(t *testing.T) {
 	}
 	if jsonOf(t, got) != jsonOf(t, want) {
 		t.Fatalf("the state changed on the way through the store:\n got %s\nwant %s", jsonOf(t, got), jsonOf(t, want))
+	}
+}
+
+func TestDatabaseProfilesAreRecordsKeyedByIDAndFormat29BlocksOlderWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.db")
+	want := richState()
+	if err := saveState(path, want); err != nil {
+		t.Fatal(err)
+	}
+	store, err := configstore.Open(path, configFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := store.Records()
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, record := range records {
+		if record.Kind != kindDatabaseProfile || record.Deleted {
+			continue
+		}
+		found[record.ID] = true
+		if strings.Contains(string(record.Payload), `"password"`) {
+			t.Fatalf("database profile %s persisted a password: %s", record.ID, record.Payload)
+		}
+	}
+	for _, profile := range want.DatabaseProfiles {
+		if !found[profile.ID] {
+			t.Errorf("database profile record %q is missing; records: %v", profile.ID, found)
+		}
+	}
+	if _, _, err := configstore.ReadOnly(path, 28); !errors.Is(err, configstore.ErrTooNew) {
+		t.Fatalf("a format-28 build could overwrite database profiles: %v", err)
+	}
+	got, report, err := loadState(path)
+	if err != nil || report.outcome != loadOK || !reflect.DeepEqual(got.DatabaseProfiles, want.DatabaseProfiles) {
+		t.Fatalf("database profiles after reload: %+v, %+v, %v", got.DatabaseProfiles, report, err)
+	}
+}
+
+func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
+	state := newTestState(t, options)
+	state.databaseProfiles = []databaseProfile{
+		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer", CredentialID: "credential_db", HostID: "host_b", TLS: true, ServerName: "db.example.com"},
+		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: "cache.example.com:6379", Database: "2"},
+	}
+	state.activeSection = sectionDatabases
+	statement := "SELECT  *\nFROM app.orders;"
+	state.databaseHistory = []databaseHistoryEntry{
+		{ID: databaseHistoryID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Statement: statement, Succeeded: true, At: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)},
+	}
+	state.databaseFavorites = []databaseFavorite{
+		{ID: databaseFavoriteID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Name: "Orders", Statement: statement},
+	}
+	if got := state.workspaceName(); got != "databases" {
+		t.Fatalf("workspaceName() = %q, want databases", got)
+	}
+	if snapshot := state.snapshot(); !reflect.DeepEqual(snapshot.DatabaseProfiles, state.savedDatabaseProfiles()) {
+		t.Fatalf("snapshot database profiles = %+v", snapshot.DatabaseProfiles)
+	}
+	if err := state.saveWithResult(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newTestState(t, options)
+	if !reflect.DeepEqual(restarted.databaseProfiles, state.databaseProfiles) {
+		t.Fatalf("database profiles after restart: %+v, want %+v", restarted.databaseProfiles, state.databaseProfiles)
+	}
+	if !reflect.DeepEqual(restarted.databaseHistory, state.databaseHistory) {
+		t.Fatalf("database history after restart: %+v, want %+v", restarted.databaseHistory, state.databaseHistory)
+	}
+	if !reflect.DeepEqual(restarted.databaseFavorites, state.databaseFavorites) {
+		t.Fatalf("database favorites after restart: %+v, want %+v", restarted.databaseFavorites, state.databaseFavorites)
+	}
+	if restarted.activeSection != sectionDatabases {
+		t.Fatalf("restored section = %d, want databases", restarted.activeSection)
 	}
 }
 

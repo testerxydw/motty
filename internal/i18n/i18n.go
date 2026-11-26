@@ -97,6 +97,8 @@ type Messages struct {
 	RuleManagement RuleManagementMessages
 	// Credentials holds the saved passwords' texts; see credentials.go.
 	Credentials CredentialMessages
+	// Database holds the database profiles' and query window's texts; see database.go.
+	Database DatabaseMessages
 	// ProxyProfiles holds the saved outbound proxy profiles' texts; see
 	// proxy_profiles.go.
 	ProxyProfiles ProxyProfileMessages
@@ -121,6 +123,7 @@ type Messages struct {
 	// Navigation.
 	NavHosts                  string
 	NavWorkspaces             string
+	NavDatabases              string
 	NavKeychain               string
 	NavProxies                string
 	NavSnippets               string
@@ -574,95 +577,96 @@ type Messages struct {
 	FieldGroupPlaceholder   string
 	// Encoding is the remote charset of a connection's shell; see the searchable
 	// picker in the New/Edit Host dialog.
-	FieldEncoding               string
-	FieldEncodingPlaceholder    string
-	HostEncodingsEmpty          string
-	EncodingUTF8Default         string
-	FieldPort                   string
-	FieldTags                   string
-	FieldTagsPlaceholder        string
-	HostTagsEmpty               string
-	HostGroupsEmpty             string
-	HostGroupCreatePrefix       string
-	ErrHostGroupInvalid         string
-	HostTagsCreatePrefix        string
-	FieldIcon                   string
-	FieldIconPlaceholder        string
-	IconsEmpty                  string
-	FieldColor                  string
-	FieldColorCustom            string
-	ColorPickerChoose           string
-	ColorPickerSV               string
-	ColorPickerHue              string
-	ColorPickerClear            string
-	ColorPickerApply            string
-	ColorPickerInvalid          string
-	ColorNone                   string
-	ColorGreen                  string
-	ColorYellow                 string
-	ColorOrange                 string
-	ColorRed                    string
-	ColorBlue                   string
-	ColorPurple                 string
-	ColorPink                   string
-	ColorTeal                   string
-	ErrHostColorInvalid         string
-	IconAuto                    string
-	IconServer                  string
-	IconTerminal                string
-	IconSerial                  string
-	IconGlobe                   string
-	IconKey                     string
-	IconDesktop                 string
-	ErrLabelRequired            string
-	ErrAddressRequired          string
-	ErrDeviceRequired           string
-	ErrGroupRequired            string
-	ErrAddressTaken             string
-	HostGroupDeleteRepeatFmt    string
-	ErrPortInvalid              string
-	ErrHostTagsInvalid          string
-	Cancel                      string
-	AddHost                     string
-	SaveHost                    string
-	HostTest                    string
-	HostTestRunning             string
-	HostTestNoAddress           string
-	HostTestBrokenRoute         string
-	HostTestConnectedFmt        string
-	HostTestHostKey             string
-	HostTestNoPassword          string
-	HostTestNeedsInput          string
-	HostTestKeyLocked           string
-	HostTestFailedFmt           string
-	HostTestTimeout             string
-	DeleteHostTitle             string
-	DeleteHostDescriptionFmt    string
-	DeleteHostConfirm           string
-	HostDeleteBlockedProxyFmt   string
-	HostDeleteBlockedForwardFmt string
-	HostDeleteBlockedSessionFmt string
-	HostDeletedFmt              string
-	HostUpdated                 string
-	HostCopied                  string
-	HostPastedFmt               string
-	HostCopiedToFmt             string
-	HostCopyLabelFmt            string
-	HostSelectionFmt            string
-	MoveGroupNone               string
-	MoveGroupNew                string
-	MoveGroupTitle              string
-	MoveGroupField              string
-	MoveGroupSubmit             string
-	HostMovedFmt                string
-	HostFilterAll               string
-	HostFilterMore              string
-	HostGroupDefault            string
-	HostCatalogPickerTitle      string
-	HostCatalogImportFailedFmt  string
-	HostCatalogImportedFmt      string
-	HostCatalogExportedFmt      string
-	HostCatalogExportFailedFmt  string
+	FieldEncoding                string
+	FieldEncodingPlaceholder     string
+	HostEncodingsEmpty           string
+	EncodingUTF8Default          string
+	FieldPort                    string
+	FieldTags                    string
+	FieldTagsPlaceholder         string
+	HostTagsEmpty                string
+	HostGroupsEmpty              string
+	HostGroupCreatePrefix        string
+	ErrHostGroupInvalid          string
+	HostTagsCreatePrefix         string
+	FieldIcon                    string
+	FieldIconPlaceholder         string
+	IconsEmpty                   string
+	FieldColor                   string
+	FieldColorCustom             string
+	ColorPickerChoose            string
+	ColorPickerSV                string
+	ColorPickerHue               string
+	ColorPickerClear             string
+	ColorPickerApply             string
+	ColorPickerInvalid           string
+	ColorNone                    string
+	ColorGreen                   string
+	ColorYellow                  string
+	ColorOrange                  string
+	ColorRed                     string
+	ColorBlue                    string
+	ColorPurple                  string
+	ColorPink                    string
+	ColorTeal                    string
+	ErrHostColorInvalid          string
+	IconAuto                     string
+	IconServer                   string
+	IconTerminal                 string
+	IconSerial                   string
+	IconGlobe                    string
+	IconKey                      string
+	IconDesktop                  string
+	ErrLabelRequired             string
+	ErrAddressRequired           string
+	ErrDeviceRequired            string
+	ErrGroupRequired             string
+	ErrAddressTaken              string
+	HostGroupDeleteRepeatFmt     string
+	ErrPortInvalid               string
+	ErrHostTagsInvalid           string
+	Cancel                       string
+	AddHost                      string
+	SaveHost                     string
+	HostTest                     string
+	HostTestRunning              string
+	HostTestNoAddress            string
+	HostTestBrokenRoute          string
+	HostTestConnectedFmt         string
+	HostTestHostKey              string
+	HostTestNoPassword           string
+	HostTestNeedsInput           string
+	HostTestKeyLocked            string
+	HostTestFailedFmt            string
+	HostTestTimeout              string
+	DeleteHostTitle              string
+	DeleteHostDescriptionFmt     string
+	DeleteHostConfirm            string
+	HostDeleteBlockedProxyFmt    string
+	HostDeleteBlockedForwardFmt  string
+	HostDeleteBlockedSessionFmt  string
+	HostDeleteBlockedDatabaseFmt string
+	HostDeletedFmt               string
+	HostUpdated                  string
+	HostCopied                   string
+	HostPastedFmt                string
+	HostCopiedToFmt              string
+	HostCopyLabelFmt             string
+	HostSelectionFmt             string
+	MoveGroupNone                string
+	MoveGroupNew                 string
+	MoveGroupTitle               string
+	MoveGroupField               string
+	MoveGroupSubmit              string
+	HostMovedFmt                 string
+	HostFilterAll                string
+	HostFilterMore               string
+	HostGroupDefault             string
+	HostCatalogPickerTitle       string
+	HostCatalogImportFailedFmt   string
+	HostCatalogImportedFmt       string
+	HostCatalogExportedFmt       string
+	HostCatalogExportFailedFmt   string
 
 	// Shown when the search box matches no saved host.
 	NoMatches    string

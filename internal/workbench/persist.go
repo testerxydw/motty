@@ -260,6 +260,12 @@ type savedState struct {
 	CommandsSort            string   `json:"commands_sort,omitempty"`
 	// CommandsWidth is the width the sidebar was dragged to; zero is the default.
 	CommandsWidth float32 `json:"commands_width,omitempty"`
+
+	// DatabaseProfiles are shared connection definitions. Their passwords stay
+	// in the vault, under the profile id rather than in these records.
+	DatabaseProfiles  []savedDatabaseProfile      `json:"database_profiles,omitempty"`
+	DatabaseHistory   []savedDatabaseHistoryEntry `json:"database_history,omitempty"`
+	DatabaseFavorites []savedDatabaseFavorite     `json:"database_favorites,omitempty"`
 }
 
 type savedOutboundProxy struct {
@@ -708,6 +714,9 @@ func (state *State) snapshot() savedState {
 	}
 	saved.Autofill = state.savedAutofillRules()
 	saved.Credentials = state.savedCredentials()
+	saved.DatabaseProfiles = state.savedDatabaseProfiles()
+	saved.DatabaseHistory = append([]savedDatabaseHistoryEntry(nil), state.databaseHistory...)
+	saved.DatabaseFavorites = append([]savedDatabaseFavorite(nil), state.databaseFavorites...)
 	saved.ProxyProfiles = state.savedProxyProfiles()
 	saved.NoteView = state.savedNotesView()
 	saved.NoteSidebars = state.savedNoteSidebars()
@@ -1054,6 +1063,7 @@ func (state *State) configurationSaved(changes []savedFieldChange, shared, flush
 // sessions and the layout it left open.
 func (state *State) restore(saved savedState) {
 	state.restoreSettings(saved)
+	state.restoreDatabaseProfiles(saved)
 	// A build that changed a default chord migrates the bindings still holding
 	// the old one, once. It runs here rather than in restoreSettings because only
 	// a start writes back: another window's change, and a reload, must leave the
@@ -1118,6 +1128,7 @@ func (state *State) reloadSettings() error {
 		saved.AICLIProviders = &[]savedAIProvider{}
 	}
 	state.restoreSettings(saved)
+	state.restoreDatabaseProfiles(saved)
 	state.configBase = base
 	// The next save compares against the base just read: the change is already
 	// in the store, and writing it back would only hand it round again.
@@ -1146,6 +1157,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.setVerticalTabsAutoHide(saved.VerticalTabsAutoHide)
 	state.setVerticalTabsGrouping(saved.VerticalTabsGrouping)
 	state.restoreSFTPLocalFavorites(saved.SFTPLocalBookmarks)
+	state.restoreDatabaseLibrary(saved.DatabaseHistory, saved.DatabaseFavorites)
 	state.terminalFindPrefs = saved.TerminalFind.normalized()
 	state.localShell = saved.LocalShell
 	state.localStartupCommands = cleanLocalStartupCommands(saved.LocalStartupCommands)
@@ -1419,6 +1431,8 @@ func (state *State) workspaceName() string {
 		return "terminal"
 	case sectionKeys:
 		return "keys"
+	case sectionDatabases:
+		return "databases"
 	case sectionForwards:
 		return "forwards"
 	case sectionProxies:
@@ -1504,6 +1518,8 @@ func (state *State) restoreWorkspace(workspace string) {
 		}
 	case "keys":
 		state.activeSection = sectionKeys
+	case "databases":
+		state.activeSection = sectionDatabases
 	case "forwards":
 		state.activeSection = sectionForwards
 	case "proxies":

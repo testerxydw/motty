@@ -604,6 +604,8 @@ const (
 	modalAgentHosts
 	modalAppLock
 	modalRecordingPlayback
+	modalDatabaseProfile
+	modalDeleteDatabase
 )
 
 // tone colors a session's headline.
@@ -980,6 +982,7 @@ func (state *State) Wake() {
 		state.scheduleUpdateCheck(state.update.firstDelay)
 	}
 	state.pumpSFTPConnections()
+	state.pumpDatabaseConnections()
 	state.wakeEmbeddedSFTPWindows()
 	state.pumpDashboard()
 	state.pumpSessionLogs()
@@ -1527,6 +1530,12 @@ func (state *State) closeModal() {
 		// late result cannot land in the next dialog.
 		state.proxyProfileForm = proxyProfileUI{testRun: state.proxyProfileForm.testRun}
 	}
+	if state.modal == modalDatabaseProfile {
+		state.databaseForm = databaseProfileForm{}
+	}
+	if state.modal == modalDeleteDatabase {
+		state.databaseDelete = ""
+	}
 	if state.modal == modalWorkspaceDraft {
 		state.workspaceDraft.reset()
 	}
@@ -1601,7 +1610,7 @@ func (state *State) promptSession() *Session {
 	if session := state.dedicatedFileSession(state.modalSession); session != nil {
 		return session
 	}
-	return nil
+	return state.databaseSessionByID(state.modalSession)
 }
 
 // answered records that the open prompt was handled and moves on.

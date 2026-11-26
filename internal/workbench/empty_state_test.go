@@ -86,7 +86,7 @@ func TestCatalogEmptyStatesUseSharedVisualMetrics(t *testing.T) {
 		},
 	}
 
-	for _, size := range []gfx.Size{{Width: 1400, Height: 900}, {Width: 760, Height: 620}} {
+	for _, size := range []gfx.Size{{Width: 1400, Height: 900}, {Width: 760, Height: MinimumWindowHeight}} {
 		for _, test := range tests {
 			// A case runs once per size, so the size is part of its name: two
 			// cases of one name make Go append "#01", and a "#" in a test

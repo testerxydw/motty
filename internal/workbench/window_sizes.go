@@ -8,7 +8,7 @@ package workbench
 // is smaller.
 const (
 	MinimumWindowWidth  = 960
-	MinimumWindowHeight = 620
+	MinimumWindowHeight = 660
 
 	remoteToolsMinWidth  = 960
 	remoteToolsMinHeight = 600

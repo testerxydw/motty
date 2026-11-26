@@ -176,7 +176,7 @@ func textAt(texts []gfx.Text, value string, row gfx.Rect) (gfx.Text, bool) {
 // text, a navigation row aligned with its siblings, and a detail panel that
 // switches rows with the pointer.
 func TestSessionLogsNativeLayout(t *testing.T) {
-	sizes := []gfx.Size{{Width: 1400, Height: 900}, {Width: 1180, Height: 807}, {Width: 760, Height: 620}}
+	sizes := []gfx.Size{{Width: 1400, Height: 900}, {Width: 1180, Height: 807}, {Width: 760, Height: MinimumWindowHeight}}
 	for _, size := range sizes {
 		for _, language := range []i18n.Language{i18n.English, i18n.Chinese} {
 			for _, look := range []appearance{appearanceDark, appearanceLight} {
@@ -402,7 +402,7 @@ func TestSessionLogsNativeP2QueryActions(t *testing.T) {
 	state := sessionLogsState(t, true)
 	state.setLanguage(i18n.English)
 	state.setAppearance(appearanceLight)
-	size := gfx.Size{Width: 760, Height: 620}
+	size := gfx.Size{Width: 760, Height: MinimumWindowHeight}
 	view := openSessionLogsWindow(t, state, size)
 	m := state.messages.SessionLogs
 	if err := view.ClickLabel(m.FilterSort); err != nil {

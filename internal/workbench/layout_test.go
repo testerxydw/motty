@@ -19,8 +19,8 @@ func TestPagesShowEveryLineWholeInASmallWindow(t *testing.T) {
 		check := func(page string) {
 			t.Helper()
 			var canvas gfx.Canvas
-			state.Paint(&canvas, gfx.Size{Width: 1000, Height: 640})
-			snapshot := app.Snapshot{Width: 1000, Height: 640, Texts: canvas.Texts(), Hits: canvas.Hits()}
+			state.Paint(&canvas, gfx.Size{Width: 1000, Height: MinimumWindowHeight})
+			snapshot := app.Snapshot{Width: 1000, Height: MinimumWindowHeight, Texts: canvas.Texts(), Hits: canvas.Hits()}
 			for _, problem := range headless.CheckLayout(snapshot) {
 				t.Errorf("%s, %s: %s %q %s at %+v", language, page, problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 			}

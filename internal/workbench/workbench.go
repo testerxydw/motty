@@ -34,6 +34,7 @@ var (
 	hitHosts                   = tree.ID(shellHits, "hosts")
 	hitHostListBar             = tree.ID(shellHits, "host-list-bar")
 	hitWorkspaces              = tree.ID(shellHits, "workspaces")
+	hitDatabases               = tree.ID(shellHits, "databases")
 	hitKeychain                = tree.ID(shellHits, "keychain")
 	hitProxies                 = tree.ID(shellHits, "proxies")
 	hitSnippets                = tree.ID(shellHits, "snippets")
@@ -430,6 +431,7 @@ const (
 	// sectionWorkspaces is the saved-workspace library. It follows the existing
 	// section values so adding it does not renumber them.
 	sectionWorkspaces
+	sectionDatabases
 )
 
 // State owns the complete interactive state of the window.
@@ -479,6 +481,13 @@ type State struct {
 	fileManagerRect   gfx.Rect
 	remoteWindows     []*remoteToolsWindow
 	remoteWindow      *remoteToolsWindow // set only on a native tool window's isolated presenter
+	databaseProfiles  []databaseProfile
+	databaseHistory   []databaseHistoryEntry
+	databaseFavorites []databaseFavorite
+	databaseWindows   []*databaseWindow
+	databaseLibrary   databaseLibraryUI
+	databaseForm      databaseProfileForm
+	databaseDelete    string
 	closed            bool
 	// saveBlocked is set when the state file came from a newer build: nothing is
 	// ever written over it. stateNotice is the dialog that tells the user why a
@@ -1200,6 +1209,7 @@ func (state *State) Close() {
 	state.closeFontPickerPage()
 	state.flushTerminalDirectories()
 	state.closeRemoteToolsWindows()
+	state.closeDatabaseWindows()
 	state.closeFileWindows()
 	state.closeSFTPWindows()
 	if state.update.install.cancel != nil {
@@ -1722,6 +1732,21 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		case hitProxyProfileTarget:
 			return &state.proxyProfileForm.testTarget
 		}
+	case modalDatabaseProfile:
+		switch hit {
+		case hitDatabaseName:
+			return &state.databaseForm.name
+		case hitDatabaseAddress:
+			return &state.databaseForm.address
+		case hitDatabaseNameField:
+			return &state.databaseForm.database
+		case hitDatabaseUsername:
+			return &state.databaseForm.username
+		case hitDatabasePassword:
+			return &state.databaseForm.password
+		case hitDatabaseServerName:
+			return &state.databaseForm.serverName
+		}
 	case modalAutofillRule:
 		switch hit {
 		case hitAutofillName:
@@ -1987,6 +2012,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalProxyProfile:
 		state.clickProxyProfileDialog(id)
 		return
+	case modalDatabaseProfile, modalDeleteDatabase:
+		state.clickDatabaseLibrary(id)
+		return
 	case modalAutofillConfirm:
 		state.clickAutofillConfirm(id)
 		return
@@ -2141,6 +2169,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	if state.clickWorkspaceLibrary(id) {
 		return
 	}
+	if state.clickDatabaseLibrary(id) {
+		return
+	}
 
 	switch {
 	case id == hitTerminalRecord:
@@ -2170,6 +2201,10 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		}
 		state.clearBroadcast()
 		state.setActiveSection(sectionWorkspaces)
+		state.save()
+	case id == hitDatabases:
+		state.clearBroadcast()
+		state.activeSection = sectionDatabases
 		state.save()
 	case id == hitNewTab || id == hitVerticalTabsNew:
 		state.openConnectPicker()
@@ -3483,6 +3518,17 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		(event.Target == hitProxyProfileName || event.Target == hitProxyProfileAddress || event.Target == hitProxyProfileUser ||
 			event.Target == hitProxyProfilePassword || event.Target == hitProxyProfileTarget) {
 		state.submitProxyProfile()
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if state.modal == modalDatabaseProfile && event.Key == gfx.KeyEnter && !event.Repeat &&
+		(event.Target == hitDatabaseName || event.Target == hitDatabaseAddress || event.Target == hitDatabaseNameField ||
+			event.Target == hitDatabaseUsername || event.Target == hitDatabasePassword || event.Target == hitDatabaseServerName) {
+		if editor := state.EditorFor(event.Target); editor != nil {
+			_, composing := editor.Composition()
+			if !composing {
+				state.submitDatabaseProfile()
+			}
+		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if state.modal == modalHighlightRule && event.Key == gfx.KeyEnter && event.Target == hitHighlightPattern && !event.Repeat {

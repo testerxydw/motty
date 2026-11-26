@@ -80,7 +80,9 @@ func (state *State) raiseSFTPAuthentication(session *Session) {
 	}
 	if state.dedicatedFileSession(session.ID) != nil {
 		state.options.Raise()
+		return
 	}
+	state.raiseDatabaseAuthentication(session)
 }
 
 func (state *State) pumpSFTPConnections() {
@@ -179,6 +181,13 @@ func (state *State) connectionSessions() func(func(*Session) bool) {
 		for _, w := range state.sftpWindows {
 			if w.ownsConnection && !w.closed {
 				if !yield(&w.session) {
+					return
+				}
+			}
+		}
+		for _, window := range state.databaseWindows {
+			if window.connection != nil && !window.closed {
+				if !yield(&window.session) {
 					return
 				}
 			}

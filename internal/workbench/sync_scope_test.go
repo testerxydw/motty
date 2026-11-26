@@ -28,6 +28,7 @@ func TestEveryVaultSecretFamilyHasASyncCategory(t *testing.T) {
 		{"host-proxy:abc:deadbeef:password", syncCategoryHosts},
 		{proxyPasswordSecret, syncCategorySettings},
 		{"credential:abc", syncCategoryCredentials},
+		{"database:abc:password", syncCategoryDatabases},
 		{"proxy-profile:abc:password", syncCategorySettings},
 		{"sshkey:abc", syncCategoryKeys},
 		{"passphrase:abc", syncCategoryKeys},
@@ -44,6 +45,16 @@ func TestEveryVaultSecretFamilyHasASyncCategory(t *testing.T) {
 		if !excludedFromBackup(name) {
 			t.Errorf("the sync login %q is not excluded from every backup", name)
 		}
+	}
+}
+
+func TestClosedDatabaseCategoryExcludesProfilesAndPasswords(t *testing.T) {
+	scope := newSyncScope([]syncCategory{syncCategoryDatabases})
+	if scope.allowsRecord(kindDatabaseProfile) {
+		t.Fatal("closed database category still exchanges database profiles")
+	}
+	if scope.allowsSecret(databaseSecretName("database_test")) {
+		t.Fatal("closed database category still exchanges database passwords")
 	}
 }
 

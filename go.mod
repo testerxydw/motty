@@ -6,8 +6,10 @@ require (
 	aead.dev/minisign v0.3.0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/creack/pty v1.1.24
+	github.com/go-sql-driver/mysql v1.10.2
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/pkg/sftp v1.13.11
+	github.com/redis/go-redis/v9 v9.24.0
 	github.com/vivaui/viva v0.0.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.47.0
@@ -15,6 +17,12 @@ require (
 	golang.org/x/text v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.62.0
+)
+
+require (
+	filippo.io/edwards25519 v1.2.0 // indirect
+	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	go.uber.org/atomic v1.12.0 // indirect
 )
 
 require (
