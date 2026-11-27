@@ -434,6 +434,24 @@ Windows' decision, not the client's. Only Windows has a console session; xrdp
 ignores the field and always starts a new session, so the switch does nothing
 there.
 
+**Server redirection.** Some servers log the client on in one place and move the
+session elsewhere: GNOME Remote Desktop's remote login (Ubuntu 24.04) takes the
+connection in its system daemon and, once the user session is up, hands the client
+to that session's daemon with a Server Redirection PDU — a routing token, an
+account and that daemon's certificate, naming no other host. The client follows
+it as FreeRDP-based clients do (`internal/rdpcore/client.go`, `Connect`): it
+reconnects with the routing token as `routingToken`, authenticates with the
+redirection's account over NLA, accepts the redirection's certificate without
+asking again (it came over a connection already accepted), and the session
+continues there; a redirection may end any phase of the connection sequence. A
+redirection that names another host reconnects there on the same port, at most
+eight in a row. MS-RDSTLS is not spoken: a redirection password flagged
+`LB_PASSWORD_IS_PK_ENCRYPTED` is used only when it is a terminated Unicode string,
+which is what GNOME Remote Desktop sends, and refused otherwise. The handover is
+replayed by a scripted server (`redirection_test.go`, which checks the NTLM
+response, the sealed credentials and the routing token), not by a live GNOME
+Remote Desktop machine.
+
 ### Copying files to the server
 
 Files go from this computer to the server through the clipboard, the way
@@ -495,17 +513,34 @@ file list (`CF_HDROP` on Windows, file URLs on macOS, `text/uri-list` and
 `x-special/gnome-copied-files` on Linux), so they paste in Finder, Explorer, a
 Linux file manager or any application that takes files.
 
+On Windows the list is promised to this computer's clipboard instead
+(`app.SetClipboardFilePromises`): the descriptor tree goes on the clipboard, and
+a file's bytes are fetched from the server only when the user pastes it. Copying
+a large file inside the remote session therefore transfers nothing until it is
+pasted here, as with Windows' own client; Explorer shows the copy's progress.
+The promise reads the content a 64 KiB range at a time, and the server's
+clipboard data stays locked while it is on the clipboard. When something else
+replaces the local clipboard, the promise's release callback unlocks the
+server's data and the list is dropped. macOS and Linux file managers copy the
+paths the clipboard names and cannot ask for a file's content at paste time, so
+there the files are still read into the staging directory as soon as the server
+copies them.
+
 The server's clipboard data is locked (`CB_LOCK_CLIPDATA`) while it is read, as
 `mstsc` does, and unlocked when the read ends; a copy made on the server
 meanwhile therefore cannot change the list under the read. A new remote
 clipboard cancels an older read and releases its lock, so an old selection never
 replaces a newer one. The lock is taken before the list request; the size and
 64 KiB byte-range requests carry its id, which is what makes Windows serve the
-contents after the lock.
+contents after the lock. In the promised case the same lock is held for as long
+as the clipboard holds the promise, and a newer remote clipboard or a local copy
+releases it.
 
-The clipboard holds paths, not copies: the staging directory has to stay while
-a paste may still read it, and the system's temporary-directory cleanup or the
-user removes it afterwards. Names that could leave the staging directory
+Where the files are downloaded, the clipboard holds paths, not copies: the
+staging directory has to stay while a paste may still read it, and the system's
+temporary-directory cleanup or the user removes it afterwards. A promised list
+takes at most 4096 entries and names the shell can describe; a larger selection,
+or one the platform refuses, is downloaded as before. Names that could leave the staging directory
 (`..`, absolute paths, empty components) are refused and counted; Windows'
 forbidden characters and device names (`CON`, `COM1`, …) are made safe the same
 way as in the other direction; paths are limited to 32 levels and the list to
@@ -518,7 +553,8 @@ Audio input (microphone redirection), drive/printer/smartcard/USB redirection,
 multiple monitors, dynamic resolution change from the client, RD Gateway,
 Kerberos or certificate-based logon
 (NTLM only), network-level authentication to a domain server that disables NTLM,
-H.264, clipboard formats other than text, images and files. A fresh Windows logon
+H.264, clipboard formats other than text, images and files, MS-RDSTLS (see server
+redirection). A fresh Windows logon
 that finds the user signed in elsewhere asks the usual "sign out the other user?"
 question inside the picture, and a console session is disconnected when the same
 user signs in remotely (that is Windows policy, `fSingleSessionPerUser`).
