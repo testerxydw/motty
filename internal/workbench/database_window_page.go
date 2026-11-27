@@ -27,28 +27,7 @@ func databaseChoiceSnippet(value string, limit int) string {
 }
 
 func (w *databaseWindow) declareWindow(c ui.C) {
-	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
-		declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name), w.profile.Address)
-		ui.Container(c).Grow(1).Shrink(1).PadSides(16, 18, 18, 18).Children(func() {
-			w.declareToolbar(c)
-			w.declareQuery(c)
-			w.declareResult(c)
-		})
-		if w.editDialog && !w.confirmQuery {
-			if w.redisEditor != nil {
-				w.declareRedisEditor(c)
-			} else {
-				w.declareRowEditor(c)
-			}
-		}
-		if w.confirmQuery {
-			w.declareDestructiveDialog(c)
-		}
-		if w.favoriteDialog {
-			w.declareFavoriteDialog(c)
-		}
-	})
+	w.declareBrowserWindow(c)
 }
 
 func (w *databaseWindow) declareToolbar(c ui.C) {

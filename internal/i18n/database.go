@@ -67,6 +67,13 @@ type DatabaseMessages struct {
 	RedisInvalidScore, RedisSelectItem      string
 	RedisKeyGone                            string
 	Ready, Disconnected                     string
+	Data, Structure, Sessions               string
+	SearchObjects, SearchPlaceholder        string
+	Refresh, Filter, FilterPlaceholder      string
+	Apply, Reset, CellPreview               string
+	Total, RowsPerPage, GoToPage            string
+	SessionDetails, TableStructure          string
+	SelectTableHint                         string
 }
 
 var englishDatabase = DatabaseMessages{
@@ -131,6 +138,13 @@ var englishDatabase = DatabaseMessages{
 	RedisFieldRequired: "Enter a field name.", RedisMemberRequired: "Enter a member.", RedisInvalidScore: "Enter a finite numeric score.",
 	RedisSelectItem: "Select an item to change.", RedisKeyGone: "The Redis key no longer exists.",
 	Ready: "Ready", Disconnected: "Disconnected",
+	Data: "Data", Structure: "Structure", Sessions: "Sessions",
+	SearchObjects: "Database objects", SearchPlaceholder: "Filter databases and tables",
+	Refresh: "Refresh", Filter: "Filter", FilterPlaceholder: "Filter all columns",
+	Apply: "Apply", Reset: "Reset", CellPreview: "Cell preview",
+	Total: "Total", RowsPerPage: "Rows per page", GoToPage: "Go to page",
+	SessionDetails: "Session details", TableStructure: "Table structure",
+	SelectTableHint: "Select a table to browse its data and structure.",
 }
 
 var chineseDatabase = DatabaseMessages{
@@ -195,6 +209,13 @@ var chineseDatabase = DatabaseMessages{
 	RedisFieldRequired: "请输入字段名。", RedisMemberRequired: "请输入成员。", RedisInvalidScore: "请输入有限数字分数。",
 	RedisSelectItem: "请选择要修改的项。", RedisKeyGone: "Redis 键已不存在。",
 	Ready: "就绪", Disconnected: "已断开连接",
+	Data: "数据", Structure: "结构", Sessions: "会话",
+	SearchObjects: "数据库对象", SearchPlaceholder: "筛选数据库和数据表",
+	Refresh: "刷新", Filter: "筛选", FilterPlaceholder: "筛选所有列",
+	Apply: "应用", Reset: "重置", CellPreview: "单元格预览",
+	Total: "总数", RowsPerPage: "每页行数", GoToPage: "跳转页码",
+	SessionDetails: "会话详情", TableStructure: "数据表结构",
+	SelectTableHint: "选择数据表后可浏览数据和查看结构。",
 }
 
 var traditionalDatabase = DatabaseMessages{
@@ -259,4 +280,11 @@ var traditionalDatabase = DatabaseMessages{
 	RedisFieldRequired: "請輸入欄位名稱。", RedisMemberRequired: "請輸入成員。", RedisInvalidScore: "請輸入有限數字分數。",
 	RedisSelectItem: "請選擇要修改的項目。", RedisKeyGone: "Redis 鍵已不存在。",
 	Ready: "就緒", Disconnected: "已中斷連線",
+	Data: "資料", Structure: "結構", Sessions: "工作階段",
+	SearchObjects: "資料庫物件", SearchPlaceholder: "篩選資料庫與資料表",
+	Refresh: "重新整理", Filter: "篩選", FilterPlaceholder: "篩選所有欄位",
+	Apply: "套用", Reset: "重設", CellPreview: "儲存格預覽",
+	Total: "總數", RowsPerPage: "每頁列數", GoToPage: "跳轉頁碼",
+	SessionDetails: "工作階段詳細資料", TableStructure: "資料表結構",
+	SelectTableHint: "選擇資料表後即可瀏覽資料與查看結構。",
 }

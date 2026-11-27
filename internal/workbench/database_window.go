@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,13 +16,14 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
 	"motty/internal/sshconn"
 )
 
 const (
-	databaseWindowMinWidth  = 760
-	databaseWindowMinHeight = 560
+	databaseWindowMinWidth  = 900
+	databaseWindowMinHeight = 620
 	databaseResultLimit     = 1000
 )
 
@@ -63,6 +63,14 @@ var (
 	hitDatabaseWindowRedisDelete    = tree.ID(databaseWindowHits, "redis-delete")
 	hitDatabaseWindowRedisRows      = tree.Sub(databaseWindowHits, tree.Name("redis-rows"))
 	hitDatabaseWindowRedisScrollbar = tree.ID(databaseWindowHits, "redis-scrollbar")
+	hitDatabaseWindowBrowserRefresh = tree.ID(databaseWindowHits, "browser-refresh")
+	hitDatabaseWindowBrowserFilter  = tree.ID(databaseWindowHits, "browser-filter")
+	hitDatabaseWindowFilterApply    = tree.ID(databaseWindowHits, "filter-apply")
+	hitDatabaseWindowFilterReset    = tree.ID(databaseWindowHits, "filter-reset")
+	hitDatabaseWindowBrowserSearch  = tree.ID(databaseWindowHits, "browser-search")
+	hitDatabaseWindowFilterText     = tree.ID(databaseWindowHits, "filter-text")
+	hitDatabaseWindowStructureOpen  = tree.ID(databaseWindowHits, "structure-open")
+	hitDatabaseWindowPageJump       = tree.ID(databaseWindowHits, "page-jump")
 )
 
 type databaseClient interface {
@@ -157,6 +165,35 @@ type databaseWindow struct {
 	columns        []components.TableColumn
 	rows           databaseResultSource
 
+	browserTab           databaseBrowserTab
+	browserSidebar       ui.SplitterState
+	browserPreview       ui.SplitterState
+	schemaTree           ui.TreeState
+	schemaRows           []databaseSchemaRow
+	schemaDatabases      []string
+	schemaTables         map[string][]string
+	schemaExpanded       map[string]bool
+	schemaLoaded         map[string]bool
+	schemaLoading        bool
+	schemaError          string
+	schemaSerial         uint64
+	schemaSearch         text.Editor
+	schemaSearchField    ui.Field
+	filterOpen           bool
+	filterText           text.Editor
+	filterField          ui.Field
+	filterApplied        string
+	pageJump             text.Editor
+	pagination           pagination.State
+	resultTotal          int
+	browseSerial         uint64
+	browseSortColumn     int
+	browseSortDescending bool
+	previewRow           int
+	previewColumn        int
+	structureText        string
+	structureError       string
+
 	page *ui.Page
 	root string
 }
@@ -187,9 +224,19 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &databaseWindow{owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv"}
+	w := &databaseWindow{
+		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv",
+		browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
+		pagination:   pagination.State{Page: 1, PageSize: 50},
+		schemaTables: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
+		previewRow: -1, previewColumn: 0, browseSortColumn: -1,
+	}
+	w.initBrowserSchemaTree()
 	w.queryField.Bind(&w.query)
 	w.favoriteField.Bind(&w.favoriteName)
+	w.schemaSearchField.Bind(&w.schemaSearch)
+	w.filterField.Bind(&w.filterText)
+	w.pagination.Jumper().Bind(&w.pageJump)
 	w.rows.rows = &w.result.Rows
 	w.syncDatabaseLibraryChoices()
 	window, err := state.options.OpenContentWindow(w.config(), nil)
@@ -225,7 +272,7 @@ func (w *databaseWindow) config() app.Config {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	base := app.Config{
 		Title: fmt.Sprintf(m.WindowTitle, w.profile.Name), Icon: AppIcon(), Tree: &tree,
-		Width: 1100, Height: 780, WindowMode: app.WindowCustomTitlebar, TitlebarHeight: TitlebarHeight,
+		Width: 1440, Height: 900, WindowMode: app.WindowCustomTitlebar, TitlebarHeight: TitlebarHeight,
 		MinWidth: databaseWindowMinWidth, MinHeight: databaseWindowMinHeight,
 		ClearColor: app.Color{Red: float64(pal.workspace.Red), Green: float64(pal.workspace.Green), Blue: float64(pal.workspace.Blue), Alpha: 1},
 		Paint:      w.paint, OnKey: w.key, OnPointer: w.pointer, OnClosed: w.dispose, OnWake: w.wake,
@@ -278,6 +325,12 @@ func (w *databaseWindow) connect() {
 	}
 	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
+	w.schemaLoading, w.schemaError, w.structureText, w.structureError = false, "", "", ""
+	w.schemaDatabases = nil
+	w.schemaTables = make(map[string][]string)
+	w.schemaExpanded = make(map[string]bool)
+	w.schemaLoaded = make(map[string]bool)
+	w.rebuildBrowserSchemaRows()
 	w.editDialog, w.redisEditor = false, nil
 	w.browseDatabase, w.browseTable = "", ""
 	w.connecting, w.connectError, w.clientStarting = true, "", false
@@ -394,6 +447,13 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 				if client != nil {
 					_ = client.Close()
 				}
+			} else {
+				w.schemaTables = make(map[string][]string)
+				w.schemaExpanded = make(map[string]bool)
+				w.schemaLoaded = make(map[string]bool)
+				w.schemaDatabases = nil
+				w.rebuildBrowserSchemaRows()
+				w.loadBrowserSchema("")
 			}
 			w.invalidate()
 		}, result.discard) {
@@ -546,6 +606,7 @@ func runDatabaseCommand(ctx context.Context, client databaseClient, kind dbclien
 
 func (w *databaseWindow) cancelCommand() {
 	w.commandSerial++
+	w.browseSerial++
 	if w.commandCancel != nil {
 		w.commandCancel()
 		w.commandCancel = nil
@@ -560,9 +621,10 @@ func (w *databaseWindow) rebuildResultColumns() {
 	}
 	w.columns = w.columns[:0]
 	for index := range w.resultColumns {
-		w.columns = append(w.columns, components.TableColumn{Title: w.resultColumns[index], Width: float32(width)})
+		w.columns = append(w.columns, components.TableColumn{Title: w.resultColumns[index], Width: float32(width), Sortable: w.browseTable != ""})
 	}
 	w.table.Select(-1)
+	w.previewRow, w.previewColumn = -1, 0
 }
 
 func (w *databaseWindow) act(id gfx.ID) {
@@ -661,6 +723,17 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.owner.clearDatabaseHistory(w.profile.ID, w.profile.Kind)
 		w.syncDatabaseLibraryChoices()
 		w.invalidate()
+	case id == hitDatabaseWindowBrowserRefresh:
+		w.refreshBrowserSchema()
+	case id == hitDatabaseWindowBrowserFilter:
+		w.filterOpen = !w.filterOpen
+		w.invalidate()
+	case id == hitDatabaseWindowFilterApply:
+		w.applyBrowserFilter()
+	case id == hitDatabaseWindowFilterReset:
+		w.resetBrowserFilter()
+	case id == hitDatabaseWindowStructureOpen:
+		w.showBrowserStructure()
 	}
 }
 
@@ -743,29 +816,7 @@ func (w *databaseWindow) failAction(message string) {
 }
 
 func (w *databaseWindow) runSchemaCommand() {
-	if w.client == nil {
-		return
-	}
-	w.browseDatabase, w.browseTable = "", ""
-	w.schemaDatabase = ""
-	switch w.profile.Kind {
-	case dbclient.MySQL:
-		w.schemaKind = "mysql-databases"
-		statement := "SHOW TABLES"
-		if w.profile.Database == "" {
-			statement = "SHOW DATABASES"
-		} else {
-			w.schemaKind = "mysql-tables"
-		}
-		w.setQuery(statement)
-		w.executeWith(statement, true, runDatabaseCommand, true)
-	case dbclient.Redis:
-		w.schemaKind = "redis-keys"
-		w.redisCursor = "0"
-		statement := "SCAN 0 COUNT 200"
-		w.setQuery(statement)
-		w.executeWith(statement, true, runDatabaseCommand, true)
-	}
+	w.refreshBrowserSchema()
 }
 
 func (w *databaseWindow) selectedObjectName() (string, bool) {
@@ -801,14 +852,11 @@ func (w *databaseWindow) runSelectedObject() {
 		w.setQuery(statement)
 		w.executeWith(statement, true, runDatabaseCommand, true)
 	case "mysql-tables":
-		w.browseDatabase, w.browseTable = w.schemaDatabase, name
-		table := quoteMySQLIdentifier(name)
-		if w.schemaDatabase != "" {
-			table = quoteMySQLIdentifier(w.schemaDatabase) + "." + table
+		database := w.schemaDatabase
+		if database == "" {
+			database = w.profile.Database
 		}
-		statement := "SELECT * FROM " + table + " LIMIT " + strconv.Itoa(databaseResultLimit)
-		w.setQuery(statement)
-		w.executeWith(statement, false, runDatabaseCommand, true)
+		w.selectBrowserTable(database, name)
 	}
 }
 
@@ -829,13 +877,11 @@ func (w *databaseWindow) inspectSelectedMySQLTable() {
 	if !selected || w.client == nil {
 		return
 	}
-	table := quoteMySQLIdentifier(name)
-	if w.schemaDatabase != "" {
-		table = quoteMySQLIdentifier(w.schemaDatabase) + "." + table
+	database := w.schemaDatabase
+	if database == "" {
+		database = w.profile.Database
 	}
-	statement := "SHOW CREATE TABLE " + table
-	w.setQuery(statement)
-	w.execute(statement)
+	w.showMySQLStructure(database, name)
 }
 
 func (w *databaseWindow) inspectSelectedRedisKey() {
@@ -904,6 +950,18 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
 	}
+	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && w.browserTab == databaseBrowserData && len(w.resultColumns) > 0 {
+		for row := 0; row < len(w.result.Rows); row++ {
+			for column := range w.resultColumns {
+				rect, ok := w.table.CellRect(row, column)
+				if ok && event.X >= rect.X && event.X < rect.X+rect.Width && event.Y >= rect.Y && event.Y < rect.Y+rect.Height {
+					w.previewRow, w.previewColumn = row, column
+					w.invalidate()
+					break
+				}
+			}
+		}
+	}
 	return gfx.EventResult{}
 }
 
@@ -920,6 +978,15 @@ func (w *databaseWindow) textInput(context app.TextInputContext) *app.TextInput 
 	}
 	if context.ID == hitDatabaseWindowFavTitle {
 		return &app.TextInput{Editor: &w.favoriteName}
+	}
+	if context.ID == hitDatabaseWindowBrowserSearch {
+		return &app.TextInput{Editor: &w.schemaSearch}
+	}
+	if context.ID == hitDatabaseWindowFilterText {
+		return &app.TextInput{Editor: &w.filterText}
+	}
+	if context.ID == hitDatabaseWindowPageJump {
+		return &app.TextInput{Editor: &w.pageJump}
 	}
 	for index := range w.editFields {
 		if context.ID == hitDatabaseWindowEditFields.At(index) {

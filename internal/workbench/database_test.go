@@ -439,7 +439,7 @@ func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 		profile := databaseProfile{ID: "database_test", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}}
-		w := &databaseWindow{owner: state, profile: profile, client: client, ctx: ctx, cancel: cancel}
+		w := &databaseWindow{owner: state, profile: profile, client: client, ctx: ctx, cancel: cancel, browserTab: databaseBrowserSQL}
 		w.queryField.Bind(&w.query)
 		w.rows.rows = &w.result.Rows
 		w.result, w.resultColumns = client.result, slices.Clone(client.result.Columns)
@@ -456,7 +456,7 @@ func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 		}
 		driver := nativeWindowDriver(t, config)
 		snapshot := driver.Snapshot()
-		for index, id := range []gfx.ID{hitDatabaseWindowQuery, hitDatabaseWindowRun, hitDatabaseWindowSchema, hitDatabaseWindowRows.At(0)} {
+		for index, id := range []gfx.ID{hitDatabaseWindowQuery, hitDatabaseWindowRun, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowRows.At(0)} {
 			if !slices.ContainsFunc(snapshot.Hits, func(hit gfx.Hit) bool { return hit.ID == id }) {
 				t.Fatalf("database window did not paint hit %d (%v)", index, id)
 			}

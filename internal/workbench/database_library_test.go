@@ -19,6 +19,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
 )
 
@@ -340,7 +341,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		state.saveDatabaseFavorite(profile.ID, profile.Kind, "A very long saved query name that must stay inside its control", "SHOW TABLES")
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"users"}}}}
-		w := &databaseWindow{owner: state, profile: profile, client: client, ctx: ctx, cancel: cancel, schemaMode: true, schemaKind: "mysql-tables"}
+		w := &databaseWindow{owner: state, profile: profile, client: client, ctx: ctx, cancel: cancel, schemaMode: true, schemaKind: "mysql-tables", browserTab: databaseBrowserSQL, pagination: pagination.State{Page: 1, PageSize: 50}}
 		w.queryField.Bind(&w.query)
 		w.favoriteField.Bind(&w.favoriteName)
 		w.rows.rows = &w.result.Rows
@@ -378,7 +379,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowHistoryClear, hitDatabaseWindowFavorite, hitDatabaseWindowFavDelete, hitDatabaseWindowObject, hitDatabaseWindowStructure, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowRows.At(0)} {
+		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowHistoryClear, hitDatabaseWindowFavorite, hitDatabaseWindowFavDelete, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowRows.At(0)} {
 			found := false
 			for _, hit := range driver.Snapshot().Hits {
 				if hit.ID != id {
@@ -427,7 +428,9 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 				return dbclient.Result{Columns: []string{"Database"}, Rows: [][]string{{"odd`name"}}}, nil
 			case "SHOW TABLES FROM `odd``name`":
 				return dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"user`table"}}}, nil
-			case "SELECT * FROM `odd``name`.`user``table` LIMIT 1000":
+			case "SELECT COUNT(*) FROM `odd``name`.`user``table`":
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+			case "SELECT * FROM `odd``name`.`user``table` LIMIT 51 OFFSET 0":
 				return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
 			case "SHOW CREATE TABLE `odd``name`.`user``table`":
 				return dbclient.Result{Columns: []string{"Table", "Create Table"}, Rows: [][]string{{"user`table", "CREATE TABLE `user``table`"}}}, nil
@@ -450,8 +453,8 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		w.rebuildResultColumns()
 		w.table.Select(0)
 		w.runSelectedObject()
-		host.until(t, func() bool { return !w.running && len(navigation.queries) == 3 })
-		wantQueries := []string{"SHOW TABLES FROM `odd``name`", "SHOW CREATE TABLE `odd``name`.`user``table`", "SELECT * FROM `odd``name`.`user``table` LIMIT 1000"}
+		host.until(t, func() bool { return !w.running && len(navigation.queries) == 4 })
+		wantQueries := []string{"SHOW TABLES FROM `odd``name`", "SHOW CREATE TABLE `odd``name`.`user``table`", "SELECT COUNT(*) FROM `odd``name`.`user``table`", "SELECT * FROM `odd``name`.`user``table` LIMIT 51 OFFSET 0"}
 		if !reflect.DeepEqual(navigation.queries, wantQueries) || w.resultError != "" {
 			t.Fatalf("navigation queries=%#v error=%q", navigation.queries, w.resultError)
 		}
