@@ -135,6 +135,7 @@ type terminal struct {
 	commandReporting      bool
 	commandActive         bool
 	sftpRefreshPending    bool
+	syncCommandPending    bool
 	submittedLines        int
 	blink                 cursorBlink
 	wheelX                float32             // horizontal wheel travel not yet worth a whole cell
@@ -184,6 +185,10 @@ type terminal struct {
 	// worth one font-size point; see terminalZoomScroll. It is the pane's own, like
 	// wheelX and wheelY, so half a step in one pane does not complete in another.
 	zoomWheel float32
+
+	// gutterDigits is the high-water digit width reserved for this terminal's
+	// line numbers; see gutterNumberChars.
+	gutterDigits int
 
 	// preedit is the input-method composition, shown at the cursor.
 	preedit      app.TextState
@@ -515,6 +520,7 @@ func (state *State) configureTerminal(session *Session) {
 	}
 	session.term.screen.SetPromptToken(session.term.folderToken)
 	session.term.screen.SetDefaultCursor(state.terminalCursorStyle.termCursorStyle())
+	session.term.screen.SetCursorFromProgram(state.terminalCursorProgram)
 	session.term.openLink = state.openTerminalLink
 	session.term.clock = state.now
 	session.term.adoptIdleClock()
@@ -557,7 +563,11 @@ func (state *State) configureTerminal(session *Session) {
 			// command ran; one redrawn with nothing keyed is not.
 			if t.commandActive || (!t.commandReporting && t.folderIntegrationSeen && t.keyedSincePrompt) {
 				t.commandActive = false
-				t.sftpRefreshPending = true
+				if t.syncCommandPending {
+					t.syncCommandPending = false
+				} else {
+					t.sftpRefreshPending = true
+				}
 			}
 			t.inputGuard.start()
 			t.promptVersion++
@@ -590,7 +600,11 @@ func (state *State) configureTerminal(session *Session) {
 			if current.term != nil {
 				if current.term.commandActive {
 					current.term.commandActive = false
-					current.term.sftpRefreshPending = true
+					if current.term.syncCommandPending {
+						current.term.syncCommandPending = false
+					} else {
+						current.term.sftpRefreshPending = true
+					}
 				} else if current.term.submittedLines > 0 {
 					current.term.submittedLines--
 				}
@@ -634,7 +648,7 @@ func (t *terminal) resetFolderSync() {
 	t.inputLine = false
 	t.keyedSincePrompt = false
 	t.folderIntegrationSeen, t.commandReporting = false, false
-	t.commandActive, t.sftpRefreshPending = false, false
+	t.commandActive, t.sftpRefreshPending, t.syncCommandPending = false, false, false
 	t.reportedDirectory = term.Cwd{}
 	t.reportedHome = ""
 	// followSeq is left alone: it names reports, and a reconnect must not make
@@ -1730,17 +1744,22 @@ func (state *State) layoutForSession(sessionID uint32) terminalGeometry {
 // rectangle of the workbench page. The terminal pane is a component of the
 // window now, so its events and its Draw share these window coordinates.
 func (state *State) terminalWindowLayout(sessionID uint32) terminalGeometry {
+	var term *terminal
+	if session, ok := state.sessionByIDPointer(sessionID); ok {
+		term = session.term
+	}
+	pad := state.paddingFor(term)
 	chrome, sessionOK := state.terminalChromeForSession(sessionID)
 	if !sessionOK {
 		chrome = terminalChrome{top: infoBarHeight}
 	}
 	workspaceID, paneID, ok := state.deck.PaneForSession(layoutcore.SessionID(sessionID))
 	if !ok {
-		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, state.padding())
+		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, pad)
 	}
 	fraction, _, ok := state.paneFractionBounds(workspaceID, paneID)
 	if !ok {
-		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, state.padding())
+		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, pad)
 	}
 	bounds := pixelBounds(state.workspacePixelBoundsFor(workspaceID, state.viewport), fraction)
 	return terminalGeometryForArea(gfx.Rect{
@@ -1748,7 +1767,7 @@ func (state *State) terminalWindowLayout(sessionID uint32) terminalGeometry {
 		Y:      bounds.Y + chrome.top,
 		Width:  bounds.Width,
 		Height: max(bounds.Height-chrome.top, 0),
-	}, state.cellWidth, state.cellHeight, state.padding())
+	}, state.cellWidth, state.cellHeight, pad)
 }
 
 // fitTerminals gives every session's screen and pty the size the window now
@@ -1782,7 +1801,16 @@ func (state *State) fitTerminal(session *Session) {
 	}
 	t.prediction.reset()
 	t.sync = nil
-	t.screen.Resize(geometry.cols, geometry.rows)
+	// Reflow can push the line count past a power of ten and widen the gutter
+	// by one digit; converge before notifying the shell once.
+	for range gutterMaxNumberChars {
+		t.screen.Resize(geometry.cols, geometry.rows)
+		next := state.layoutForSession(session.ID)
+		if next.cols == geometry.cols && next.rows == geometry.rows {
+			break
+		}
+		geometry = next
+	}
 	if t.exec != nil {
 		// Reflow moves the lines above the cursor, so the command's block goes on
 		// from the line it last wrote; everything before that is already marked.
@@ -2010,6 +2038,11 @@ func (state *State) terminalText(sessionID uint32, event app.TextEvent) app.Text
 		return app.TextState{}
 	}
 	t := session.term
+	if state.terminalMenu.open && state.modal == modalNone {
+		// Only a key press can invoke a menu mnemonic. A late IME update
+		// must leave the underlying terminal and its composition untouched.
+		return t.preedit
+	}
 	// Text the user supplies, typed or pasted, takes the password offer back:
 	// Enter after it must submit what the user supplied, not the highlighted
 	// saved password.
@@ -2123,6 +2156,11 @@ func (t *terminal) consumeAcceptedKey(event gfx.KeyEvent) bool {
 func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventResult {
 	t := session.term
 	handled := gfx.EventResult{Handled: true}
+	if event.Key == gfx.KeyCapsLock {
+		// Caps Lock is the platform's lock state, not typing: the program gets
+		// the characters it types, and no terminal protocol encodes the key.
+		return handled
+	}
 	if t.preedit.Composing && event.Key == gfx.KeyEnter && event.Modifiers == 0 && !t.screen.Modes().AltScreen {
 		return handled
 	}
@@ -2224,14 +2262,18 @@ func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventR
 			return handled
 		}
 		scrolled := t.screen.ViewOffset() > 0
+		logical := bytes
+		if win32Key {
+			logical = term.Win32LogicalKey(event)
+		}
 		var predictionChanged bool
-		if !win32Key && len(bytes) == 1 && bytes[0] == '\t' {
-			predictionChanged = t.prediction.tab()
+		if len(logical) == 1 && (logical[0] == '\t' || logical[0] == '\r' || logical[0] == '\n') {
+			predictionChanged = t.prediction.seal()
 		} else {
 			predictionChanged = t.prediction.reset()
 		}
 		if win32Key {
-			state.typedWin32Key(session, bytes, term.Win32LogicalKey(event), true)
+			state.typedWin32Key(session, bytes, logical, true)
 		} else {
 			state.typed(session, bytes)
 		}

@@ -185,6 +185,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	if state.interfaceFontRowVisible() {
 		row(settingsAppearance, m.SettingsInterfaceFont, "")
 	}
+	row(settingsAppearance, m.SettingsToastPosition, "")
 	row(settingsAppearance, m.SettingsToolbarPosition, m.SettingsToolbarPositionDescription)
 	row(settingsAppearance, m.SettingsTabOrientation, m.SettingsTabOrientationDescription)
 	if state.tabOrientation == tabsVertical {
@@ -199,6 +200,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsTerminal, tools.LineHeightRow, "")
 	row(settingsTerminal, tools.GutterRow, tools.GutterDescription)
 	row(settingsTerminal, tools.CursorRow, tools.CursorDescription)
+	row(settingsTerminal, tools.CursorProgramRow, tools.CursorProgramDescription)
 	row(settingsTerminal, tools.IntenseRow, tools.IntenseDescription)
 	row(settingsTerminal, m.SettingsTerminalScrollback, m.SettingsTerminalScrollbackDescription)
 	row(settingsTerminal, m.SettingsTerminalClipboard, m.SettingsTerminalClipboardDescription)

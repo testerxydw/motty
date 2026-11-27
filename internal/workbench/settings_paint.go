@@ -348,8 +348,8 @@ func (state *State) paintGeneralSettings(page *settingsPage) {
 						state.save()
 					}
 				})
-			settingsChoiceRow(page, messages.SettingsTabDoubleClick, messages.SettingsTabDoubleClickDescription, &state.tabDoubleClick, settingsTabDoubleClickChoices[:], state.settingsTabDoubleClickLabel,
-				func() { state.save() }, nil)
+			settingsSelectRow(page, messages.SettingsTabDoubleClick, messages.SettingsTabDoubleClickDescription, &state.tabDoubleClick, settingsTabDoubleClickChoices[:], state.settingsTabDoubleClickLabel, nil,
+				func() { state.save() })
 			page.toggleRow(messages.SettingsTabNumbers, messages.SettingsTabNumbersDescription, state.tabNumbers, hitSettingsTabNumbers)
 			numberKey := state.tabNumberChoice()
 			settingsChoiceRow(page, messages.SettingsTabNumberKeys, messages.SettingsTabNumberKeysDescription, &numberKey, tabNumberChoices[:], state.tabNumberChoiceLabel,
@@ -398,6 +398,8 @@ func (state *State) paintAppearanceSettings(page *settingsPage) {
 				page.valueActionRow(messages.SettingsInterfaceFont, state.interfaceFontDescription(), state.interfaceFontInEffect(), !state.uiFont.supported,
 					components.ButtonAction{ID: hitInterfaceFontChoose, Label: state.messages.Tools.FontChoose, Variant: components.ButtonOutline})
 			}
+			settingsSelectRow(page, messages.SettingsToastPosition, "", &state.toastPlacement, settingsToastPlacementChoices[:], state.settingsToastPlacementLabel,
+				nil, func() { state.save() })
 			settingsChoiceRow(page, messages.SettingsToolbarPosition, messages.SettingsToolbarPositionDescription, &state.terminalToolbarPosition, settingsToolbarPositionChoices[:], state.settingsToolbarPositionLabel,
 				func() { state.applyTerminalToolbarPosition(); state.save() }, nil)
 			settingsChoiceRow(page, messages.SettingsTabOrientation, messages.SettingsTabOrientationDescription, &state.tabOrientation, settingsTabOrientationChoices[:], state.settingsTabOrientationLabel,
@@ -465,12 +467,12 @@ func (state *State) paintTerminalSettings(page *settingsPage) {
 			page.toggleRow(state.messages.Tools.CursorRow, state.messages.Tools.CursorDescription, !state.terminalCursorSteady, hitSettingsCursorToggle)
 			settingsChoiceRow(page, state.messages.Tools.CursorShapeRow, state.messages.Tools.CursorShapeDescription, &state.terminalCursorStyle, settingsCursorStyleChoices[:], state.settingsCursorStyleLabel,
 				func() { state.applyTerminalCursorStyle(); state.save() }, nil)
+			page.toggleRow(state.messages.Tools.CursorProgramRow, state.messages.Tools.CursorProgramDescription, !state.terminalCursorProgram, hitSettingsCursorProgram)
 			settingsChoiceRow(page, state.messages.Tools.CursorThicknessRow, "", &state.terminalCursorThickness, settingsCursorThicknessChoices[:], state.settingsCursorThicknessLabel,
 				func() { state.save() }, nil)
 			settingsChoiceRow(page, state.messages.Tools.IntenseRow, state.messages.Tools.IntenseDescription, &state.terminalIntense, settingsIntenseChoices[:], state.settingsIntenseLabel,
 				func() { state.rebuildTerminalLook(); state.save() }, nil)
-			settingsChoiceRow(page, messages.SettingsTerminalScrollback, messages.SettingsTerminalScrollbackDescription, &state.terminalScrollback, settingsScrollbackChoices[:], state.settingsScrollbackLabel,
-				func() { state.applyTerminalScrollback(); state.save() }, nil)
+			state.paintScrollbackSetting(page)
 			settingsChoiceRow(page, messages.SettingsTerminalClipboard, messages.SettingsTerminalClipboardDescription, &state.terminalClipboard, settingsClipboardChoices[:], state.settingsClipboardLabel,
 				func() { state.save() }, nil)
 			page.toggleRow(state.messages.Tools.CopyOnSelectRow, state.messages.Tools.CopyOnSelectDescription, state.terminalCopyOnSelect, hitSettingsCopyOnSelect)

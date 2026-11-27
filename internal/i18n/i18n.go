@@ -336,6 +336,13 @@ type Messages struct {
 	SettingsToolbarPositionDescription     string
 	SettingsToolbarPositionLeft            string
 	SettingsToolbarPositionRight           string
+	SettingsToastPosition                  string
+	SettingsToastTopCenter                 string
+	SettingsToastTopLeft                   string
+	SettingsToastTopRight                  string
+	SettingsToastBottomCenter              string
+	SettingsToastBottomLeft                string
+	SettingsToastBottomRight               string
 	SettingsToolbarSize                    string
 	SettingsToolbarSizeSmall               string
 	SettingsToolbarSizeMedium              string
@@ -448,6 +455,7 @@ type Messages struct {
 	CopyAddressAndPort                     string
 	CopyConnectionName                     string
 	MenuPaste                              string
+	MenuPasteSelection                     string
 	MenuSelectAll                          string
 	MenuClearScreen                        string
 	MenuClearScrollback                    string
@@ -601,6 +609,7 @@ type Messages struct {
 	ColorPickerApply                     string
 	ColorPickerInvalid                   string
 	ColorNone                            string
+	ColorRandom                          string
 	ColorGreen                           string
 	ColorYellow                          string
 	ColorOrange                          string

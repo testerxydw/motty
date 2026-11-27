@@ -306,6 +306,11 @@ type transferRecord struct {
 	settled  bool
 	// paused holds the transfer back; active says a goroutine is running it.
 	paused, active bool
+	// executing is true while runTransfer is inside execute; overlapped is set
+	// when two or more transfers execute on the subsystem at once; probing is
+	// true while waiting for exclusive subsystem access to probe a failed item
+	// serially so schedule does not start new concurrent transfers mid-probe.
+	executing, overlapped, probing bool
 	// canceledByUser is set by CancelTransfer, the user's own decision to give
 	// the transfer up. Cancel and Close end a transfer too, but they are about
 	// the connection, and what the transfer left behind is kept for a retry.
@@ -413,6 +418,14 @@ type Worker struct {
 	// resume is closed and replaced whenever a paused transfer may go on or be
 	// stopped, which wakes those waiting in a copy loop.
 	resume chan struct{}
+	// serial latches for serialGen (the active subsystem generation) once a
+	// serial probe of a concurrent SSH_FX_FAILURE succeeds, proving the server
+	// refused concurrency rather than the item itself. schedule caps active
+	// transfers at one while latched or probing, and folder uploads move one
+	// item at a time. serialWait wakes waiters when a transfer yields/finishes.
+	serial     bool
+	serialGen  uint64
+	serialWait chan struct{}
 	// transferGroup counts the goroutines running transfers.
 	transferGroup sync.WaitGroup
 	// linksGroup counts the goroutines resolving a listing's symbolic links after
@@ -715,6 +728,10 @@ func (worker *Worker) schedule() {
 	if worker.closedLocked() {
 		return
 	}
+	limit := worker.parallel
+	if worker.isSerialLocked(worker.generation) || worker.anyProbingLocked() {
+		limit = 1
+	}
 	running := 0
 	for index := range worker.transfers {
 		if worker.transfers[index].active {
@@ -722,7 +739,7 @@ func (worker *Worker) schedule() {
 		}
 	}
 	for index := range worker.transfers {
-		if running >= worker.parallel {
+		if running >= limit {
 			return
 		}
 		record := &worker.transfers[index]
@@ -740,12 +757,229 @@ func (worker *Worker) schedule() {
 }
 
 // runTransfer is the goroutine of one transfer.
+//
+// An inner stage (ensureRemoteDirectories, uploadPlanned, download, remoteCopy)
+// that already ran a serial probe clears record.overlapped via acquireSerialSlot,
+// so retryOverlapped here only re-runs execute when the failure happened before
+// any sub-item probe ran (for example, a single-file transfer or pre-transfer
+// directory/scan error).
 func (worker *Worker) runTransfer(next request) {
 	defer worker.transferGroup.Done()
+	generation := worker.snapshot()
+	worker.enterExecute(next.id)
 	result := worker.execute(next)
+	if err := worker.retryOverlapped(generation, next.id, result.Err, func() {
+		worker.resetTransferProgress(next.id)
+	}, func() error {
+		result = worker.execute(next)
+		return result.Err
+	}); err != nil {
+		result.Err = err
+	}
+	worker.leaveExecute(next.id)
 	worker.finishTransfer(next.id, result)
 	worker.publish(result)
 	worker.schedule()
+}
+
+func (worker *Worker) isSerialLocked(generation uint64) bool {
+	return worker.serial && worker.serialGen == generation
+}
+
+func (worker *Worker) isSerial(generation uint64) bool {
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	return worker.isSerialLocked(generation)
+}
+
+func (worker *Worker) anyProbingLocked() bool {
+	for index := range worker.transfers {
+		if worker.transfers[index].active && worker.transfers[index].probing {
+			return true
+		}
+	}
+	return false
+}
+
+func (worker *Worker) uploadInFlightLimit(generation uint64) int {
+	if worker.isSerial(generation) {
+		return 1
+	}
+	return uploadFilesInFlight
+}
+
+func (worker *Worker) latchSerial(generation uint64) {
+	worker.mu.Lock()
+	if worker.generation == generation {
+		worker.serial = true
+		worker.serialGen = generation
+	}
+	worker.mu.Unlock()
+}
+
+func (worker *Worker) serialWaitLocked() <-chan struct{} {
+	if worker.serialWait == nil {
+		worker.serialWait = make(chan struct{})
+	}
+	return worker.serialWait
+}
+
+func (worker *Worker) wakeSerialLocked() {
+	if worker.serialWait != nil {
+		close(worker.serialWait)
+		worker.serialWait = nil
+	}
+}
+
+func (worker *Worker) enterExecute(id uint64) {
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if record := worker.transferLocked(id); record != nil {
+		record.executing = true
+	}
+	executing := 0
+	for index := range worker.transfers {
+		if worker.transfers[index].executing {
+			executing++
+		}
+	}
+	if executing > 1 {
+		for index := range worker.transfers {
+			if worker.transfers[index].executing {
+				worker.transfers[index].overlapped = true
+			}
+		}
+	}
+}
+
+func (worker *Worker) leaveExecute(id uint64) {
+	worker.mu.Lock()
+	if record := worker.transferLocked(id); record != nil {
+		record.executing = false
+		record.overlapped = false
+		record.probing = false
+	}
+	worker.wakeSerialLocked()
+	worker.mu.Unlock()
+}
+
+func (worker *Worker) isOverlapped(id uint64) bool {
+	if id == 0 {
+		return false
+	}
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	record := worker.transferLocked(id)
+	return record != nil && record.overlapped
+}
+
+func (worker *Worker) otherExecutingLocked(id uint64) bool {
+	for index := range worker.transfers {
+		record := &worker.transfers[index]
+		if record.executing && record.snapshot.ID != id {
+			return true
+		}
+	}
+	return false
+}
+
+// acquireSerialSlot clears id's overlapped flag and waits until no other
+// transfer is executing on the subsystem before resuming id alone to probe
+// whether the failure was caused by concurrency. While probing is set,
+// schedule caps new transfers at one so nothing else overlaps the probe.
+func (worker *Worker) acquireSerialSlot(generation, id uint64) bool {
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if record := worker.transferLocked(id); record != nil {
+		record.executing = false
+		record.overlapped = false
+		record.probing = true
+	}
+	worker.wakeSerialLocked()
+	for {
+		if worker.closedLocked() || worker.generation != generation {
+			if record := worker.transferLocked(id); record != nil {
+				record.probing = false
+			}
+			return false
+		}
+		record := worker.transferLocked(id)
+		if record == nil || record.snapshot.State == TransferCanceled {
+			if record != nil {
+				record.probing = false
+			}
+			return false
+		}
+		if !worker.otherExecutingLocked(id) {
+			record.executing = true
+			return true
+		}
+		wait := worker.serialWaitLocked()
+		worker.mu.Unlock()
+		select {
+		case <-wait:
+		case <-worker.done:
+			worker.mu.Lock()
+			if record := worker.transferLocked(id); record != nil {
+				record.probing = false
+			}
+			return false
+		}
+		worker.mu.Lock()
+	}
+}
+
+func (worker *Worker) finishSerialProbe(id uint64) {
+	worker.mu.Lock()
+	if record := worker.transferLocked(id); record != nil {
+		record.probing = false
+	}
+	worker.mu.Unlock()
+}
+
+func (worker *Worker) retryOverlapped(generation, id uint64, err error, beforeRetry func(), action func() error) error {
+	if err == nil || !worker.isOverlapped(id) || worker.stopped(generation, id) || !isConcurrentSFTPFailure(err) {
+		return err
+	}
+	if !worker.acquireSerialSlot(generation, id) {
+		return ErrCanceled
+	}
+	defer worker.finishSerialProbe(id)
+	if beforeRetry != nil {
+		beforeRetry()
+	}
+	retryErr := action()
+	if retryErr == nil {
+		worker.latchSerial(generation)
+	}
+	return retryErr
+}
+
+// isConcurrentSFTPFailure reports a generic SSH_FX_FAILURE status, which
+// bastion proxies and concurrency-limited SFTP servers return when multiple
+// files or directory requests run concurrently on one session.
+func isConcurrentSFTPFailure(err error) bool {
+	if errors.Is(err, sftp.ErrSSHFxFailure) {
+		return true
+	}
+	var status *sftp.StatusError
+	return errors.As(err, &status) && status.FxCode() == sftp.ErrSSHFxFailure
+}
+
+func (worker *Worker) resetTransferProgress(id uint64) {
+	worker.mu.Lock()
+	if record := worker.transferLocked(id); record != nil {
+		now := worker.clock()
+		record.snapshot.FilesDone = 0
+		record.snapshot.BytesDone = 0
+		record.snapshot.Resumed = 0
+		record.snapshot.BytesPerSecond = 0
+		record.rate = 0
+		record.rateBytes = 0
+		record.rateAt = now
+	}
+	worker.mu.Unlock()
+	worker.changed()
 }
 
 // Pause holds a transfer back: one that has not started stays where it is, one
@@ -1029,6 +1263,7 @@ func (worker *Worker) CancelTransfer(id uint64) bool {
 	// ends a read waiting on the network.
 	source := worker.takeSourceLocked(id)
 	worker.wakeLocked()
+	worker.wakeSerialLocked()
 	worker.mu.Unlock()
 	if source != nil {
 		_ = source.Close()
@@ -1176,6 +1411,7 @@ func (worker *Worker) invalidate() Remote {
 	worker.generation++
 	client := worker.client
 	worker.client = nil
+	worker.wakeSerialLocked()
 	worker.mu.Unlock()
 	return client
 }
@@ -1293,7 +1529,10 @@ func (worker *Worker) setProgress(id uint64, files int, bytes, resumed int64) {
 		record.snapshot.FilesDone = files
 		record.snapshot.BytesDone = bytes
 		record.snapshot.Resumed = resumed
-		if record.snapshot.State == TransferRunning && now.Sub(record.rateAt) >= rateWindow {
+		if bytes < record.rateBytes {
+			record.rateAt, record.rateBytes, record.rate = now, bytes, 0
+			record.snapshot.BytesPerSecond = 0
+		} else if record.snapshot.State == TransferRunning && now.Sub(record.rateAt) >= rateWindow {
 			instant := float64(bytes-record.rateBytes) / now.Sub(record.rateAt).Seconds()
 			if record.rate == 0 {
 				record.rate = instant
@@ -1722,7 +1961,11 @@ func (worker *Worker) upload(client Remote, next request, generation uint64) (fi
 		if worker.stopped(generation, next.id) {
 			return 0, 0, 0, ErrCanceled
 		}
-		if err := putRemoteLink(advanced, link.remote, link.target, next.policy); err != nil {
+		err := putRemoteLink(advanced, link.remote, link.target, next.policy)
+		err = worker.retryOverlapped(generation, next.id, err, nil, func() error {
+			return putRemoteLink(advanced, link.remote, link.target, next.policy)
+		})
+		if err != nil {
 			return 0, 0, 0, err
 		}
 	}
@@ -1763,71 +2006,37 @@ type plannedLink struct {
 // files can hold this many times uploadWindow of buffers at its peak.
 const uploadFilesInFlight = 32
 
-// ensureRemoteDirectories makes paths, which are all children of directories
-// that already exist, with up to uploadFilesInFlight round trips in flight. The
-// first failure stops new ones from starting.
-func (worker *Worker) ensureRemoteDirectories(client transferRemote, transferID uint64, generation uint64, paths []string) error {
-	workers := min(uploadFilesInFlight, len(paths))
+// runConcurrentBounded runs items across up to limit goroutines, stopping new
+// starts on the first failure and returning its item index alongside the error.
+func runConcurrentBounded[T any](items []T, limit int, fn func(index int, item T) error) (int, error) {
+	workers := min(limit, len(items))
 	if workers == 0 {
-		return nil
+		return -1, nil
 	}
-	tasks := make(chan string)
-	var (
-		group sync.WaitGroup
-		stop  = make(chan struct{})
-		once  sync.Once
-		fail  error
-	)
-	stopWith := func(err error) {
-		once.Do(func() {
-			fail = err
-			close(stop)
-		})
-	}
-	group.Add(workers)
-	for range workers {
-		go func() {
-			defer group.Done()
-			for remotePath := range tasks {
-				if worker.stopped(generation, transferID) {
-					stopWith(ErrCanceled)
-					return
-				}
-				if err := ensureRemoteDirectory(client, remotePath); err != nil {
-					stopWith(err)
-					return
-				}
+	if workers == 1 {
+		for index, item := range items {
+			if err := fn(index, item); err != nil {
+				return index, err
 			}
-		}()
-	}
-sending:
-	for _, remotePath := range paths {
-		select {
-		case <-stop:
-			break sending
-		case tasks <- remotePath:
 		}
+		return -1, nil
 	}
-	close(tasks)
-	group.Wait()
-	return fail
-}
-
-// uploadPlanned uploads a directory's files with a few in flight. The first
-// failure stops new files from starting; files already in flight finish and
-// keep the partials their policy allows, and their bytes stay counted.
-func (worker *Worker) uploadPlanned(client transferRemote, next request, generation uint64, files []plannedUpload, progress *transferProgress) error {
-	workers := min(uploadFilesInFlight, len(files))
-	tasks := make(chan plannedUpload)
+	type indexedItem struct {
+		index int
+		item  T
+	}
+	tasks := make(chan indexedItem)
 	var (
-		group sync.WaitGroup
-		stop  = make(chan struct{})
-		once  sync.Once
-		fail  error
+		group     sync.WaitGroup
+		stop      = make(chan struct{})
+		once      sync.Once
+		fail      error
+		failIndex = -1
 	)
-	stopWith := func(err error) {
+	stopWith := func(index int, err error) {
 		once.Do(func() {
 			fail = err
+			failIndex = index
 			close(stop)
 		})
 	}
@@ -1836,29 +2045,111 @@ func (worker *Worker) uploadPlanned(client transferRemote, next request, generat
 		go func() {
 			defer group.Done()
 			for task := range tasks {
-				if worker.stopped(generation, next.id) {
-					stopWith(ErrCanceled)
+				if err := fn(task.index, task.item); err != nil {
+					stopWith(task.index, err)
 					return
 				}
-				if _, _, err := worker.uploadFile(client, task.local, task.remote, task.info, next.policy, generation, next.id, 0, progress); err != nil {
-					stopWith(err)
-					return
-				}
-				progress.fileFinished()
 			}
 		}()
 	}
 sending:
-	for _, task := range files {
+	for index, item := range items {
 		select {
 		case <-stop:
 			break sending
-		case tasks <- task:
+		case tasks <- indexedItem{index: index, item: item}:
 		}
 	}
 	close(tasks)
 	group.Wait()
-	return fail
+	return failIndex, fail
+}
+
+// ensureRemoteDirectories makes paths, which are all children of directories
+// that already exist, with up to uploadFilesInFlight round trips in flight. If
+// a concurrent request returns SSH_FX_FAILURE, only the failed directory is
+// probed serially; serial mode latches for the active subsystem generation only
+// if that probe succeeds.
+func (worker *Worker) ensureRemoteDirectories(client transferRemote, transferID uint64, generation uint64, paths []string) error {
+	limit := worker.uploadInFlightLimit(generation)
+	run := func(concurrency int, skip int) (int, error) {
+		return runConcurrentBounded(paths, concurrency, func(index int, remotePath string) error {
+			if index == skip {
+				return nil
+			}
+			if worker.stopped(generation, transferID) {
+				return ErrCanceled
+			}
+			return ensureRemoteDirectory(client, remotePath)
+		})
+	}
+	failIndex, err := run(limit, -1)
+	if err != nil && (min(limit, len(paths)) > 1 || worker.isOverlapped(transferID)) && !worker.stopped(generation, transferID) && isConcurrentSFTPFailure(err) {
+		if !worker.acquireSerialSlot(generation, transferID) {
+			return ErrCanceled
+		}
+		defer worker.finishSerialProbe(transferID)
+		if probeErr := ensureRemoteDirectory(client, paths[failIndex]); probeErr != nil {
+			return probeErr
+		}
+		worker.latchSerial(generation)
+		_, err = run(1, failIndex)
+	}
+	return err
+}
+
+// uploadPlanned uploads a directory's files with up to uploadFilesInFlight in
+// flight. If a concurrent upload returns SSH_FX_FAILURE, only the failed file
+// is probed serially; serial mode latches for the active subsystem generation
+// only if that single-file probe succeeds, leaving already-committed files
+// untouched and uploading only the remaining files one at a time.
+func (worker *Worker) uploadPlanned(client transferRemote, next request, generation uint64, files []plannedUpload, progress *transferProgress) error {
+	limit := worker.uploadInFlightLimit(generation)
+	completed := make([]bool, len(files))
+	resumedBytes := make([]int64, len(files))
+	uploadOne := func(index int, task plannedUpload) error {
+		if completed[index] {
+			return nil
+		}
+		if worker.stopped(generation, next.id) {
+			return ErrCanceled
+		}
+		_, resumed, err := worker.uploadFile(client, task.local, task.remote, task.info, next.policy, generation, next.id, 0, progress)
+		if err != nil {
+			return err
+		}
+		completed[index] = true
+		resumedBytes[index] = resumed
+		progress.fileFinished()
+		return nil
+	}
+	failIndex, err := runConcurrentBounded(files, limit, uploadOne)
+	if err != nil && (min(limit, len(files)) > 1 || worker.isOverlapped(next.id)) && !worker.stopped(generation, next.id) && isConcurrentSFTPFailure(err) {
+		if !worker.acquireSerialSlot(generation, next.id) {
+			return ErrCanceled
+		}
+		defer worker.finishSerialProbe(next.id)
+		resetProgress := func() {
+			var doneFiles int
+			var doneBytes, doneResumed int64
+			for index, ok := range completed {
+				if ok {
+					doneFiles++
+					doneBytes += files[index].info.Size()
+					doneResumed += resumedBytes[index]
+				}
+			}
+			progress.reset(doneFiles, doneBytes, doneResumed)
+		}
+		resetProgress()
+		if probeErr := uploadOne(failIndex, files[failIndex]); probeErr != nil {
+			resetProgress()
+			return probeErr
+		}
+		worker.latchSerial(generation)
+		_, err = runConcurrentBounded(files, 1, uploadOne)
+	}
+	return err
 }
 
 // transferProgress counts one directory transfer from the several file uploads
@@ -1914,6 +2205,15 @@ func (progress *transferProgress) counts() (files int, bytes, resumed int64) {
 	progress.mu.Lock()
 	defer progress.mu.Unlock()
 	return progress.files, progress.bytes, progress.resumed
+}
+
+func (progress *transferProgress) reset(files int, bytes, resumed int64) {
+	progress.mu.Lock()
+	defer progress.mu.Unlock()
+	progress.files = files
+	progress.bytes = bytes
+	progress.resumed = resumed
+	progress.reportLocked()
 }
 
 func (worker *Worker) legacyUpload(client Remote, localPath, remotePath string, generation uint64) (written int64, err error) {
@@ -2339,8 +2639,16 @@ func (worker *Worker) remoteCopy(destination Remote, next request, generation ui
 				return remoteSource.OpenTransferFile(sourcePath, os.O_RDONLY)
 			}
 			info := plannedFileInfo{name: path.Base(sourcePath), size: item.size, mode: item.mode, modTime: item.modTime}
+			bytesBefore, resumedBefore := bytes, resumed
 			sink := newFileSink(worker, next.id, files, bytes)
 			written, continued, copyErr := worker.uploadStream(client, open, info, sourcePath, targetPath, next.policy, generation, next.id, 0, sink)
+			copyErr = worker.retryOverlapped(generation, next.id, copyErr, func() {
+				worker.setProgress(next.id, files, bytesBefore, resumedBefore)
+			}, func() error {
+				retrySink := newFileSink(worker, next.id, files, bytesBefore)
+				written, continued, copyErr = worker.uploadStream(client, open, info, sourcePath, targetPath, next.policy, generation, next.id, 0, retrySink)
+				return copyErr
+			})
 			bytes += written
 			resumed += continued
 			if copyErr != nil {
@@ -2495,7 +2803,14 @@ func (worker *Worker) download(client Remote, next request, generation uint64) (
 			}
 			continue
 		}
+		bytesBefore, resumedBefore := bytes, resumed
 		written, continued, err := worker.downloadFile(advanced, item.remote, localPath, item.mode, item.modTime, item.size, next.policy, generation, next.id, files, bytes)
+		err = worker.retryOverlapped(generation, next.id, err, func() {
+			worker.setProgress(next.id, files, bytesBefore, resumedBefore)
+		}, func() error {
+			written, continued, err = worker.downloadFile(advanced, item.remote, localPath, item.mode, item.modTime, item.size, next.policy, generation, next.id, files, bytesBefore)
+			return err
+		})
 		bytes += written
 		resumed += continued
 		if err != nil {
@@ -3911,8 +4226,7 @@ func (worker *Worker) removeDirectory(client Remote, remotePath string, force bo
 	if !ok {
 		return 0, fmt.Errorf("sftp: remove directory is not supported by the remote")
 	}
-	items := 0
-	removed, failed, firstErr := worker.removeTree(client, remotePath, remover, generation, force, 0, &items)
+	removed, failed, firstErr := worker.removeTree(client, remotePath, remover, generation, force)
 	if firstErr != nil && IsFatalRemoveError(firstErr) {
 		return removed, firstErr
 	}
@@ -3925,95 +4239,216 @@ func (worker *Worker) removeDirectory(client Remote, remotePath string, force bo
 	return removed, nil
 }
 
-// removeTree empties one folder and then removes it. items counts everything
-// attempted across the whole walk, so the work stays bounded even if entries
-// keep failing. removed and failed count entries that left the server and
-// entries that could not; a normal removal returns at the first failure.
-func (worker *Worker) removeTree(client Remote, remotePath string, remover remoteDirectoryRemover, generation uint64, force bool, depth int, items *int) (removed int, failed int, firstErr error) {
-	if depth > maxRemoveDepth {
-		return 0, 0, fmt.Errorf("%w: %s is nested deeper than %d folders", errRemoveLimit, remotePath, maxRemoveDepth)
+// removeInFlight is how many removal round trips run at once. Removing a file
+// is one SFTP request, so a tree of thousands of entries one at a time costs
+// that many round trips: a Nuxt .output of 7,000 entries took minutes over a
+// 50 ms link while the panel showed only "Deleting". SFTP is a request-id
+// protocol and every mature client pipelines these requests; the count is the
+// one a directory upload already uses.
+const removeInFlight = uploadFilesInFlight
+
+// removalRun is the shared state of the pipelined removal of one tree. A forced
+// run counts every failure and keeps going; a normal one stops starting new
+// requests at the first failure, and requests already sent still finish.
+type removalRun struct {
+	worker     *Worker
+	generation uint64
+	force      bool
+	inFlight   int
+
+	mu       sync.Mutex
+	removed  int
+	failed   int
+	firstErr error
+	stopped  bool
+}
+
+func (run *removalRun) noteLocked(err error) bool {
+	if err == nil {
+		return false
 	}
-	infos, err := client.ReadDir(remotePath)
-	if err != nil {
-		if IsPathNotFound(err) {
-			// It vanished under us: there is nothing left to remove, and the
-			// already-gone folder is one entry the removal does not have to
-			// retry.
-			return 1, 0, nil
-		}
-		// The folder cannot be read, so what is in it is unknown. Report why it
-		// could not be listed, not the server's "not empty" to removing it
-		// anyway, and lead with the cause so a status line that cuts the long
-		// path still shows it. An empty folder that merely cannot be listed goes.
-		if removeErr := remover.RemoveDirectory(remotePath); removeErr != nil {
-			return 0, 1, fmt.Errorf("sftp: %w, cannot list %s", err, remotePath)
-		}
-		return 1, 0, nil
+	if run.firstErr == nil {
+		run.firstErr = err
 	}
-	for _, info := range infos {
-		if info == nil {
-			continue
+	if !run.force || IsFatalRemoveError(err) {
+		run.stopped = true
+	}
+	return run.stopped
+}
+
+func (run *removalRun) halted() bool {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return run.stopped
+}
+
+// abort ends the run for a reason that is not one entry's failure.
+func (run *removalRun) abort(err error) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.firstErr == nil {
+		run.firstErr = err
+	}
+	run.stopped = true
+}
+
+// removalOutcome is what one call of removalRun.each did to its entry.
+type removalOutcome int
+
+const (
+	removalPending removalOutcome = iota // nothing was removed or refused: a folder was only read
+	removalDone                          // the entry left the server
+	removalFailed                        // the entry stayed
+)
+
+// each calls do for every index below n with up to inFlight calls at once. do
+// reports what became of the entry and why when it failed.
+func (run *removalRun) each(n int, do func(index int) (removalOutcome, error)) {
+	workers := min(run.inFlight, n)
+	if workers == 0 {
+		return
+	}
+	indexes := make(chan int)
+	var group sync.WaitGroup
+	group.Add(workers)
+	for range workers {
+		go func() {
+			defer group.Done()
+			for index := range indexes {
+				// A tree of any size is started and stopped by the user, so the
+				// run asks between entries rather than finishing what it no
+				// longer wants.
+				if run.worker.canceled(run.generation) {
+					run.abort(ErrCanceled)
+					continue
+				}
+				if run.halted() {
+					continue
+				}
+				outcome, err := do(index)
+				run.mu.Lock()
+				switch outcome {
+				case removalDone:
+					run.removed++
+				case removalFailed:
+					run.failed++
+				}
+				run.noteLocked(err)
+				run.mu.Unlock()
+			}
+		}()
+	}
+	for index := range n {
+		indexes <- index
+	}
+	close(indexes)
+	group.Wait()
+}
+
+// removeTree removes a folder and everything in it. The tree is read first,
+// level by level; then every file goes, and then the folders from the deepest
+// level up, each level only after the one below it is gone, so a folder is
+// removed after everything inside it. Within one step the requests are
+// pipelined. removed and failed count entries that left the server and entries
+// that could not; a normal removal stops at the first failure.
+//
+// Reading the whole tree before deleting also means a tree that is too large,
+// too deep or holds an unsafe name is refused with nothing deleted.
+func (worker *Worker) removeTree(client Remote, root string, remover remoteDirectoryRemover, generation uint64, force bool) (removed int, failed int, firstErr error) {
+	inFlight := removeInFlight
+	if IsSCP(client) {
+		// Each SCP operation is an exec channel of its own, and a server
+		// allows only a few sessions; running them in parallel would fail.
+		inFlight = 1
+	}
+	run := &removalRun{worker: worker, generation: generation, force: force, inFlight: inFlight}
+	var (
+		files  []string
+		levels [][]string // folders by depth, the root first
+		items  int
+	)
+	level := []string{root}
+	for depth := 0; len(level) > 0 && !run.halted(); depth++ {
+		if depth > maxRemoveDepth {
+			run.abort(fmt.Errorf("%w: %s is nested deeper than %d folders", errRemoveLimit, root, maxRemoveDepth))
+			break
 		}
-		// A tree of any size is started and stopped by the user, so the walk
-		// asks between entries rather than finishing a folder it no longer wants.
-		if worker.canceled(generation) {
-			return removed, failed, ErrCanceled
-		}
-		name := info.Name()
-		if !safeRemoteName(name) {
-			return removed, failed, fmt.Errorf("%w: %q", ErrPathTraversal, name)
-		}
-		*items++
-		if *items > maxTransferItems {
-			return removed, failed, fmt.Errorf("%w: %s holds more than %d items", errRemoveLimit, remotePath, maxTransferItems)
-		}
-		child := path.Join(remotePath, name)
-		// A link is removed as a link, never followed: its target is elsewhere.
-		if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			childRemoved, childFailed, err := worker.removeTree(client, child, remover, generation, force, depth+1, items)
-			removed += childRemoved
-			failed += childFailed
+		var (
+			next   []string
+			listed = make([]string, 0, len(level))
+			nextMu sync.Mutex
+		)
+		run.each(len(level), func(index int) (removalOutcome, error) {
+			folder := level[index]
+			infos, err := client.ReadDir(folder)
 			if err != nil {
-				fatal := IsFatalRemoveError(err)
-				if firstErr == nil {
-					firstErr = err
+				if IsPathNotFound(err) {
+					// It vanished under us: there is nothing left to remove, and
+					// the already-gone folder is one entry the removal does not
+					// have to retry.
+					return removalDone, nil
 				}
-				if !force || fatal {
-					return removed, failed, err
+				// The folder cannot be read, so what is in it is unknown. Report
+				// why it could not be listed, not the server's "not empty" to
+				// removing it anyway, and lead with the cause so a status line
+				// that cuts the long path still shows it. An empty folder that
+				// merely cannot be listed goes.
+				if removeErr := remover.RemoveDirectory(folder); removeErr != nil {
+					return removalFailed, fmt.Errorf("sftp: %w, cannot list %s", err, folder)
+				}
+				return removalDone, nil
+			}
+			var children, folders []string
+			for _, info := range infos {
+				if info == nil {
+					continue
+				}
+				name := info.Name()
+				if !safeRemoteName(name) {
+					return removalFailed, fmt.Errorf("%w: %q", ErrPathTraversal, name)
+				}
+				child := path.Join(folder, name)
+				// A link is removed as a link, never followed: its target is elsewhere.
+				if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+					folders = append(folders, child)
+				} else {
+					children = append(children, child)
 				}
 			}
-			continue
-		}
-		childRemoved, err := removeFile(client, child, force)
-		if childRemoved {
-			removed++
-		} else {
-			failed++
-		}
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+			nextMu.Lock()
+			defer nextMu.Unlock()
+			items += len(children) + len(folders)
+			if items > maxTransferItems {
+				return removalFailed, fmt.Errorf("%w: %s holds more than %d items", errRemoveLimit, root, maxTransferItems)
 			}
-			if !force {
-				return removed, failed, err
+			files = append(files, children...)
+			next = append(next, folders...)
+			listed = append(listed, folder)
+			return removalPending, nil
+		})
+		levels = append(levels, listed)
+		level = next
+	}
+	if run.halted() {
+		return run.removed, run.failed, run.firstErr
+	}
+	run.each(len(files), func(index int) (removalOutcome, error) {
+		removed, err := removeFile(client, files[index], force)
+		if removed {
+			return removalDone, err
+		}
+		return removalFailed, err
+	})
+	for depth := len(levels) - 1; depth >= 0 && !run.halted(); depth-- {
+		folders := levels[depth]
+		run.each(len(folders), func(index int) (removalOutcome, error) {
+			if err := remover.RemoveDirectory(folders[index]); err != nil {
+				return removalFailed, err
 			}
-		}
+			return removalDone, nil
+		})
 	}
-	if worker.canceled(generation) {
-		return removed, failed, ErrCanceled
-	}
-	if err := remover.RemoveDirectory(remotePath); err != nil {
-		failed++
-		if firstErr == nil {
-			firstErr = err
-		}
-		if !force {
-			return removed, failed, err
-		}
-		return removed, failed, firstErr
-	}
-	removed++
-	return removed, failed, nil
+	return run.removed, run.failed, run.firstErr
 }
 
 func chmod(client Remote, remotePath string, mode os.FileMode) error {

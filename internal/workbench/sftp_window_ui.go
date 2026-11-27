@@ -216,7 +216,7 @@ func (w *sftpWindow) paint(canvas *gfx.Canvas, size gfx.Size) {
 	} else if w.foreign.active {
 		w.paintForeignDrag(canvas)
 	}
-	w.notices.paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height})
+	w.notices.paintAt(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, w.owner.toastPlacement.position())
 	w.ui.tooltip.Paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	if !w.pendingFocus.IsZero() {
 		canvas.RequestFocus(w.pendingFocus)
@@ -394,7 +394,13 @@ func (w *sftpWindow) declareStatusLine(c ui.C) {
 		status = w.view.errorText
 	}
 	if !w.connected() {
-		status = m.SFTPWindow.Disconnected
+		if w.ownsConnection && w.session.reconnectPending {
+			status = w.owner.reconnectStatusText(c.Canvas(), &w.session)
+		} else if w.connecting() {
+			status = fmt.Sprintf(m.SFTPWindow.ConnectingFmt, w.session.Title)
+		} else {
+			status = m.SFTPWindow.Disconnected
+		}
 	}
 	if status == "" {
 		if w.browse.enabled {
@@ -576,7 +582,7 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 			}
 			if local || bounds.Width >= 340 {
 				icon(sftpWindowUp[sideIndex(local)], iconSFTPUp, m.SFTPUp, folder.path == "" || !local && (w.view.busy || !w.connected()), iconButtonQuiet)
-				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, !local && (w.view.busy || !w.connected()), iconButtonQuiet)
+				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, !local && (w.view.busy || (!w.connected() && !w.canReconnectOwned())), iconButtonQuiet)
 			}
 			if folder.showHidden {
 				icon(sftpWindowHidden[sideIndex(local)], iconEye, m.Tools.FilesHideHidden, false, iconButtonActive)
