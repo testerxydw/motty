@@ -1,0 +1,92 @@
+# Motty 编码与验证规范
+
+本规范适用于 Motty 仓库及其本地依赖 `../viva`。目标是以最小、可验证的改动维护 Go 1.26.11 原生桌面应用，并保证界面调研不影响用户正在使用的前台桌面。
+
+## 编码规范
+
+- 优先修改现有文件，保持改动范围与需求一致；不为假设中的未来需求引入抽象、兼容层或功能开关。
+- 遵循现有包结构、命名和 Viva 组件用法。提交前必须运行 `gofmt`，不得提交格式检查未通过的代码。
+- 默认不添加注释。只有约束、原因或不变量不明显时才添加一行简短注释，不描述代码字面行为。
+- `Paint` 与布局声明保持同步、无副作用，不在绘制过程中启动连接、查询、文件读写或其他后台任务。
+- 界面状态与连接生命周期分离。异步任务必须保留代次或序号检查，窗口关闭、切换连接或取消任务后，旧结果不得更新新状态。
+- 所有跨 goroutine 的界面更新必须通过宿主窗口的 `Post`/事件循环投递；不得直接并发修改编辑器、列表、表格、页面或其他 UI 状态。
+- 释放连接、goroutine、上下文和页面资源时成对处理；关闭路径必须幂等，并验证没有遗留任务访问已关闭对象。
+- 数据库标识符必须按对应数据库规则引用；筛选值使用参数绑定或安全编码，不得拼接用户输入。密码、令牌、私钥和完整连接凭据不得写入日志、测试输出、截图或提交内容。
+- 持久化字段变更遵循现有配置 epoch 与兼容性规则。新增可兼容字段不得随意提升 epoch；数组结构或不兼容变更必须先阅读存储兼容性说明。
+- 版本号唯一来源为 `viva.toml` 的 `[app].version`。发布标签、测试包和文档不得各自维护另一份版本号。
+- 变更文案时同步所有支持语言，保持键名和占位符一致，不得只修改中文或英文单一语言表。
+
+## 验证层级
+
+按改动范围由小到大执行，并在结果中写明实际通过的层级。
+
+1. **静态检查**
+   - `git diff --check`
+   - `test -z "$(gofmt -l .)"`
+   - 修改到的包执行 `go vet`。
+2. **定向自动化测试**
+   - 先运行与改动直接相关的测试，例如 `go test ./internal/workbench -run 'TestDatabase' -count=1`。
+   - 涉及并发、连接或异步投递时，对相关包执行 `go test -race`。
+3. **回归验证**
+   - 工作区或跨模块改动执行 `go test ./... -count=1`。
+   - 合并候选或广泛改动执行 `make check`；耗时的 race 全套可按 `Makefile` 分片执行。
+4. **界面验证**
+   - 优先使用现有 `headless` 测试验证布局、命中区域、键盘路由和文本输入。
+   - 必须运行真实图形程序时，只能使用本章规定的后台虚拟屏幕。
+   - 至少覆盖正常路径和一个边界状态，如空数据、连接失败、取消、关闭标签页或窄窗口。
+   - 单张截图只能证明当时可见状态，不能单独证明根因；自动化测试通过也不能冒充真机或真实数据库验证。
+5. **构建与打包**
+   - 发行构建执行 `go build ./cmd/motty`。
+   - Debian 测试包执行 `tools/test-deb.sh`，核对输出版本、`BUILD-INFO.txt`、包内二进制与 `SHA256SUMS`。
+
+测试超时、环境缺少依赖或结果不稳定时，不得写成“全部通过”。记录失败命令、错误和已排除原因；修复后重新运行受影响层级。
+
+## 后台虚拟屏幕验证
+
+### 强制边界
+
+- 不得把 Motty、Electerm、浏览器或其他图形程序启动到用户当前前台 `DISPLAY`。
+- 不得使用前台桌面的 `xdotool`、剪贴板、全局快捷键、窗口管理器或屏幕截图来操作应用。
+- 不得移动、聚焦、关闭或输入用户已有窗口。即使系统允许访问前台桌面，也不能这样做。
+- 虚拟屏幕中的自动化输入只能使用该屏幕的 `DISPLAY` 和明确属于测试应用的窗口 ID。
+- 使用一次性配置目录、测试密钥和测试账号。禁止使用生产数据、真实云端同步或未经明确授权的破坏性数据库操作。
+
+### 启动隔离环境
+
+Linux 下使用 Xvfb 创建独立显示，不连接用户桌面：
+
+```sh
+mkdir -p build
+go build -o build/motty-validation ./cmd/motty
+xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" sh -c '
+  test -n "${DISPLAY:-}"
+  export HOME="$PWD/build/virtual-home"
+  export XDG_CONFIG_HOME="$HOME/config"
+  export XDG_DATA_HOME="$HOME/data"
+  export XDG_CACHE_HOME="$HOME/cache"
+  export MOTTY_DATA_DIR="$HOME/motty-test"
+  export VIVA_SOFTWARE_RENDERING=1
+  mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$MOTTY_DATA_DIR"
+  "$PWD/build/motty-validation"
+'
+```
+
+`xvfb-run -a` 必须分配新的显示号。默认 XCB 构建在 Xvfb 中可能因缺少 DRI3 无法创建 Vulkan surface；`VIVA_SOFTWARE_RENDERING=1` 会创建真实 X11 窗口并用 CPU rasterizer 绘制，可用于后台界面验证，但不覆盖 Vulkan 或硬件 GPU。`vivagtk` 同样使用 CPU 绘制，适合验证 GTK/X11/Wayland shell，不应把这两种结果写成硬件图形验证。启动图形程序后、发送输入前，确认进程继承的 `DISPLAY` 与虚拟显示一致，并通过该显示查询窗口。若应用需要 GTK、Vulkan 或输入法，只安装和配置虚拟屏幕所需依赖，不得切换或改写前台桌面会话配置。
+
+### 截图与输入
+
+- 截图只截取虚拟显示根窗口或测试应用窗口，例如 `import -display "$DISPLAY" -window root /tmp/motty-virtual.png`。
+- 用 `xwininfo -display "$DISPLAY" -root -tree` 等只读查询确认测试窗口；不得用 shell `xdotool`、CDP、Playwright 或其他绕过 Computer Use Runtime 的路径发送桌面输入。
+- 自动化输入必须由明确绑定该虚拟显示和测试窗口的受支持工具执行；无法隔离绑定时改用 headless 测试，不操作前台桌面。
+- 每次状态切换后先查看虚拟屏幕截图，再决定下一步输入，避免盲目重放可能产生副作用的操作。
+- 测试结束只清理本次启动的测试进程和临时文件，不终止名称相近的用户进程。
+
+### 验证记录
+
+界面调研结果至少记录：
+
+- Motty 与 Viva 的 Git revision、是否包含未提交改动。
+- 使用的 `DISPLAY`、屏幕尺寸、构建标签、隔离数据目录。
+- 实际执行的启动、输入、测试命令及退出状态。
+- 截图路径和对应观察；明确区分代码推断、自动化结果与真实界面观察。
+- 未验证项和环境限制。不得把虚拟屏幕结果表述为前台真机验证。

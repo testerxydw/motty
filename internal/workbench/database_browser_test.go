@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -224,6 +226,239 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 			}
 		}
 	})
+}
+
+type synchronizedDatabaseClient struct {
+	kind    dbclient.Kind
+	query   func(context.Context, string) (dbclient.Result, error)
+	mu      sync.Mutex
+	queries []string
+}
+
+func (client *synchronizedDatabaseClient) Query(ctx context.Context, statement string, _ int) (dbclient.Result, error) {
+	client.mu.Lock()
+	client.queries = append(client.queries, statement)
+	client.mu.Unlock()
+	return client.query(ctx, statement)
+}
+
+func (client *synchronizedDatabaseClient) statements() []string {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return slices.Clone(client.queries)
+}
+
+func (client *synchronizedDatabaseClient) Exec(context.Context, string) (dbclient.Result, error) {
+	return dbclient.Result{}, fmt.Errorf("unexpected write")
+}
+
+func (client *synchronizedDatabaseClient) ExecParams(context.Context, string, ...any) (dbclient.Result, error) {
+	return dbclient.Result{}, fmt.Errorf("unexpected parameterized write")
+}
+
+func (client *synchronizedDatabaseClient) Close() error { return nil }
+func (client *synchronizedDatabaseClient) Kind() dbclient.Kind {
+	return client.kind
+}
+
+func TestDatabaseBrowserReplacesRunningQueryWhenTableChanges(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 901, "Local", "app")
+	started, finished := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "SELECT COUNT(*) FROM `app`.`users`") {
+			once.Do(func() { close(started) })
+			<-ctx.Done()
+			close(finished)
+			return dbclient.Result{}, ctx.Err()
+		}
+		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		}
+		return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"22"}}}, nil
+	}
+	window.client = client
+	window.selectBrowserTable("app", "users")
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial table query did not start")
+	}
+	window.selectBrowserTable("app", "orders")
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("switching tables did not cancel the previous query")
+	}
+	drainDatabasePosts(t, posted, func() bool {
+		return !window.running && reflect.DeepEqual(window.result.Rows, [][]string{{"22"}})
+	})
+drain:
+	for {
+		select {
+		case run := <-posted:
+			run()
+		default:
+			break drain
+		}
+	}
+	if window.browseTable != "orders" || window.resultError != "" || !reflect.DeepEqual(window.result.Rows, [][]string{{"22"}}) {
+		t.Fatalf("replacement result: table=%q error=%q rows=%v", window.browseTable, window.resultError, window.result.Rows)
+	}
+	if !slices.Contains(client.statements(), "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0") {
+		t.Fatalf("replacement queries = %q", client.statements())
+	}
+}
+
+func TestDatabaseBrowserRefreshReloadsSelectedDatabaseAndData(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 902, "Local", "app")
+	window.browseDatabase, window.browseTable = "audit", "events"
+	window.resultColumns = []string{"id"}
+	window.filterApplied = "failure"
+	window.browseSortColumn, window.browseSortDescending = 0, true
+	window.pagination.Page = 2
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case statement == "SHOW DATABASES":
+			return dbclient.Result{Columns: []string{"Database"}, Rows: [][]string{{"app"}, {"audit"}}}, nil
+		case statement == "SHOW TABLES FROM `audit`":
+			return dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"events"}, {"archive"}}}, nil
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"75"}}}, nil
+		default:
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"99"}}}, nil
+		}
+	}
+	window.client = client
+	window.refreshBrowserSchema()
+	drainDatabasePosts(t, posted, func() bool { return !window.schemaLoading && !window.running })
+	if !reflect.DeepEqual(window.schemaTables["audit"], []string{"events", "archive"}) {
+		t.Fatalf("refreshed tables = %v", window.schemaTables["audit"])
+	}
+	if window.browserTab != databaseBrowserData || window.browseDatabase != "audit" || window.browseTable != "events" || window.pagination.Page != 2 {
+		t.Fatalf("refresh changed selection: tab=%d table=%s.%s page=%d", window.browserTab, window.browseDatabase, window.browseTable, window.pagination.Page)
+	}
+	if window.resultTotal != 75 || !reflect.DeepEqual(window.result.Rows, [][]string{{"99"}}) {
+		t.Fatalf("refresh did not reload data: total=%d rows=%v error=%q", window.resultTotal, window.result.Rows, window.resultError)
+	}
+	statements := client.statements()
+	if !slices.Contains(statements, "SHOW TABLES FROM `audit`") ||
+		!slices.ContainsFunc(statements, func(statement string) bool {
+			return strings.HasPrefix(statement, "SELECT * FROM `audit`.`events`") && strings.Contains(statement, "LIKE") && strings.HasSuffix(statement, "ORDER BY `id` DESC LIMIT 51 OFFSET 50")
+		}) {
+		t.Fatalf("refresh queries = %q", statements)
+	}
+}
+
+func TestDatabaseBrowserCopiesSelectedPreviewCell(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 903, "Local", "app")
+	window.result = dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}, Nulls: [][]bool{{false, false}}}
+	window.resultColumns = []string{"id", "name"}
+	window.previewRow, window.previewColumn = 0, 1
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	state.activateDatabaseTab(window.id)
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	if _, ok := hitByID(&canvas, hitDatabaseWindowCopyCell); !ok {
+		t.Fatal("copy cell button was not painted")
+	}
+	window.copyPreviewCell()
+	selected, ok := window.selectedPreviewCell()
+	if copied != "Ada" {
+		t.Fatalf("copied %q, want Ada (selected=%q ok=%t preview=%d,%d rows=%v)", copied, selected, ok, window.previewRow, window.previewColumn, window.result.Rows)
+	}
+	window.result.Nulls[0][1] = true
+	window.copyPreviewCell()
+	if copied != state.messages.Database.NullValue {
+		t.Fatalf("copied null as %q", copied)
+	}
+	window.previewRow = -1
+	window.copyPreviewCell()
+	if copied != state.messages.Database.NullValue {
+		t.Fatal("copy without a selection changed the clipboard")
+	}
+}
+
+func TestDatabaseBrowserRedisScanPagesAndInspectsKeys(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 905, "Local", "")
+	window.profile.Kind = dbclient.Redis
+	window.profile.Address = "127.0.0.1:6379"
+	var scans []string
+	client := &synchronizedDatabaseClient{kind: dbclient.Redis}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case statement == "SCAN 0 COUNT 200":
+			return dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"37", "session:1"}}, Cursor: "37"}, nil
+		case statement == "SCAN 37 COUNT 200":
+			return dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"0", "users"}}, Cursor: "0"}, nil
+		case statement == `TYPE "session:1"`:
+			return dbclient.Result{Columns: []string{"Type"}, Rows: [][]string{{"string"}}}, nil
+		case statement == `TTL "session:1"`:
+			return dbclient.Result{Columns: []string{"TTL"}, Rows: [][]string{{"-1"}}}, nil
+		case statement == `GET "session:1"`:
+			return dbclient.Result{Columns: []string{"Value"}, Rows: [][]string{{"payload"}}}, nil
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected Redis statement %q", statement)
+		}
+	}
+	window.client = client
+
+	// The first scan opens the browse and leaves a cursor so a next page is offered.
+	window.refreshBrowserSchema()
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	scans = client.statements()
+	if window.redisCursor != "37" || !slices.Contains(scans, "SCAN 0 COUNT 200") {
+		t.Fatalf("first scan cursor=%q queries=%v", window.redisCursor, scans)
+	}
+	if len(window.result.Rows) != 1 || window.result.Rows[0][1] != "session:1" {
+		t.Fatalf("first scan results = %+v", window.result.Rows)
+	}
+	// Advancing with a live cursor issues a SCAN from that cursor.
+	window.nextRedisPage()
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	scans = client.statements()
+	if window.redisCursor != "0" || !slices.Contains(scans, "SCAN 37 COUNT 200") {
+		t.Fatalf("second scan cursor=%q queries=%v", window.redisCursor, scans)
+	}
+	// A cursor of "0" ends the browse: the next page is not offered again.
+	if window.redisCursor != "0" {
+		t.Fatalf("browse did not end after cursor 0: %q", window.redisCursor)
+	}
+	before := len(client.statements())
+	window.nextRedisPage()
+	if len(client.statements()) != before {
+		t.Fatalf("next page ran after the scan ended: %v", client.statements())
+	}
+	// Inspect loads the selected key's type and value into the result preview.
+	window.result = dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"37", "session:1"}}}
+	window.resultColumns = []string{"Cursor", "Key"}
+	window.table.Select(0)
+	window.inspectSelectedRedisKey()
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if len(window.result.Rows) != 1 || window.result.Rows[0][1] != "string" || window.result.Rows[0][3] != "payload" {
+		t.Fatalf("inspect results = %+v", window.result.Rows)
+	}
 }
 
 func Example_databaseBrowserFilterWhere() {

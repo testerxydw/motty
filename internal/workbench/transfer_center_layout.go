@@ -88,7 +88,7 @@ func (state *State) transferCenterArea() gfx.Rect {
 	switch {
 	case state.terminalPage():
 		return state.workspacePixelBounds(state.viewport)
-	case state.activeSFTPWindow() != nil:
+	case state.activeSFTPWindow() != nil || state.activeDatabaseWindow() != nil:
 		return state.fileManagerPixelBounds(state.viewport)
 	default:
 		if area := state.chrome.workspaceSlot.Rect(); area.Width > 0 && area.Height > 0 {

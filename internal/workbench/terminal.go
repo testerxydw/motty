@@ -2449,6 +2449,9 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	if result, handled := state.sftpTabScroll(event); handled {
 		return result
 	}
+	if result, handled := state.databaseTabScroll(event); handled {
+		return result
+	}
 	if state.tabOrientation == tabsVertical && pointInRect(event.X, event.Y, state.verticalTabs.bounds) {
 		return gfx.EventResult{Handled: true}
 	}

@@ -208,7 +208,7 @@ func (state *State) verticalTabsScrollPointer(event gfx.PointerEvent) (gfx.Event
 // its width overlaps the page's fixed content origin; input must stop at the
 // rail rather than reaching the file manager beneath it.
 func (state *State) fileTabVerticalRailAt(x, y float32) bool {
-	return state.tabOrientation == tabsVertical && state.activeSFTPWindow() != nil &&
+	return state.tabOrientation == tabsVertical && (state.activeSFTPWindow() != nil || state.activeDatabaseWindow() != nil) &&
 		pointInRect(x, y, state.verticalTabs.bounds)
 }
 
@@ -236,7 +236,8 @@ func (state *State) declareVerticalTabsOverlay(c ui.C) {
 	}
 	terminal := state.terminalPage()
 	fileManager := state.activeSFTPWindow() != nil
-	if !terminal && !fileManager {
+	database := state.activeDatabaseWindow() != nil
+	if !terminal && !fileManager && !database {
 		return
 	}
 	view := &state.verticalTabs

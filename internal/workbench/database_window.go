@@ -71,6 +71,7 @@ var (
 	hitDatabaseWindowFilterText     = tree.ID(databaseWindowHits, "filter-text")
 	hitDatabaseWindowStructureOpen  = tree.ID(databaseWindowHits, "structure-open")
 	hitDatabaseWindowPageJump       = tree.ID(databaseWindowHits, "page-jump")
+	hitDatabaseWindowCopyCell       = tree.ID(databaseWindowHits, "copy-cell")
 )
 
 type databaseClient interface {
@@ -119,6 +120,8 @@ type databaseWindow struct {
 	connection Connection
 	session    Session
 	window     *app.ContentWindow
+	embedded   bool
+	id         uint32
 	ctx        context.Context
 	cancel     context.CancelFunc
 	closed     bool
@@ -187,6 +190,7 @@ type databaseWindow struct {
 	pagination           pagination.State
 	resultTotal          int
 	browseSerial         uint64
+	browseRunning        bool
 	browseSortColumn     int
 	browseSortDescending bool
 	previewRow           int
@@ -195,7 +199,6 @@ type databaseWindow struct {
 	structureError       string
 
 	page *ui.Page
-	root string
 }
 
 type databaseResultSource struct {
@@ -218,14 +221,15 @@ func (source *databaseResultSource) Cell(row, column int) string {
 
 func (state *State) openDatabaseWindow(profile databaseProfile) {
 	for _, window := range state.databaseWindows {
-		if !window.closed && window.profile.ID == profile.ID {
-			window.window.Show()
+		if window != nil && window.embedded && !window.closed && window.profile.ID == profile.ID {
+			state.activateDatabaseTab(window.id)
 			return
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{
-		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv",
+		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", embedded: true,
+		id:             databaseWindowPageSeq.Add(1),
 		browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
 		pagination:   pagination.State{Page: 1, PageSize: 50},
 		schemaTables: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
@@ -239,26 +243,14 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 	w.pagination.Jumper().Bind(&w.pageJump)
 	w.rows.rows = &w.result.Rows
 	w.syncDatabaseLibraryChoices()
-	window, err := state.options.OpenContentWindow(w.config(), nil)
-	if err != nil {
-		w.dispose()
-		state.fileNotices.show(state.messages.Database.WindowTitle, err.Error(), components.ToastError)
-		return
-	}
-	w.window = window
-	if w.closed || window.Closed() {
-		w.close()
-		return
-	}
-	state.databaseWindows = append(state.databaseWindows, w)
-	w.connect()
+	state.openDatabaseTab(w)
 }
 
 func (w *databaseWindow) pageRoot() string {
-	if w.root == "" {
-		w.root = fmt.Sprintf("database-window-%d", databaseWindowPageSeq.Add(1))
+	if w.id == 0 {
+		w.id = databaseWindowPageSeq.Add(1)
 	}
-	return w.root
+	return fmt.Sprintf("database-window-%d", w.id)
 }
 
 func (w *databaseWindow) windowPage() *ui.Page {
@@ -301,8 +293,13 @@ func (w *databaseWindow) wake() {
 }
 
 func (w *databaseWindow) invalidate() {
-	if !w.closed && w.window != nil && !w.owner.callbacksClosed.Load() {
+	if w.closed || w.owner.callbacksClosed.Load() {
+		return
+	}
+	if w.window != nil {
 		w.window.Invalidate()
+	} else if invalidate := w.owner.options.Invalidate; invalidate != nil {
+		invalidate()
 	}
 }
 
@@ -463,10 +460,7 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 }
 
 func (w *databaseWindow) post(generation uint64, update, discard func()) bool {
-	if w.window == nil {
-		return false
-	}
-	return w.window.Post(func() {
+	run := func() {
 		if w.closed || w.owner.callbacksClosed.Load() || generation != w.generation {
 			if discard != nil {
 				discard()
@@ -474,7 +468,15 @@ func (w *databaseWindow) post(generation uint64, update, discard func()) bool {
 			return
 		}
 		update()
-	})
+	}
+	if w.window != nil {
+		return w.window.Post(run)
+	}
+	if post := w.owner.options.Post; post != nil {
+		post(run)
+		return true
+	}
+	return false
 }
 
 func (w *databaseWindow) pumpConnection() {
@@ -565,6 +567,7 @@ func (w *databaseWindow) executeWith(statement string, schema bool, runner datab
 	serial := w.commandSerial
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.commandCancel, w.running = cancel, true
+	w.browseRunning = false
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.schemaMode = schema
 	if !schema {
@@ -612,6 +615,7 @@ func (w *databaseWindow) cancelCommand() {
 		w.commandCancel = nil
 	}
 	w.running = false
+	w.browseRunning = false
 }
 
 func (w *databaseWindow) rebuildResultColumns() {
@@ -734,6 +738,8 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.resetBrowserFilter()
 	case id == hitDatabaseWindowStructureOpen:
 		w.showBrowserStructure()
+	case id == hitDatabaseWindowCopyCell:
+		w.copyPreviewCell()
 	}
 }
 
@@ -969,6 +975,9 @@ func (w *databaseWindow) scroll(event gfx.ScrollEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
 	}
+	if w.embedded {
+		return w.owner.windowPage().RouteWheel(event)
+	}
 	return w.windowPage().RouteWheel(event)
 }
 
@@ -1000,6 +1009,11 @@ func (w *databaseWindow) dispose() {
 	if w.closed {
 		return
 	}
+	index := -1
+	if w.embedded {
+		index = w.owner.windowTabIndex(windowTab{kind: windowTabDatabase, id: w.id})
+	}
+	wasActive := index >= 0 && w.owner.activeSection == sectionDatabaseView && w.owner.activeDatabaseTab == w.id
 	w.closed = true
 	w.cancel()
 	w.invalidateConnectAttempt()
@@ -1016,6 +1030,7 @@ func (w *databaseWindow) dispose() {
 		w.owner.closeModal()
 	}
 	w.owner.databaseWindows = slices.DeleteFunc(w.owner.databaseWindows, func(other *databaseWindow) bool { return other == w })
+	w.owner.afterDatabaseTabClosed(w, index, wasActive)
 	w.query = text.Editor{}
 	w.favoriteName = text.Editor{}
 	w.editFields = nil
@@ -1026,6 +1041,8 @@ func (w *databaseWindow) close() {
 	w.dispose()
 	if w.window != nil {
 		w.window.Close()
+	} else if invalidate := w.owner.options.Invalidate; invalidate != nil {
+		invalidate()
 	}
 }
 

@@ -436,6 +436,7 @@ const (
 	// section values so adding it does not renumber them.
 	sectionWorkspaces
 	sectionDatabases
+	sectionDatabaseView
 )
 
 // State owns the complete interactive state of the window.
@@ -483,12 +484,14 @@ type State struct {
 	windowTabOptions  []components.TabOption
 	fileTabStrip      tabStrip
 	fileManagerRect   gfx.Rect
+	databaseTabRect   gfx.Rect
 	remoteWindows     []*remoteToolsWindow
 	remoteWindow      *remoteToolsWindow // set only on a native tool window's isolated presenter
 	databaseProfiles  []databaseProfile
 	databaseHistory   []databaseHistoryEntry
 	databaseFavorites []databaseFavorite
 	databaseWindows   []*databaseWindow
+	activeDatabaseTab uint32
 	databaseLibrary   databaseLibraryUI
 	databaseForm      databaseProfileForm
 	databaseDelete    string
@@ -2390,6 +2393,10 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		}
 	case id.Scope() == fileTabList:
 		state.activateSFTPTab(uint32(item(id)))
+	case id.Scope() == databaseCloseList:
+		state.requestCloseDatabaseTab(state.databaseWindowByID(uint32(item(id))))
+	case id.Scope() == databaseTabList:
+		state.activateDatabaseTab(uint32(item(id)))
 	case id == hitSettingsTabClose:
 		state.closeSettingsTab()
 	case id == hitSettingsTab:
@@ -2958,6 +2965,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		if result, handled := state.sftpTabPointer(event); handled {
 			return result
 		}
+		if result, handled := state.databaseTabPointer(event); handled {
+			return result
+		}
 	}
 	if result, handled := state.contextDividerPointer(event); handled {
 		return result
@@ -3228,6 +3238,9 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 	}
 	if state.modal == modalNone {
 		if result, handled := state.sftpTabKey(event); handled {
+			return result
+		}
+		if result, handled := state.databaseTabKey(event); handled {
 			return result
 		}
 	}
@@ -3562,7 +3575,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	tabScope := event.Target.Scope()
-	pageTab := tabScope == fileTabList || event.Target == hitSettingsTab
+	pageTab := tabScope == fileTabList || tabScope == databaseTabList || event.Target == hitSettingsTab
 	if tabScope != hitTabList && !pageTab {
 		return gfx.EventResult{}
 	}
@@ -3571,7 +3584,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 	case tabScope == hitTabList && state.tabOrientation == tabsVertical:
 		orientation = components.TabsVertical
 	case pageTab && state.tabOrientation == tabsVertical:
-		options = state.fileTabOptions
+		options = state.windowTabOptionsOrdered()
 	default:
 		options = state.windowTabOptionsOrdered()
 	}

@@ -148,7 +148,7 @@ func (state *State) terminalPage() bool {
 // hosts page: no other section card, no terminal pane and no file-manager tab
 // takes the workspace.
 func (state *State) paintsHostsPage() bool {
-	if state.terminalPage() || state.activeSFTPWindow() != nil {
+	if state.terminalPage() || state.activeSFTPWindow() != nil || state.activeDatabaseWindow() != nil {
 		return false
 	}
 	switch state.activeSection {
@@ -202,6 +202,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.reconcileDragHosts()
 	state.devBeginPaint()
 	state.fileManagerRect = gfx.Rect{}
+	state.databaseTabRect = gfx.Rect{}
 	if state.activeSection != sectionSettings || state.settingsCategory != settingsTerminal || state.settingsSearching() {
 		state.localShellMenu.open = false
 	}
@@ -259,7 +260,8 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	picture := state.paintBackground(canvas, size)
 	terminal := state.terminalPage()
 	fileManager := state.activeSFTPWindow() != nil
-	fullPage := terminal || fileManager
+	database := state.activeDatabaseWindow() != nil
+	fullPage := terminal || fileManager || database
 	chrome := &state.chrome
 	geometry := state.windowBarGeometry(canvas, size.Width)
 	activeIndex := -1
@@ -322,6 +324,8 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 		state.paintCommandsDrawer(canvas)
 	} else if fileManager {
 		state.paintSFTPTab(canvas, state.fileManagerPixelBounds(size))
+		state.paintAIPanel(canvas, size)
+	} else if database {
 		state.paintAIPanel(canvas, size)
 	} else {
 		workspace := workspaceSlot.Rect().Inset(gfx.All(workspaceBorder))
@@ -454,6 +458,7 @@ type barTab struct {
 	number       string // the tab's number, empty for a tab no number key reaches
 	workspace    layoutcore.WorkspaceInfo
 	fileSession  uint32
+	databaseID   uint32
 	// settings marks the settings page's tab, which has no session or workspace.
 	settings    bool
 	id, closeID gfx.ID
@@ -727,9 +732,10 @@ func (state *State) declareShell(c ui.C) {
 			state.declareContextPanel(c)
 			state.declareHostsPanel(c)
 			state.declareNoteSidebar(c)
-		} else {
-			// The file-manager tab is part of the page like the panes.
+		} else if state.activeSFTPWindow() != nil {
 			state.declareSFTPTab(c)
+		} else {
+			state.declareDatabaseTab(c)
 		}
 		// The sidebar is an overlay over the full-page workspace: it paints on
 		// the pane-chrome band and blocks presses on its blank surface.
@@ -793,7 +799,7 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 	leading, trailing := state.windowTitlebarInsets()
 	padRight := state.windowBarRightPad()
 	buttons := state.windowBarButtons()
-	tabCount := len(state.workspaceTabs) + state.fileTabCount()
+	tabCount := state.windowTabCount()
 	locked := false
 	for _, tab := range state.workspaceTabs {
 		locked = locked || tab.Locked
@@ -845,13 +851,7 @@ func (state *State) declareProbeBar(c ui.C) {
 func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop bool, geometry barGeometry, scroll float32) {
 	m, pal, chrome := state.messages, state.pal, &state.chrome
 	leading, _ := state.windowTitlebarInsets()
-	visibleFileTabs := 0
-	for _, tab := range state.sftpTabs {
-		if tab != nil && !tab.closed {
-			visibleFileTabs++
-		}
-	}
-	visibleFileTabs += state.settingsTabCount()
+	visibleFileTabs := state.fileTabCount()
 	settingsPlace := state.settingsTabPlace()
 	settingsDeclared := false
 	bar.tabs = bar.tabs[:0]
@@ -944,12 +944,29 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 							settingsDeclared = true
 						}
 					}
+					visibleDatabaseIndex := 0
+					for _, databaseTab := range state.databaseWindows {
+						if databaseTab == nil || !databaseTab.embedded || databaseTab.closed {
+							continue
+						}
+						baseIndex := len(state.workspaceTabs) + visibleDatabaseIndex
+						visibleDatabaseIndex++
+						first := float32(0)
+						if firstPending {
+							first, firstPending = -scroll, false
+						}
+						bar.tabs = append(bar.tabs, state.declareDatabaseBarTab(c, databaseTab, probe, geometry, first, scroll))
+						if settingsPlace == baseIndex+1 {
+							bar.tabs = append(bar.tabs, state.declareSettingsTab(c, probe, geometry, 0, scroll))
+							settingsDeclared = true
+						}
+					}
 					visibleFileIndex := 0
 					for _, fileTab := range state.sftpTabs {
 						if fileTab == nil || fileTab.closed {
 							continue
 						}
-						baseIndex := len(state.workspaceTabs) + visibleFileIndex
+						baseIndex := len(state.workspaceTabs) + state.databaseTabCount() + visibleFileIndex
 						visibleFileIndex++
 						id, closeID := sftpFileTabID(fileTab.session.ID), sftpFileTabCloseID(fileTab.session.ID)
 						if probe {
@@ -1238,6 +1255,9 @@ func (state *State) paintWindowBarParts(canvas *gfx.Canvas, strip gfx.Rect) {
 func (state *State) windowBarTitle() string {
 	if manager := state.activeSFTPWindow(); manager != nil {
 		return state.sftpFileTabTitle(manager)
+	}
+	if database := state.activeDatabaseWindow(); database != nil {
+		return state.databaseTabTitle(database)
 	}
 	if state.terminalPage() {
 		for _, tab := range state.workspaceTabs {

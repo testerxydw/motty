@@ -84,7 +84,7 @@ func (w *databaseWindow) rebuildBrowserSchemaRows() {
 }
 
 func (w *databaseWindow) refreshBrowserSchema() {
-	if w.client == nil || w.schemaLoading {
+	if w.client == nil || w.schemaLoading || w.running && !w.browseRunning {
 		return
 	}
 	w.browserTab = databaseBrowserData
@@ -95,7 +95,14 @@ func (w *databaseWindow) refreshBrowserSchema() {
 		w.executeWith(statement, true, runDatabaseCommand, true)
 		return
 	}
-	w.loadBrowserSchema(w.browseDatabase)
+	if w.browseTable == "" {
+		w.loadBrowserSchema("")
+		return
+	}
+	w.cancelCommand()
+	w.schemaSerial++
+	w.loadBrowserSchema("")
+	w.browseMySQLData()
 }
 
 func (w *databaseWindow) loadBrowserSchema(database string) {
@@ -106,13 +113,20 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 	serial := w.schemaSerial
 	client, generation := w.client, w.generation
 	w.schemaLoading, w.schemaError = true, ""
+	tableDatabase := database
+	if tableDatabase == "" {
+		tableDatabase = w.profile.Database
+		if w.browseDatabase != "" {
+			tableDatabase = w.browseDatabase
+		}
+	}
 	w.invalidate()
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
 		defer cancel()
 		var result dbclient.Result
 		var databases, tables []string
-		var err error
+		var err, tableErr error
 		if database != "" {
 			result, err = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(database), databaseResultLimit)
 		} else {
@@ -120,9 +134,9 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 			if err == nil {
 				databases = databaseNamesFromResult(result)
 			}
-			if err == nil && w.profile.Database != "" {
-				result, err = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(w.profile.Database), databaseResultLimit)
-				if err == nil {
+			if err == nil && tableDatabase != "" {
+				result, tableErr = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(tableDatabase), databaseResultLimit)
+				if tableErr == nil {
 					tables = databaseNamesFromResult(result)
 				}
 			}
@@ -132,24 +146,28 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 				return
 			}
 			w.schemaLoading = false
-			if err != nil {
-				w.schemaError = err.Error()
-				w.failAction(err.Error())
-				return
-			}
-			w.schemaError = ""
-			if database != "" {
-				w.schemaTables[database] = databaseNamesFromResult(result)
-				w.schemaLoaded[database] = true
-			} else {
+			if database == "" {
 				w.schemaDatabases = databases
-				if w.profile.Database != "" {
-					w.schemaTables[w.profile.Database] = tables
-					w.schemaLoaded[w.profile.Database] = true
-					w.schemaExpanded[w.profile.Database] = true
+				if tableDatabase != "" && tableErr == nil {
+					w.schemaTables[tableDatabase] = tables
+					w.schemaLoaded[tableDatabase] = true
+					w.schemaExpanded[tableDatabase] = true
 				}
 			}
+			w.schemaError = ""
+			if err != nil {
+				w.schemaError = err.Error()
+			} else if tableErr != nil {
+				w.schemaError = tableErr.Error()
+			}
 			w.rebuildBrowserSchemaRows()
+			if w.schemaError != "" {
+				w.failAction(w.schemaError)
+			} else if database != "" {
+				w.schemaTables[database] = databaseNamesFromResult(result)
+				w.schemaLoaded[database] = true
+				w.rebuildBrowserSchemaRows()
+			}
 			if w.profile.Database != "" && w.browseTable == "" && len(w.schemaTables[w.profile.Database]) > 0 {
 				w.selectBrowserTable(w.profile.Database, w.schemaTables[w.profile.Database][0])
 			}
@@ -220,8 +238,14 @@ func (w *databaseWindow) selectBrowserTable(database, table string) {
 }
 
 func (w *databaseWindow) browseMySQLData() {
-	if w.closed || w.running || w.client == nil || w.profile.Kind != dbclient.MySQL || w.browseDatabase == "" || w.browseTable == "" {
+	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL || w.browseDatabase == "" || w.browseTable == "" {
 		return
+	}
+	if w.running {
+		if !w.browseRunning {
+			return
+		}
+		w.cancelCommand()
 	}
 	w.browseSerial++
 	serial := w.browseSerial
@@ -234,7 +258,7 @@ func (w *databaseWindow) browseMySQLData() {
 	where := databaseBrowserFilterWhere(columns, filter)
 	order := databaseBrowserOrder(columns, sortColumn, sortDescending)
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running = cancel, true
+	w.commandCancel, w.running, w.browseRunning = cancel, true, true
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.schemaMode, w.schemaKind, w.redisCursor = false, "", ""
 	started := time.Now()
@@ -267,7 +291,7 @@ func (w *databaseWindow) browseMySQLData() {
 			if w.closed || generation != w.generation || serial != w.browseSerial {
 				return
 			}
-			w.running, w.commandCancel = false, nil
+			w.running, w.commandCancel, w.browseRunning = false, nil, false
 			w.elapsed = time.Since(started)
 			if err != nil {
 				w.resultError = err.Error()

@@ -18,7 +18,9 @@ var databaseBrowserTabs = []databaseBrowserTab{
 func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
-		declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name), w.profile.Address)
+		if !w.embedded {
+			declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name), w.profile.Address)
+		}
 		ui.Row(c).Grow(1).Shrink(1).Children(func() {
 			ui.Column(c).Width(w.browserSidebar.Pos).Shrink(0).Background(c.Theme().Background).Children(func() {
 				w.declareBrowserSidebar(c)
@@ -273,19 +275,48 @@ func (w *databaseWindow) declareBrowserCellPreview(c ui.C) {
 			if w.previewRow >= 0 && w.previewColumn >= 0 && w.previewColumn < len(w.resultColumns) {
 				ui.Text(c, w.resultColumns[w.previewColumn]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
 			}
+			_, selected := w.selectedPreviewCell()
+			if ui.Button(c, m.CopyCell).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyCell, m.CopyCell).Disabled(!selected).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyCell) })
+			}
 		})
 		ui.Divider(c).Background(c.Theme().Border)
 		ui.Scroll(c).Grow(1).Children(func() {
 			value := m.SelectTableHint
-			if w.previewRow >= 0 && w.previewRow < len(w.result.Rows) && w.previewColumn >= 0 && w.previewColumn < len(w.result.Rows[w.previewRow]) {
-				value = databaseResultCell(w.result, w.previewRow, w.previewColumn)
-				if databaseResultIsNull(w.result, w.previewRow, w.previewColumn) {
-					value = m.NullValue
-				}
+			if selected, ok := w.selectedPreviewCell(); ok {
+				value = selected
 			}
 			ui.Paragraph(c, value, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(21).Pad(10)
 		})
 	})
+}
+
+func (w *databaseWindow) selectedPreviewCell() (string, bool) {
+	if w.previewRow < 0 || w.previewRow >= len(w.result.Rows) || w.previewColumn < 0 || w.previewColumn >= len(w.result.Rows[w.previewRow]) {
+		return "", false
+	}
+	value := databaseResultCell(w.result, w.previewRow, w.previewColumn)
+	if databaseResultIsNull(w.result, w.previewRow, w.previewColumn) {
+		value = w.owner.messages.Database.NullValue
+	}
+	return value, true
+}
+
+func (w *databaseWindow) copyPreviewCell() {
+	value, ok := w.selectedPreviewCell()
+	if !ok {
+		return
+	}
+	m := w.owner.messages.Database
+	if w.owner.options.SetClipboardText == nil {
+		w.owner.fileNotices.show(m.CellCopyFailed, "", components.ToastError)
+		return
+	}
+	if err := w.owner.options.SetClipboardText(value); err != nil {
+		w.owner.fileNotices.show(m.CellCopyFailed, err.Error(), components.ToastError)
+		return
+	}
+	w.owner.fileNotices.show(m.CellCopied, "", components.ToastSuccess)
 }
 
 func (w *databaseWindow) declareBrowserStructure(c ui.C) {

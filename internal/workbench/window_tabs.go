@@ -20,6 +20,7 @@ const (
 	windowTabStart
 	windowTabWorkspace
 	windowTabFile
+	windowTabDatabase
 	windowTabSettings
 )
 
@@ -30,9 +31,9 @@ type windowTab struct {
 }
 
 // baseTabCount is how many tabs the bar has before the settings page is put
-// where it belongs: the workspace tabs, then the file managers.
+// where it belongs: workspace, file-manager and database tabs.
 func (state *State) baseTabCount() int {
-	count := len(state.workspaceTabs)
+	count := len(state.workspaceTabs) + state.databaseTabCount()
 	for _, tab := range state.sftpTabs {
 		if tab != nil && !tab.closed {
 			count++
@@ -41,8 +42,7 @@ func (state *State) baseTabCount() int {
 	return count
 }
 
-// baseTabAt names the tab at index among the workspace and file tabs, in the
-// order the bar shows them.
+// baseTabAt names the tab at index before the settings page is placed.
 func (state *State) baseTabAt(index int) (windowTab, bool) {
 	if index < 0 {
 		return windowTab{}, false
@@ -51,6 +51,15 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 		return windowTab{kind: windowTabWorkspace, id: uint32(state.workspaceTabs[index].ID)}, true
 	}
 	index -= len(state.workspaceTabs)
+	for _, tab := range state.databaseWindows {
+		if tab == nil || !tab.embedded || tab.closed {
+			continue
+		}
+		if index == 0 {
+			return windowTab{kind: windowTabDatabase, id: tab.id}, true
+		}
+		index--
+	}
 	for _, tab := range state.sftpTabs {
 		if tab == nil || tab.closed {
 			continue
@@ -63,7 +72,7 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 	return windowTab{}, false
 }
 
-// baseTabIndex is where a workspace or file tab stands before the settings
+// baseTabIndex is where a runtime or workspace tab stands before the settings
 // page is placed, or -1 when the tab is not on the bar.
 func (state *State) baseTabIndex(tab windowTab) int {
 	switch tab.kind {
@@ -73,8 +82,19 @@ func (state *State) baseTabIndex(tab windowTab) int {
 				return index
 			}
 		}
-	case windowTabFile:
+	case windowTabDatabase:
 		index := len(state.workspaceTabs)
+		for _, candidate := range state.databaseWindows {
+			if candidate == nil || !candidate.embedded || candidate.closed {
+				continue
+			}
+			if candidate.id == tab.id {
+				return index
+			}
+			index++
+		}
+	case windowTabFile:
+		index := len(state.workspaceTabs) + state.databaseTabCount()
 		for _, candidate := range state.sftpTabs {
 			if candidate == nil || candidate.closed {
 				continue
@@ -159,6 +179,10 @@ func (state *State) activeWindowTab() (windowTab, bool) {
 		if state.sftpTabIndex(state.activeSFTPTab) >= 0 {
 			return windowTab{kind: windowTabFile, id: state.activeSFTPTab}, true
 		}
+	case sectionDatabaseView:
+		if state.databaseTabIndex(state.activeDatabaseTab) >= 0 {
+			return windowTab{kind: windowTabDatabase, id: state.activeDatabaseTab}, true
+		}
 	case sectionSettings:
 		if state.settingsTabShown() {
 			return windowTab{kind: windowTabSettings}, true
@@ -178,6 +202,8 @@ func (state *State) activateWindowTab(tab windowTab) bool {
 		return true
 	case windowTabFile:
 		return state.activateSFTPTab(tab.id)
+	case windowTabDatabase:
+		return state.activateDatabaseTab(tab.id)
 	case windowTabSettings:
 		return state.activateSettingsTab()
 	}
@@ -247,6 +273,10 @@ func (state *State) windowTabOptionsOrdered() []components.TabOption {
 					options = append(options, option)
 					break
 				}
+			}
+		case windowTabDatabase:
+			if window := state.databaseWindowByID(tab.id); window != nil {
+				options = append(options, components.TabOption{ID: databaseTabID(tab.id), Label: state.databaseTabTitle(window)})
 			}
 		case windowTabSettings:
 			options = append(options, components.TabOption{ID: hitSettingsTab, Label: state.messages.NavSettings})

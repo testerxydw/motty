@@ -94,7 +94,7 @@ func (state *State) activateSFTPTabAt(index int) bool {
 
 func (state *State) cycleWindowTabs(delta int) bool {
 	state.workspaceTabs = state.deck.Workspaces(state.workspaceTabs[:0])
-	if state.tabOrientation == tabsHorizontal {
+	if state.tabOrientation == tabsHorizontal || !state.verticalTabsGrouped() {
 		count := state.windowTabCount()
 		if count < 2 {
 			return false
@@ -110,48 +110,51 @@ func (state *State) cycleWindowTabs(delta int) bool {
 		}
 		return state.activateWindowTab(tab)
 	}
-	count := len(state.workspaceTabs) + state.fileTabCount()
+	tabs := state.visualWorkspaceTabs()
+	runtimeTabs := state.databaseTabCount() + len(state.sftpTabs)
+	count := len(tabs) + runtimeTabs
 	if count < 2 {
 		return false
 	}
 	current := -1
 	switch state.activeSection {
 	case sectionTerminal:
-		for index, tab := range state.workspaceTabs {
+		for index, tab := range tabs {
 			if tab.ID == state.deck.ActiveWorkspace() {
 				current = index
 				break
 			}
+		}
+	case sectionDatabaseView:
+		if index := state.databaseTabIndex(state.activeDatabaseTab); index >= 0 {
+			current = len(tabs) + index
 		}
 	case sectionSFTP:
 		if index := state.sftpTabIndex(state.activeSFTPTab); index >= 0 {
-			current = len(state.workspaceTabs) + index
-		}
-	case sectionSettings:
-		if state.settingsTabShown() {
-			current = state.settingsTabIndex()
-			break
-		}
-		fallthrough
-	default:
-		for index, tab := range state.workspaceTabs {
-			if tab.ID == state.deck.ActiveWorkspace() {
-				current = index
-				break
-			}
+			current = len(tabs) + state.databaseTabCount() + index
 		}
 	}
 	if current < 0 {
 		current = 0
 	}
 	next := (current + delta%count + count) % count
-	if next < len(state.workspaceTabs) {
+	if next < len(tabs) {
 		return state.activateTab(next)
 	}
-	if file := next - len(state.workspaceTabs); file >= len(state.sftpTabs) {
-		return state.activateSettingsTab()
+	runtimeIndex := next - len(tabs)
+	if runtimeIndex < state.databaseTabCount() {
+		for _, window := range state.databaseWindows {
+			if window == nil || !window.embedded || window.closed {
+				continue
+			}
+			if runtimeIndex == 0 {
+				return state.activateDatabaseTab(window.id)
+			}
+			runtimeIndex--
+		}
+		return false
 	}
-	return state.activateSFTPTabAt(next - len(state.workspaceTabs))
+	return state.activateSFTPTabAt(runtimeIndex - state.databaseTabCount())
 }
 
 // topTabCount is how many tabs the number shortcuts can reach: the tabs of the
@@ -171,10 +174,23 @@ func (state *State) activateTopTab(index int) bool {
 		if index < len(tabs) {
 			return state.activateTab(index)
 		}
-		if file := index - len(tabs); file == len(state.sftpTabs) && state.settingsTabShown() {
+		runtimeIndex := index - len(tabs)
+		if runtimeIndex < state.databaseTabCount() {
+			for _, window := range state.databaseWindows {
+				if window == nil || !window.embedded || window.closed {
+					continue
+				}
+				if runtimeIndex == 0 {
+					return state.activateDatabaseTab(window.id)
+				}
+				runtimeIndex--
+			}
+			return false
+		}
+		if runtimeIndex == state.databaseTabCount()+len(state.sftpTabs) && state.settingsTabShown() {
 			return state.activateSettingsTab()
 		}
-		return state.activateSFTPTabAt(index - len(tabs))
+		return state.activateSFTPTabAt(runtimeIndex - state.databaseTabCount())
 	}
 	tab, ok := state.windowTabAt(index)
 	if !ok {
@@ -205,22 +221,28 @@ func (state *State) removeSFTPTab(w *sftpWindow) {
 		return
 	}
 	wasActive := state.activeSection == sectionSFTP && state.activeSFTPTab == w.session.ID
+	barIndex := state.windowTabIndex(windowTab{kind: windowTabFile, id: w.session.ID})
 	copy(state.sftpTabs[index:], state.sftpTabs[index+1:])
 	state.sftpTabs[len(state.sftpTabs)-1] = nil
 	state.sftpTabs = state.sftpTabs[:len(state.sftpTabs)-1]
 	if wasActive {
-		switch {
-		case len(state.sftpTabs) == 0:
-			state.activeSFTPTab = 0
-			if state.deck.ActiveWorkspace() != 0 {
-				state.setActiveSection(sectionTerminal)
-			} else {
-				state.setActiveSection(sectionHosts)
-			}
-		case index < len(state.sftpTabs):
-			state.activeSFTPTab = state.sftpTabs[index].session.ID
-		default:
-			state.activeSFTPTab = state.sftpTabs[len(state.sftpTabs)-1].session.ID
+		state.activeSFTPTab = 0
+		if next, ok := state.windowTabAt(barIndex); ok && state.activateWindowTab(next) {
+			state.rebuildFileTabOptions()
+			w.onClosed()
+			state.options.Invalidate()
+			return
+		}
+		if previous, ok := state.windowTabAt(barIndex - 1); ok && state.activateWindowTab(previous) {
+			state.rebuildFileTabOptions()
+			w.onClosed()
+			state.options.Invalidate()
+			return
+		}
+		if state.deck.ActiveWorkspace() != 0 {
+			state.setActiveSection(sectionTerminal)
+		} else {
+			state.setActiveSection(sectionHosts)
 		}
 	}
 	state.rebuildFileTabOptions()
@@ -307,6 +329,9 @@ func (state *State) fileTabAtWindowPoint(x, y float32) (uint32, bool) {
 }
 
 func (state *State) activeTopTabFocusHit() gfx.ID {
+	if state.activeSection == sectionDatabaseView {
+		return hitDatabaseWindowBrowserSearch
+	}
 	if state.activeSection == sectionSFTP {
 		if window := state.activeSFTPWindow(); window != nil {
 			// Breadcrumbs mode paints the edit button, not the path field, so the

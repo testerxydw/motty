@@ -639,6 +639,9 @@ func (state *State) shortcut(event gfx.KeyEvent, chord keymap.Chord) gfx.EventRe
 	if result, handled := state.sftpTabShortcut(event); handled {
 		return result
 	}
+	if result, handled := state.databaseTabShortcut(event); handled {
+		return result
+	}
 	if result := state.noteEditingKey(event); result.Handled {
 		return result
 	}
@@ -712,8 +715,8 @@ func (state *State) shortcut(event gfx.KeyEvent, chord keymap.Chord) gfx.EventRe
 func (state *State) shortcutTextInput(target gfx.ID) bool {
 	context := app.TextInputContext{ID: target}
 	return state.EditorFor(target) != nil || state.SFTPTabInput(context) != nil ||
-		state.SFTPInput(context) != nil || state.RemoteToolsInput(context) != nil ||
-		state.AIPanelInput(context) != nil
+		state.DatabaseTabInput(context) != nil || state.SFTPInput(context) != nil ||
+		state.RemoteToolsInput(context) != nil || state.AIPanelInput(context) != nil
 }
 
 // tabNumberShortcut jumps to the tab the pressed digit names. A digit with no

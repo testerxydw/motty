@@ -71,6 +71,7 @@ type DatabaseMessages struct {
 	SearchObjects, SearchPlaceholder        string
 	Refresh, Filter, FilterPlaceholder      string
 	Apply, Reset, CellPreview               string
+	CopyCell, CellCopied, CellCopyFailed    string
 	Total, RowsPerPage, GoToPage            string
 	SessionDetails, TableStructure          string
 	SelectTableHint                         string
@@ -142,6 +143,7 @@ var englishDatabase = DatabaseMessages{
 	SearchObjects: "Database objects", SearchPlaceholder: "Filter databases and tables",
 	Refresh: "Refresh", Filter: "Filter", FilterPlaceholder: "Filter all columns",
 	Apply: "Apply", Reset: "Reset", CellPreview: "Cell preview",
+	CopyCell: "Copy cell", CellCopied: "Cell copied", CellCopyFailed: "Could not copy cell",
 	Total: "Total", RowsPerPage: "Rows per page", GoToPage: "Go to page",
 	SessionDetails: "Session details", TableStructure: "Table structure",
 	SelectTableHint: "Select a table to browse its data and structure.",
@@ -213,6 +215,7 @@ var chineseDatabase = DatabaseMessages{
 	SearchObjects: "数据库对象", SearchPlaceholder: "筛选数据库和数据表",
 	Refresh: "刷新", Filter: "筛选", FilterPlaceholder: "筛选所有列",
 	Apply: "应用", Reset: "重置", CellPreview: "单元格预览",
+	CopyCell: "复制单元格", CellCopied: "已复制单元格", CellCopyFailed: "无法复制单元格",
 	Total: "总数", RowsPerPage: "每页行数", GoToPage: "跳转页码",
 	SessionDetails: "会话详情", TableStructure: "数据表结构",
 	SelectTableHint: "选择数据表后可浏览数据和查看结构。",
