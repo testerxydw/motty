@@ -30,36 +30,43 @@ type DatabaseMessages struct {
 	ErrorCredentialMissing            string
 	ErrorCredentialInUse              string
 
-	WindowTitle, Reconnect, Close          string
-	Query, QueryPlaceholder                string
-	Run, CancelRun, Running                string
-	Connected, Connecting, ConnectFailed   string
-	QueryFailed                            string
-	RowsFmt, AffectedFmt, ElapsedFmt       string
-	Truncated                              string
-	SessionResetAfterTruncation            string
-	DestructiveTitle, DestructiveMessage   string
-	DestructiveConfirm                     string
-	History, Schema                        string
-	ShowDatabases, ShowTables              string
-	HistoryClear, HistoryOK, HistoryFail   string
-	Favorites, FavoriteAdd, FavoriteRemove string
-	FavoriteTitle, FavoriteNamePlaceholder string
-	ErrorFavorite                          string
-	Export, ExportedFmt, ExportFailedFmt   string
-	BrowseData, ShowCreate, NextPage       string
-	InspectKey, KeyDetails                 string
-	Keyspace, ScanKeys, EmptyResult        string
-	EditTitle, EditHint, EditUnchanged     string
-	EditRowMessage, EditRedisMessage       string
-	ErrorEditResult                        string
-	ErrorRedisTTL                          string
-	DeleteRow, DeleteRowTitle              string
-	DeleteRowMessage, DeleteKey            string
-	DeleteKeyTitle, DeleteKeyMessage       string
-	Import, ImportTitle, ImportMessage     string
-	ImportFailedFmt, NullValue             string
-	Ready, Disconnected                    string
+	WindowTitle, Reconnect, Close           string
+	Query, QueryPlaceholder                 string
+	Run, CancelRun, Running                 string
+	Connected, Connecting, ConnectFailed    string
+	QueryFailed                             string
+	RowsFmt, AffectedFmt, ElapsedFmt        string
+	Truncated                               string
+	SessionResetAfterTruncation             string
+	DestructiveTitle, DestructiveMessage    string
+	DestructiveConfirm                      string
+	History, Schema                         string
+	ShowDatabases, ShowTables               string
+	HistoryClear, HistoryOK, HistoryFail    string
+	Favorites, FavoriteAdd, FavoriteRemove  string
+	FavoriteTitle, FavoriteNamePlaceholder  string
+	ErrorFavorite                           string
+	Export, ExportedFmt, ExportFailedFmt    string
+	BrowseData, ShowCreate, NextPage        string
+	InspectKey, KeyDetails                  string
+	Keyspace, ScanKeys, EmptyResult         string
+	EditTitle, EditHint, EditUnchanged      string
+	EditRowMessage, EditRedisMessage        string
+	ErrorEditResult                         string
+	ErrorRedisTTL                           string
+	DeleteRow, DeleteRowTitle               string
+	DeleteRowMessage, DeleteKey             string
+	DeleteKeyTitle, DeleteKeyMessage        string
+	Import, ImportTitle, ImportMessage      string
+	ImportFailedFmt, NullValue              string
+	RedisField, RedisMember, RedisScore     string
+	RedisAdd, RedisPushLeft                 string
+	RedisPushRight, RedisPreviousPage       string
+	RedisEditMessage                        string
+	RedisFieldRequired, RedisMemberRequired string
+	RedisInvalidScore, RedisSelectItem      string
+	RedisKeyGone                            string
+	Ready, Disconnected                     string
 }
 
 var englishDatabase = DatabaseMessages{
@@ -118,6 +125,11 @@ var englishDatabase = DatabaseMessages{
 	DeleteKey: "Delete key", DeleteKeyTitle: "Delete Redis key?", DeleteKeyMessage: "Delete Redis key %q?",
 	Import: "Import CSV/JSON", ImportTitle: "Import rows", ImportMessage: "Insert %d rows into %s? CSV empty fields and JSON null values become SQL NULL.",
 	ImportFailedFmt: "Could not import rows: %s", NullValue: "NULL",
+	RedisField: "Field", RedisMember: "Member", RedisScore: "Score", RedisAdd: "Add",
+	RedisPushLeft: "Push left", RedisPushRight: "Push right", RedisPreviousPage: "Previous page",
+	RedisEditMessage:   "Apply this change to Redis %s key %q?",
+	RedisFieldRequired: "Enter a field name.", RedisMemberRequired: "Enter a member.", RedisInvalidScore: "Enter a finite numeric score.",
+	RedisSelectItem: "Select an item to change.", RedisKeyGone: "The Redis key no longer exists.",
 	Ready: "Ready", Disconnected: "Disconnected",
 }
 
@@ -177,6 +189,11 @@ var chineseDatabase = DatabaseMessages{
 	DeleteKey: "删除键", DeleteKeyTitle: "删除 Redis 键？", DeleteKeyMessage: "删除 Redis 键 %q？",
 	Import: "导入 CSV/JSON", ImportTitle: "导入数据", ImportMessage: "向 %2$s 插入 %1$d 行？CSV 空字段和 JSON null 会写入 SQL NULL。",
 	ImportFailedFmt: "无法导入数据：%s", NullValue: "NULL",
+	RedisField: "字段", RedisMember: "成员", RedisScore: "分数", RedisAdd: "新增",
+	RedisPushLeft: "左侧入队", RedisPushRight: "右侧入队", RedisPreviousPage: "上一页",
+	RedisEditMessage:   "确认修改 Redis %s 键 %q？",
+	RedisFieldRequired: "请输入字段名。", RedisMemberRequired: "请输入成员。", RedisInvalidScore: "请输入有限数字分数。",
+	RedisSelectItem: "请选择要修改的项。", RedisKeyGone: "Redis 键已不存在。",
 	Ready: "就绪", Disconnected: "已断开连接",
 }
 
@@ -236,5 +253,10 @@ var traditionalDatabase = DatabaseMessages{
 	DeleteKey: "刪除鍵", DeleteKeyTitle: "刪除 Redis 鍵？", DeleteKeyMessage: "刪除 Redis 鍵 %q？",
 	Import: "匯入 CSV/JSON", ImportTitle: "匯入資料", ImportMessage: "向 %2$s 插入 %1$d 列？CSV 空欄位和 JSON null 會寫入 SQL NULL。",
 	ImportFailedFmt: "無法匯入資料：%s", NullValue: "NULL",
+	RedisField: "欄位", RedisMember: "成員", RedisScore: "分數", RedisAdd: "新增",
+	RedisPushLeft: "左側入隊", RedisPushRight: "右側入隊", RedisPreviousPage: "上一頁",
+	RedisEditMessage:   "確認修改 Redis %s 鍵 %q？",
+	RedisFieldRequired: "請輸入欄位名稱。", RedisMemberRequired: "請輸入成員。", RedisInvalidScore: "請輸入有限數字分數。",
+	RedisSelectItem: "請選擇要修改的項目。", RedisKeyGone: "Redis 鍵已不存在。",
 	Ready: "就緒", Disconnected: "已中斷連線",
 }

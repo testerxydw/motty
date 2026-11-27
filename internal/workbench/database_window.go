@@ -32,31 +32,37 @@ var databaseWindowPageSeq atomic.Uint32
 var databaseWindowHits = tree.Feature("database-window")
 
 var (
-	hitDatabaseWindowRun          = tree.ID(databaseWindowHits, "run")
-	hitDatabaseWindowCancel       = tree.ID(databaseWindowHits, "cancel")
-	hitDatabaseWindowReconnect    = tree.ID(databaseWindowHits, "reconnect")
-	hitDatabaseWindowClose        = tree.ID(databaseWindowHits, "close")
-	hitDatabaseWindowQuery        = tree.ID(databaseWindowHits, "query")
-	hitDatabaseWindowSchema       = tree.ID(databaseWindowHits, "schema")
-	hitDatabaseWindowExport       = tree.ID(databaseWindowHits, "export")
-	hitDatabaseWindowFavorite     = tree.ID(databaseWindowHits, "favorite")
-	hitDatabaseWindowFavorites    = tree.ID(databaseWindowHits, "favorites")
-	hitDatabaseWindowFavDelete    = tree.ID(databaseWindowHits, "favorite-delete")
-	hitDatabaseWindowFavTitle     = tree.ID(databaseWindowHits, "favorite-title")
-	hitDatabaseWindowFavSave      = tree.ID(databaseWindowHits, "favorite-save")
-	hitDatabaseWindowHistoryClear = tree.ID(databaseWindowHits, "history-clear")
-	hitDatabaseWindowObject       = tree.ID(databaseWindowHits, "object")
-	hitDatabaseWindowNextPage     = tree.ID(databaseWindowHits, "next-page")
-	hitDatabaseWindowInspect      = tree.ID(databaseWindowHits, "inspect")
-	hitDatabaseWindowStructure    = tree.ID(databaseWindowHits, "structure")
-	hitDatabaseWindowEdit         = tree.ID(databaseWindowHits, "edit")
-	hitDatabaseWindowDelete       = tree.ID(databaseWindowHits, "delete")
-	hitDatabaseWindowImport       = tree.ID(databaseWindowHits, "import")
-	hitDatabaseWindowEditFields   = tree.Feature("database-window-edit-fields")
-	hitDatabaseWindowEditSave     = tree.ID(databaseWindowHits, "edit-save")
-	hitDatabaseWindowRows         = tree.Sub(databaseWindowHits, tree.Name("rows"))
-	hitDatabaseWindowScrollbar    = tree.ID(databaseWindowHits, "scrollbar")
-	hitDatabaseWindowConfirm      = tree.ID(databaseWindowHits, "confirm")
+	hitDatabaseWindowRun            = tree.ID(databaseWindowHits, "run")
+	hitDatabaseWindowCancel         = tree.ID(databaseWindowHits, "cancel")
+	hitDatabaseWindowReconnect      = tree.ID(databaseWindowHits, "reconnect")
+	hitDatabaseWindowClose          = tree.ID(databaseWindowHits, "close")
+	hitDatabaseWindowQuery          = tree.ID(databaseWindowHits, "query")
+	hitDatabaseWindowSchema         = tree.ID(databaseWindowHits, "schema")
+	hitDatabaseWindowExport         = tree.ID(databaseWindowHits, "export")
+	hitDatabaseWindowFavorite       = tree.ID(databaseWindowHits, "favorite")
+	hitDatabaseWindowFavorites      = tree.ID(databaseWindowHits, "favorites")
+	hitDatabaseWindowFavDelete      = tree.ID(databaseWindowHits, "favorite-delete")
+	hitDatabaseWindowFavTitle       = tree.ID(databaseWindowHits, "favorite-title")
+	hitDatabaseWindowFavSave        = tree.ID(databaseWindowHits, "favorite-save")
+	hitDatabaseWindowHistoryClear   = tree.ID(databaseWindowHits, "history-clear")
+	hitDatabaseWindowObject         = tree.ID(databaseWindowHits, "object")
+	hitDatabaseWindowNextPage       = tree.ID(databaseWindowHits, "next-page")
+	hitDatabaseWindowInspect        = tree.ID(databaseWindowHits, "inspect")
+	hitDatabaseWindowStructure      = tree.ID(databaseWindowHits, "structure")
+	hitDatabaseWindowEdit           = tree.ID(databaseWindowHits, "edit")
+	hitDatabaseWindowDelete         = tree.ID(databaseWindowHits, "delete")
+	hitDatabaseWindowImport         = tree.ID(databaseWindowHits, "import")
+	hitDatabaseWindowEditFields     = tree.Feature("database-window-edit-fields")
+	hitDatabaseWindowEditSave       = tree.ID(databaseWindowHits, "edit-save")
+	hitDatabaseWindowRows           = tree.Sub(databaseWindowHits, tree.Name("rows"))
+	hitDatabaseWindowScrollbar      = tree.ID(databaseWindowHits, "scrollbar")
+	hitDatabaseWindowConfirm        = tree.ID(databaseWindowHits, "confirm")
+	hitDatabaseWindowRedisPrevious  = tree.ID(databaseWindowHits, "redis-previous")
+	hitDatabaseWindowRedisPushLeft  = tree.ID(databaseWindowHits, "redis-push-left")
+	hitDatabaseWindowRedisPushRight = tree.ID(databaseWindowHits, "redis-push-right")
+	hitDatabaseWindowRedisDelete    = tree.ID(databaseWindowHits, "redis-delete")
+	hitDatabaseWindowRedisRows      = tree.Sub(databaseWindowHits, tree.Name("redis-rows"))
+	hitDatabaseWindowRedisScrollbar = tree.ID(databaseWindowHits, "redis-scrollbar")
 )
 
 type databaseClient interface {
@@ -144,6 +150,7 @@ type databaseWindow struct {
 	editError      string
 	editRow        int
 	editFields     []databaseEditField
+	redisEditor    *databaseRedisEditor
 	browseDatabase string
 	browseTable    string
 	table          ui.TableState
@@ -271,6 +278,7 @@ func (w *databaseWindow) connect() {
 	}
 	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
+	w.editDialog, w.redisEditor = false, nil
 	w.browseDatabase, w.browseTable = "", ""
 	w.connecting, w.connectError, w.clientStarting = true, "", false
 	attemptCtx, attemptCancel := context.WithCancel(w.ctx)
@@ -441,6 +449,7 @@ func (w *databaseWindow) pumpConnection() {
 			w.client = nil
 		}
 		w.connecting, w.clientStarting = false, false
+		w.closeRedisEditorOnDisconnect()
 		if status.Err != nil {
 			w.connectError = status.Err.Error()
 		} else if status.Phase == sshconn.PhaseClosed {
@@ -448,6 +457,19 @@ func (w *databaseWindow) pumpConnection() {
 		}
 	}
 	w.invalidate()
+}
+
+func (w *databaseWindow) closeRedisEditorOnDisconnect() {
+	if w.redisEditor == nil {
+		return
+	}
+	if w.running {
+		w.cancelCommand()
+	}
+	w.closeRowEditor()
+	if w.pendingWrite != nil && w.pendingWrite.redisEditor {
+		w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
+	}
 }
 
 func (state *State) pumpDatabaseConnections() {
@@ -556,15 +578,6 @@ func (w *databaseWindow) act(id gfx.ID) {
 		}
 		return
 	}
-	if w.editDialog {
-		switch id {
-		case hitDatabaseWindowEditSave:
-			w.submitRowEditor()
-		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
-			w.closeRowEditor()
-		}
-		return
-	}
 	if w.confirmQuery {
 		switch id {
 		case hitDatabaseWindowConfirm:
@@ -578,6 +591,34 @@ func (w *databaseWindow) act(id gfx.ID) {
 			}
 		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
 			w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
+		}
+		return
+	}
+	if w.editDialog {
+		if w.redisEditor != nil {
+			switch id {
+			case hitDatabaseWindowEditSave:
+				w.submitRedisEditor(w.redisEditorSaveAction())
+			case hitDatabaseWindowRedisDelete:
+				w.submitRedisEditor(w.redisEditorDeleteAction())
+			case hitDatabaseWindowNextPage:
+				w.nextRedisEditorPage()
+			case hitDatabaseWindowRedisPrevious:
+				w.previousRedisEditorPage()
+			case hitDatabaseWindowRedisPushLeft:
+				w.submitRedisEditor(databaseRedisListPushLeft)
+			case hitDatabaseWindowRedisPushRight:
+				w.submitRedisEditor(databaseRedisListPushRight)
+			case hitDatabaseWindowCancel, hitDatabaseWindowClose:
+				w.closeRowEditor()
+			}
+			return
+		}
+		switch id {
+		case hitDatabaseWindowEditSave:
+			w.submitRowEditor()
+		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
+			w.closeRowEditor()
 		}
 		return
 	}
@@ -814,6 +855,9 @@ func (w *databaseWindow) key(event gfx.KeyEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
 	}
+	if w.confirmQuery {
+		return gfx.EventResult{}
+	}
 	if w.editDialog {
 		if event.Key == gfx.KeyEscape && !event.Repeat {
 			w.closeRowEditor()
@@ -826,9 +870,6 @@ func (w *databaseWindow) key(event gfx.KeyEvent) gfx.EventResult {
 			w.closeFavoriteDialog()
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
-		return gfx.EventResult{}
-	}
-	if w.confirmQuery {
 		return gfx.EventResult{}
 	}
 	if event.Key == gfx.KeyEscape && !event.Repeat {

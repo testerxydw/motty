@@ -141,6 +141,8 @@ func TestRedisReplyParserRESP3MapAndScalars(t *testing.T) {
 			want:  Result{Columns: []string{"Field", "Value"}, Rows: [][]string{{"a", "hello"}, {"b", "2"}, {"c", "NULL"}}},
 		},
 		{name: "set", reply: "~2\r\n$1\r\na\r\n$1\r\nb\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{"a"}, {"b"}}}},
+		{name: "nested array", reply: "*1\r\n*2\r\n$1\r\na\r\n:1\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{`["a", 1]`}}, NestedCells: map[[2]int]bool{{0, 0}: true}}},
+		{name: "literal JSON string", reply: "*1\r\n$13\r\n[\"x\",\"y\",\"z\"]\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{`["x","y","z"]`}}}},
 		{name: "verbatim", reply: "=9\r\ntxt:hello\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{"hello"}}}},
 		{name: "bigint", reply: "(123456789012345678901234567890\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{"123456789012345678901234567890"}}}},
 		{name: "bool", reply: "#t\r\n", want: Result{Columns: []string{"Value"}, Rows: [][]string{{"true"}}}},

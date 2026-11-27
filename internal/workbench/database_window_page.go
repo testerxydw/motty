@@ -35,11 +35,15 @@ func (w *databaseWindow) declareWindow(c ui.C) {
 			w.declareQuery(c)
 			w.declareResult(c)
 		})
+		if w.editDialog && !w.confirmQuery {
+			if w.redisEditor != nil {
+				w.declareRedisEditor(c)
+			} else {
+				w.declareRowEditor(c)
+			}
+		}
 		if w.confirmQuery {
 			w.declareDestructiveDialog(c)
-		}
-		if w.editDialog {
-			w.declareRowEditor(c)
 		}
 		if w.favoriteDialog {
 			w.declareFavoriteDialog(c)

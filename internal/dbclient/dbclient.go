@@ -53,6 +53,9 @@ type Result struct {
 	Rows      [][]string
 	Nulls     [][]bool
 	MatchRows [][]any
+	// NestedCells marks cells encoded as nested values rather than scalar text.
+	// Keys are zero-based row and column indexes.
+	NestedCells map[[2]int]bool
 	// ValueTruncated reports that a displayed cell lost data and cannot safely
 	// identify the original row for an update or delete.
 	ValueTruncated bool

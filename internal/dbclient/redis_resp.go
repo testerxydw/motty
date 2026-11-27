@@ -414,6 +414,7 @@ func formatRedisReply(value *redisReplyValue) Result {
 				break
 			}
 			result.Rows = append(result.Rows, []string{formatRedisReplyCell(item)})
+			markRedisNestedCell(&result, i, 0, item)
 		}
 		result.Truncated = result.Truncated || value.truncated
 		return result
@@ -429,6 +430,7 @@ func formatRedisReply(value *redisReplyValue) Result {
 				break
 			}
 			result.Rows = append(result.Rows, []string{formatRedisReplyKey(entry.key), formatRedisReplyCell(entry.value)})
+			markRedisNestedCell(&result, i, 1, entry.value)
 		}
 		result.Truncated = result.Truncated || value.truncated
 		return result
@@ -455,8 +457,22 @@ func formatRedisScan(value *redisReplyValue) Result {
 			break
 		}
 		result.Rows = append(result.Rows, []string{result.Cursor, formatRedisReplyKey(item)})
+		markRedisNestedCell(&result, index, 1, item)
 	}
 	return result
+}
+
+func markRedisNestedCell(result *Result, row, column int, value *redisReplyValue) {
+	if value == nil {
+		return
+	}
+	switch value.kind {
+	case '*', '~', '>', '%':
+		if result.NestedCells == nil {
+			result.NestedCells = make(map[[2]int]bool)
+		}
+		result.NestedCells[[2]int{row, column}] = true
+	}
 }
 
 func formatRedisReplyKey(value *redisReplyValue) string {

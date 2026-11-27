@@ -60,6 +60,7 @@ type databasePendingWrite struct {
 	refresh       bool
 	redisKey      string
 	redisDelete   bool
+	redisEditor   bool
 }
 
 type databaseImportData struct {
@@ -178,7 +179,7 @@ func (w *databaseWindow) canEditResult() bool {
 	}
 	if w.profile.Kind == dbclient.Redis {
 		_, kind, _, ok := w.selectedRedisInspection()
-		return ok && strings.EqualFold(kind, "string")
+		return ok && (strings.EqualFold(kind, "string") || databaseRedisEditorKind(kind))
 	}
 	return w.browseTable != "" && len(w.result.Columns) > 0
 }
@@ -206,7 +207,11 @@ func (w *databaseWindow) openResultEditor() {
 	w.editRow, w.editError, w.editDialog = row, "", true
 	w.editFields = w.editFields[:0]
 	if w.profile.Kind == dbclient.Redis {
-		key, _, _, _ := w.selectedRedisInspection()
+		key, kind, _, _ := w.selectedRedisInspection()
+		if databaseRedisEditorKind(kind) {
+			w.openRedisEditor(key, kind)
+			return
+		}
 		w.editFields = append(w.editFields, databaseEditField{column: key, value: *text.NewEditor(databaseResultCell(w.result, row, 3))})
 	} else {
 		if len(w.result.Rows[row]) != len(w.result.Columns) {
@@ -229,7 +234,10 @@ func (w *databaseWindow) openResultEditor() {
 }
 
 func (w *databaseWindow) closeRowEditor() {
-	w.editDialog, w.editError = false, ""
+	if w.redisEditor != nil && w.running {
+		w.cancelCommand()
+	}
+	w.editDialog, w.editError, w.redisEditor = false, "", nil
 	w.editFields = nil
 	w.invalidate()
 }
@@ -308,6 +316,10 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
 		return
 	}
 	if w.profile.Kind == dbclient.Redis {
+		if pending.redisEditor {
+			w.executeRedisEditorWrite(pending)
+			return
+		}
 		key := pending.redisKey
 		w.executeWith(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 			if pending.redisDelete {
