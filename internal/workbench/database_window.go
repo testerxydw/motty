@@ -178,6 +178,7 @@ type databaseWindow struct {
 	schemaExpanded       map[string]bool
 	schemaLoaded         map[string]bool
 	schemaLoading        bool
+	schemaPending        []string
 	schemaError          string
 	schemaSerial         uint64
 	schemaSearch         text.Editor
@@ -323,6 +324,7 @@ func (w *databaseWindow) connect() {
 	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
 	w.schemaLoading, w.schemaError, w.structureText, w.structureError = false, "", "", ""
+	w.schemaPending = nil
 	w.schemaDatabases = nil
 	w.schemaTables = make(map[string][]string)
 	w.schemaExpanded = make(map[string]bool)

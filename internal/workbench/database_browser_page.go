@@ -78,7 +78,7 @@ func (w *databaseWindow) browserTabLabel(tab databaseBrowserTab) string {
 
 func (w *databaseWindow) declareBrowserSidebar(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Pad(10).Gap(8).Children(func() {
+	ui.Column(c).Fill().Pad(10).Gap(8).Children(func() {
 		ui.Text(c, m.Title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 		ui.TextField(c, &w.schemaSearchField, m.SearchObjects, m.SearchPlaceholder, ui.WithID(hitDatabaseWindowBrowserSearch)).FillWidth().Height(32)
 		if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowBrowserRefresh, m.Refresh).
@@ -259,6 +259,8 @@ func (w *databaseWindow) declareBrowserEmpty(c ui.C) {
 			message, tint = w.actionError, pal.danger
 		} else if w.resultError != "" {
 			message, tint = w.resultError, pal.danger
+		} else if w.running {
+			message, tint = m.Running, pal.accent
 		} else if w.result.Notice != "" {
 			message = w.resultNotice()
 		}

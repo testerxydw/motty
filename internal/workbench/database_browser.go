@@ -84,7 +84,11 @@ func (w *databaseWindow) rebuildBrowserSchemaRows() {
 }
 
 func (w *databaseWindow) refreshBrowserSchema() {
-	if w.client == nil || w.schemaLoading || w.running && !w.browseRunning {
+	if w.client == nil || w.running && !w.browseRunning {
+		return
+	}
+	if w.schemaLoading {
+		w.loadBrowserSchema("")
 		return
 	}
 	w.browserTab = databaseBrowserData
@@ -106,7 +110,13 @@ func (w *databaseWindow) refreshBrowserSchema() {
 }
 
 func (w *databaseWindow) loadBrowserSchema(database string) {
-	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL || w.schemaLoading {
+	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	if w.schemaLoading {
+		if !slices.Contains(w.schemaPending, database) {
+			w.schemaPending = append(w.schemaPending, database)
+		}
 		return
 	}
 	w.schemaSerial++
@@ -172,6 +182,15 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 				w.selectBrowserTable(w.profile.Database, w.schemaTables[w.profile.Database][0])
 			}
 			w.invalidate()
+			for len(w.schemaPending) > 0 {
+				next := w.schemaPending[0]
+				w.schemaPending = w.schemaPending[1:]
+				if next != "" && w.schemaLoaded[next] {
+					continue
+				}
+				w.loadBrowserSchema(next)
+				break
+			}
 		}, nil)
 	}()
 }

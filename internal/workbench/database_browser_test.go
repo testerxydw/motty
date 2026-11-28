@@ -261,6 +261,138 @@ func (client *synchronizedDatabaseClient) Kind() dbclient.Kind {
 	return client.kind
 }
 
+func TestDatabaseBrowserTreeClickLoadsTablesAndPaintsRows(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 904, "Local", "")
+	queryStarted, releaseQuery := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-releaseQuery:
+		default:
+			close(releaseQuery)
+		}
+	}()
+	var queryOnce sync.Once
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case statement == "SHOW DATABASES":
+			return dbclient.Result{Columns: []string{"Database"}, Rows: [][]string{{"app"}}}, nil
+		case statement == "SHOW TABLES FROM `app`":
+			return dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"users"}}}, nil
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			queryOnce.Do(func() { close(queryStarted) })
+			<-releaseQuery
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		case strings.HasPrefix(statement, "SELECT * FROM `app`.`users`"):
+			return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}}, nil
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.refreshBrowserSchema()
+	drainDatabasePosts(t, posted, func() bool { return !window.schemaLoading })
+	if !reflect.DeepEqual(window.schemaDatabases, []string{"app"}) {
+		t.Fatalf("loaded databases = %v, error=%q", window.schemaDatabases, window.schemaError)
+	}
+	driver := nativeWindowDriver(t, window.config())
+	if err := driver.Resize(1400, 900); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	driverClick(t, driver, driverHit(t, driver, "app", gfx.RoleButton))
+	drainDatabasePosts(t, posted, func() bool { return !window.schemaLoading })
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	driverClick(t, driver, driverHit(t, driver, "users", gfx.RoleButton))
+	select {
+	case <-queryStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("table data query did not start")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return text.Value == window.owner.messages.Database.Running }) {
+		t.Fatal("running table query did not show its loading state")
+	}
+	if slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return text.Value == window.owner.messages.Database.SelectTableHint }) {
+		t.Fatal("running table query still showed the select-table hint")
+	}
+	close(releaseQuery)
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if window.browseDatabase != "app" || window.browseTable != "users" || !reflect.DeepEqual(window.result.Rows, [][]string{{"1", "Ada"}}) {
+		t.Fatalf("table selection or result = %s.%s %+v, error=%q", window.browseDatabase, window.browseTable, window.result, window.resultError)
+	}
+	if !slices.ContainsFunc(driver.Snapshot().Hits, func(candidate gfx.Hit) bool { return candidate.ID == hitDatabaseWindowRows.At(0) }) {
+		t.Fatalf("result control %v was not painted", hitDatabaseWindowRows.At(0))
+	}
+	for _, value := range []string{"id", "name", "Ada"} {
+		if !slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return text.Value == value }) {
+			t.Fatalf("result text %q was not painted", value)
+		}
+	}
+	statements := client.statements()
+	for _, want := range []string{"SHOW TABLES FROM `app`", "SELECT COUNT(*) FROM `app`.`users`", "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0"} {
+		if !slices.Contains(statements, want) {
+			t.Fatalf("queries %q do not contain %q", statements, want)
+		}
+	}
+	if err := driver.Resize(900, 600); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"app", "users"} {
+		driverHit(t, driver, label, gfx.RoleButton)
+	}
+}
+
+func TestDatabaseBrowserQueuesSchemaLoadForAnotherDatabase(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 8)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 905, "Local", "")
+	window.schemaDatabases = []string{"app", "audit"}
+	window.rebuildBrowserSchemaRows()
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if statement == "SHOW TABLES FROM `app`" {
+			once.Do(func() { close(started) })
+			<-release
+		}
+		return dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"events"}}}, nil
+	}
+	window.client = client
+	window.chooseBrowserSchemaRow(0)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first schema query did not start")
+	}
+	window.chooseBrowserSchemaRow(1)
+	close(release)
+	drainDatabasePosts(t, posted, func() bool {
+		return !window.schemaLoading && window.schemaLoaded["audit"]
+	})
+	if !reflect.DeepEqual(window.schemaTables["audit"], []string{"events"}) {
+		t.Fatalf("second database tables = %v, queries=%q", window.schemaTables["audit"], client.statements())
+	}
+}
+
 func TestDatabaseBrowserReplacesRunningQueryWhenTableChanges(t *testing.T) {
 	options := testOptions(t)
 	posted := make(chan func(), 16)
