@@ -7,6 +7,8 @@
 # Run it manually for the branch you want to test (Actions > Test deb > Run
 # workflow), or let it fire on a push to this file's branch. The version is
 # stamped from viva.toml plus the commit short SHA, matching test-deb.sh.
+# Database tags (db-v*) package a fork build without starting the upstream
+# release pipeline, which needs the mirror and signing secrets a fork lacks.
 name: Test deb
 
 on:
@@ -14,6 +16,8 @@ on:
   push:
     branches:
       - fix/database-tabs-schema
+    tags:
+      - "db-v*"
 
 permissions:
   contents: read
