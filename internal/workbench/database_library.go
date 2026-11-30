@@ -3,6 +3,7 @@ package workbench
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -21,9 +22,12 @@ import (
 const (
 	databaseHistoryLimit       = 200
 	databaseFavoriteLimit      = 200
+	databaseFolderLimit        = 50
 	databaseStatementMaxBytes  = 16 << 10
 	databaseLibraryMaxBytes    = 768 << 10
 	databaseFavoriteNameLength = 80
+	databaseSQLExportMaxBytes  = 16 << 20
+	databaseSQLExportMaxRows   = 10000
 )
 
 type databaseHistoryEntry struct {
@@ -38,14 +42,25 @@ type databaseHistoryEntry struct {
 type savedDatabaseHistoryEntry = databaseHistoryEntry
 
 type databaseFavorite struct {
+	ID        string    `json:"id"`
+	ProfileID string    `json:"profile_id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Statement string    `json:"statement"`
+	FolderID  string    `json:"folder_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
+
+type savedDatabaseFavorite = databaseFavorite
+
+type databaseQueryFolder struct {
 	ID        string `json:"id"`
 	ProfileID string `json:"profile_id"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
-	Statement string `json:"statement"`
 }
 
-type savedDatabaseFavorite = databaseFavorite
+type savedDatabaseQueryFolder = databaseQueryFolder
 
 func cleanDatabaseStatement(value string) string {
 	return cleanSnippetCommand(value, databaseStatementMaxBytes)
@@ -65,12 +80,29 @@ func databaseFavoriteID(profileID string, kind dbclient.Kind, statement string) 
 	return "database_favorite_" + hex.EncodeToString(sum[:12])
 }
 
+func freshDatabaseLibraryID(prefix string, taken func(string) bool) string {
+	for {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			panic("workbench: no randomness for a database library id: " + err.Error())
+		}
+		if id := prefix + hex.EncodeToString(random[:]); !taken(id) {
+			return id
+		}
+	}
+}
+
+func (state *State) databaseLibraryIDTaken(id string) bool {
+	return slices.ContainsFunc(state.databaseFavorites, func(entry databaseFavorite) bool { return entry.ID == id }) ||
+		slices.ContainsFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ID == id })
+}
+
 func databaseLibraryEntrySize(value any) int {
 	data, _ := json.Marshal(value)
 	return len(data) + 1
 }
 
-func (state *State) trimDatabaseLibrary() {
+func (state *State) databaseLibrarySize() int {
 	total := 0
 	for _, entry := range state.databaseHistory {
 		total += databaseLibraryEntrySize(entry)
@@ -78,16 +110,50 @@ func (state *State) trimDatabaseLibrary() {
 	for _, entry := range state.databaseFavorites {
 		total += databaseLibraryEntrySize(entry)
 	}
+	for _, entry := range state.databaseFolders {
+		total += databaseLibraryEntrySize(entry)
+	}
+	return total
+}
+
+func (state *State) trimDatabaseHistory() {
+	total := state.databaseLibrarySize()
 	for total > databaseLibraryMaxBytes && len(state.databaseHistory) > 0 {
 		index := len(state.databaseHistory) - 1
 		total -= databaseLibraryEntrySize(state.databaseHistory[index])
 		state.databaseHistory = state.databaseHistory[:index]
 	}
+}
+
+func (state *State) trimDatabaseLibrary() {
+	state.trimDatabaseHistory()
+	total := state.databaseLibrarySize()
 	for total > databaseLibraryMaxBytes && len(state.databaseFavorites) > 0 {
 		index := len(state.databaseFavorites) - 1
 		total -= databaseLibraryEntrySize(state.databaseFavorites[index])
 		state.databaseFavorites = state.databaseFavorites[:index]
 	}
+	for total > databaseLibraryMaxBytes && len(state.databaseFolders) > 0 {
+		index := len(state.databaseFolders) - 1
+		total -= databaseLibraryEntrySize(state.databaseFolders[index])
+		state.databaseFolders = state.databaseFolders[:index]
+	}
+	for index := range state.databaseFavorites {
+		if _, ok := state.databaseFolderByID(state.databaseFavorites[index].FolderID); !ok {
+			state.databaseFavorites[index].FolderID = ""
+		}
+	}
+}
+
+func (state *State) databaseFavoriteFits(entry databaseFavorite, replacingID string) bool {
+	total := state.databaseLibrarySize()
+	for _, have := range state.databaseFavorites {
+		if have.ID == replacingID {
+			total -= databaseLibraryEntrySize(have)
+			break
+		}
+	}
+	return total+databaseLibraryEntrySize(entry) <= databaseLibraryMaxBytes
 }
 
 func (state *State) recordDatabaseHistory(profileID string, kind dbclient.Kind, statement string, succeeded bool, at time.Time) {
@@ -104,7 +170,7 @@ func (state *State) recordDatabaseHistory(profileID string, kind dbclient.Kind, 
 	if len(state.databaseHistory) > databaseHistoryLimit {
 		state.databaseHistory = state.databaseHistory[:databaseHistoryLimit]
 	}
-	state.trimDatabaseLibrary()
+	state.trimDatabaseHistory()
 	state.save()
 }
 
@@ -135,25 +201,108 @@ func (state *State) databaseFavoritesFor(profileID string, kind dbclient.Kind) [
 	return entries
 }
 
+func (state *State) databaseFoldersFor(profileID string, kind dbclient.Kind) []databaseQueryFolder {
+	var entries []databaseQueryFolder
+	for _, entry := range state.databaseFolders {
+		if entry.ProfileID == profileID && dbclient.Kind(entry.Kind) == kind {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+func (state *State) databaseFolderByID(id string) (databaseQueryFolder, bool) {
+	index := slices.IndexFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ID == id })
+	if index < 0 {
+		return databaseQueryFolder{}, false
+	}
+	return state.databaseFolders[index], true
+}
+
+func (state *State) databaseFolderName(id string) string {
+	if id == "" {
+		return ""
+	}
+	if folder, ok := state.databaseFolderByID(id); ok {
+		return folder.Name
+	}
+	return ""
+}
+
+func cleanDatabaseLibraryName(value string) string {
+	return cleanSnippetText(strings.Join(strings.Fields(value), " "), databaseFavoriteNameLength)
+}
+
 func (state *State) saveDatabaseFavorite(profileID string, kind dbclient.Kind, name, statement string) (databaseFavorite, bool) {
-	name = cleanSnippetText(strings.Join(strings.Fields(name), " "), databaseFavoriteNameLength)
-	statement = cleanDatabaseStatement(statement)
-	if name == "" || strings.TrimSpace(statement) == "" || profileID == "" {
+	return state.saveDatabaseFavoriteInFolder(profileID, kind, name, statement, "")
+}
+
+func (state *State) saveDatabaseFavoriteInFolder(profileID string, kind dbclient.Kind, name, statement, folderID string) (databaseFavorite, bool) {
+	name = cleanDatabaseLibraryName(name)
+	if name == "" || strings.TrimSpace(statement) == "" || profileID == "" || len(statement) > databaseStatementMaxBytes {
+		return databaseFavorite{}, false
+	}
+	if folderID != "" {
+		folder, ok := state.databaseFolderByID(folderID)
+		if !ok || folder.ProfileID != profileID || folder.Kind != string(kind) {
+			return databaseFavorite{}, false
+		}
+	}
+	if len(state.databaseFavorites) >= databaseFavoriteLimit {
 		return databaseFavorite{}, false
 	}
 	entry := databaseFavorite{
-		ID: databaseFavoriteID(profileID, kind, statement), ProfileID: profileID,
-		Kind: string(kind), Name: name, Statement: statement,
+		ID: freshDatabaseLibraryID("database_query_", state.databaseLibraryIDTaken), ProfileID: profileID,
+		Kind: string(kind), Name: name, Statement: statement, FolderID: folderID, UpdatedAt: time.Now(),
 	}
-	existing := slices.ContainsFunc(state.databaseFavorites, func(have databaseFavorite) bool { return have.ID == entry.ID })
-	if !existing && len(state.databaseFavorites) >= databaseFavoriteLimit {
+	if !state.databaseFavoriteFits(entry, "") {
 		return databaseFavorite{}, false
 	}
-	state.databaseFavorites = slices.DeleteFunc(state.databaseFavorites, func(have databaseFavorite) bool { return have.ID == entry.ID })
 	state.databaseFavorites = slices.Insert(state.databaseFavorites, 0, entry)
-	state.trimDatabaseLibrary()
 	state.save()
 	return entry, true
+}
+
+func (state *State) updateDatabaseFavorite(id, name, statement, folderID string, at time.Time) (databaseFavorite, bool) {
+	index := slices.IndexFunc(state.databaseFavorites, func(entry databaseFavorite) bool { return entry.ID == id })
+	if index < 0 {
+		return databaseFavorite{}, false
+	}
+	entry := state.databaseFavorites[index]
+	name = cleanDatabaseLibraryName(name)
+	if name == "" || strings.TrimSpace(statement) == "" || len(statement) > databaseStatementMaxBytes {
+		return databaseFavorite{}, false
+	}
+	if folderID != "" {
+		folder, ok := state.databaseFolderByID(folderID)
+		if !ok || folder.ProfileID != entry.ProfileID || folder.Kind != entry.Kind {
+			return databaseFavorite{}, false
+		}
+	}
+	entry.Name, entry.Statement, entry.FolderID, entry.UpdatedAt = name, statement, folderID, at
+	if !state.databaseFavoriteFits(entry, id) {
+		return databaseFavorite{}, false
+	}
+	state.databaseFavorites = slices.Delete(state.databaseFavorites, index, index+1)
+	state.databaseFavorites = slices.Insert(state.databaseFavorites, 0, entry)
+	state.save()
+	return entry, true
+}
+
+func (state *State) copyDatabaseFavorite(id string) (databaseFavorite, bool) {
+	entry, ok := state.databaseFavoriteByID(id)
+	if !ok {
+		return databaseFavorite{}, false
+	}
+	return state.saveDatabaseFavoriteInFolder(entry.ProfileID, dbclient.Kind(entry.Kind), entry.Name, entry.Statement, entry.FolderID)
+}
+
+func (state *State) databaseFavoriteByID(id string) (databaseFavorite, bool) {
+	index := slices.IndexFunc(state.databaseFavorites, func(entry databaseFavorite) bool { return entry.ID == id })
+	if index < 0 {
+		return databaseFavorite{}, false
+	}
+	return state.databaseFavorites[index], true
 }
 
 func (state *State) deleteDatabaseFavorite(id string) {
@@ -161,7 +310,65 @@ func (state *State) deleteDatabaseFavorite(id string) {
 	state.save()
 }
 
-func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, favorites []savedDatabaseFavorite) {
+func (state *State) deleteDatabaseHistory(id string) {
+	state.databaseHistory = slices.DeleteFunc(state.databaseHistory, func(entry databaseHistoryEntry) bool { return entry.ID == id })
+	state.save()
+}
+
+func (state *State) saveDatabaseFolder(profileID string, kind dbclient.Kind, name string) (databaseQueryFolder, bool) {
+	name = cleanDatabaseLibraryName(name)
+	if profileID == "" || name == "" || len(state.databaseFolders) >= databaseFolderLimit {
+		return databaseQueryFolder{}, false
+	}
+	if slices.ContainsFunc(state.databaseFolders, func(entry databaseQueryFolder) bool {
+		return entry.ProfileID == profileID && entry.Kind == string(kind) && strings.EqualFold(entry.Name, name)
+	}) {
+		return databaseQueryFolder{}, false
+	}
+	entry := databaseQueryFolder{ID: freshDatabaseLibraryID("database_folder_", state.databaseLibraryIDTaken), ProfileID: profileID, Kind: string(kind), Name: name}
+	if state.databaseLibrarySize()+databaseLibraryEntrySize(entry) > databaseLibraryMaxBytes {
+		return databaseQueryFolder{}, false
+	}
+	state.databaseFolders = append(state.databaseFolders, entry)
+	state.save()
+	return entry, true
+}
+
+func (state *State) renameDatabaseFolder(id, name string) (databaseQueryFolder, bool) {
+	index := slices.IndexFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ID == id })
+	if index < 0 {
+		return databaseQueryFolder{}, false
+	}
+	entry := state.databaseFolders[index]
+	name = cleanDatabaseLibraryName(name)
+	if name == "" || slices.ContainsFunc(state.databaseFolders, func(have databaseQueryFolder) bool {
+		return have.ID != id && have.ProfileID == entry.ProfileID && have.Kind == entry.Kind && strings.EqualFold(have.Name, name)
+	}) {
+		return databaseQueryFolder{}, false
+	}
+	if state.databaseLibrarySize()-databaseLibraryEntrySize(state.databaseFolders[index])+databaseLibraryEntrySize(databaseQueryFolder{ID: entry.ID, ProfileID: entry.ProfileID, Kind: entry.Kind, Name: name}) > databaseLibraryMaxBytes {
+		return databaseQueryFolder{}, false
+	}
+	entry.Name = name
+	state.databaseFolders[index] = entry
+	state.save()
+	return entry, true
+}
+
+func (state *State) deleteDatabaseFolder(id string) {
+	if _, ok := state.databaseFolderByID(id); !ok {
+		return
+	}
+	state.databaseFolders = slices.DeleteFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ID == id })
+	for index := range state.databaseFavorites {
+		if state.databaseFavorites[index].FolderID == id {
+			state.databaseFavorites[index].FolderID = ""
+		}
+	}
+	state.save()
+}
+
+func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, favorites []savedDatabaseFavorite, folders []savedDatabaseQueryFolder) {
 	state.databaseHistory = state.databaseHistory[:0]
 	seenHistory := make(map[string]bool)
 	for _, entry := range history {
@@ -182,21 +389,46 @@ func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, 
 			break
 		}
 	}
+	state.databaseFolders = state.databaseFolders[:0]
+	seenFolders := make(map[string]bool)
+	for _, entry := range folders {
+		value := databaseQueryFolder(entry)
+		kind := dbclient.Kind(value.Kind)
+		name := cleanDatabaseLibraryName(value.Name)
+		if !validCatalogID(value.ID) || value.ProfileID == "" || name == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFolders[value.ID] {
+			continue
+		}
+		if slices.ContainsFunc(state.databaseFolders, func(have databaseQueryFolder) bool {
+			return have.ProfileID == value.ProfileID && have.Kind == value.Kind && strings.EqualFold(have.Name, name)
+		}) {
+			continue
+		}
+		value.Kind, value.Name = string(kind), name
+		seenFolders[value.ID] = true
+		state.databaseFolders = append(state.databaseFolders, value)
+		if len(state.databaseFolders) == databaseFolderLimit {
+			break
+		}
+	}
 	state.databaseFavorites = state.databaseFavorites[:0]
 	seenFavorites := make(map[string]bool)
 	for _, entry := range favorites {
 		value := databaseFavorite(entry)
-		name := cleanSnippetText(strings.Join(strings.Fields(value.Name), " "), databaseFavoriteNameLength)
-		statement := cleanDatabaseStatement(value.Statement)
+		name := cleanDatabaseLibraryName(value.Name)
 		kind := dbclient.Kind(value.Kind)
-		if value.ProfileID == "" || name == "" || strings.TrimSpace(statement) == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFavorites[value.ID] {
+		if value.ProfileID == "" || name == "" || strings.TrimSpace(value.Statement) == "" || len(value.Statement) > databaseStatementMaxBytes || kind != dbclient.MySQL && kind != dbclient.Redis {
 			continue
 		}
-		value.ID = databaseFavoriteID(value.ProfileID, kind, statement)
-		if seenFavorites[value.ID] {
+		if value.ID == "" || !validCatalogID(value.ID) {
+			value.ID = freshDatabaseLibraryID("database_favorite_", state.databaseLibraryIDTaken)
+		}
+		if seenFavorites[value.ID] || slices.ContainsFunc(state.databaseFolders, func(folder databaseQueryFolder) bool { return folder.ID == value.ID }) {
 			continue
 		}
-		value.Kind, value.Name, value.Statement = string(kind), name, statement
+		if _, ok := state.databaseFolderByID(value.FolderID); !ok {
+			value.FolderID = ""
+		}
+		value.Kind, value.Name = string(kind), name
 		seenFavorites[value.ID] = true
 		state.databaseFavorites = append(state.databaseFavorites, value)
 		if len(state.databaseFavorites) == databaseFavoriteLimit {
@@ -270,9 +502,12 @@ func databaseResultCSV(result dbclient.Result) ([]byte, error) {
 	if err := writer.Write(columns); err != nil {
 		return nil, err
 	}
-	for _, row := range result.Rows {
+	for rowIndex, row := range result.Rows {
 		values := make([]string, len(row))
 		for index, value := range row {
+			if databaseResultIsNull(result, rowIndex, index) {
+				value = ""
+			}
 			values[index] = databaseCSVCell(value)
 		}
 		if err := writer.Write(values); err != nil {
@@ -290,7 +525,50 @@ func databaseResultJSON(result dbclient.Result) ([]byte, error) {
 	return json.MarshalIndent(struct {
 		Columns []string   `json:"columns"`
 		Rows    [][]string `json:"rows"`
-	}{Columns: result.Columns, Rows: result.Rows}, "", "  ")
+		Nulls   [][]bool   `json:"nulls,omitempty"`
+	}{Columns: result.Columns, Rows: result.Rows, Nulls: result.Nulls}, "", "  ")
+}
+
+func databaseResultJSONL(result dbclient.Result) ([]byte, error) {
+	var data bytes.Buffer
+	encoder := json.NewEncoder(&data)
+	encoder.SetEscapeHTML(false)
+	for row := range result.Rows {
+		values := make([]any, len(result.Columns))
+		for column := range values {
+			if !databaseResultIsNull(result, row, column) {
+				values[column] = result.Rows[row][column]
+			}
+		}
+		if err := encoder.Encode(struct {
+			Columns []string `json:"columns"`
+			Row     []any    `json:"row"`
+		}{Columns: result.Columns, Row: values}); err != nil {
+			return nil, err
+		}
+	}
+	return data.Bytes(), nil
+}
+
+func validateDatabaseResultExport(result dbclient.Result) error {
+	if result.ValueTruncated {
+		return errors.New("result contains truncated values")
+	}
+	if len(result.Columns) == 0 || len(result.Rows) == 0 {
+		return errors.New("result has no columns or rows")
+	}
+	if len(result.Nulls) > 0 && len(result.Nulls) != len(result.Rows) {
+		return errors.New("NULL matrix does not match result rows")
+	}
+	for row := range result.Rows {
+		if len(result.Rows[row]) != len(result.Columns) {
+			return errors.New("result row width does not match its columns")
+		}
+		if len(result.Nulls) > 0 && len(result.Nulls[row]) != len(result.Columns) {
+			return errors.New("NULL matrix row width does not match its columns")
+		}
+	}
+	return nil
 }
 
 func (w *databaseWindow) exportResult(format string) {
@@ -298,14 +576,32 @@ func (w *databaseWindow) exportResult(format string) {
 		return
 	}
 	m := w.owner.messages.Database
+	if w.result.ValueTruncated {
+		w.failAction(m.ExportTruncated)
+		return
+	}
+	if err := validateDatabaseResultExport(w.result); err != nil {
+		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+		return
+	}
+	format = strings.ToLower(strings.TrimSpace(format))
 	var data []byte
 	var err error
 	switch format {
+	case "csv":
+		data, err = databaseResultCSV(w.result)
 	case "json":
 		data, err = databaseResultJSON(w.result)
+	case "jsonl":
+		data, err = databaseResultJSONL(w.result)
+	case "sql":
+		if w.profile.Kind != dbclient.MySQL || w.browseTable == "" {
+			w.failAction(m.ExportSQLUnavailable)
+			return
+		}
+		data, err = databaseResultSQL(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), w.result)
 	default:
-		format = "csv"
-		data, err = databaseResultCSV(w.result)
+		err = fmt.Errorf("unsupported export format %q", format)
 	}
 	if err != nil {
 		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
@@ -328,6 +624,9 @@ func (w *databaseWindow) exportResult(format string) {
 	}
 	w.actionError = ""
 	w.owner.status = fmt.Sprintf(m.ExportedFmt, path)
+	if format == "csv" {
+		w.owner.status += " " + m.ExportCSVNullHint
+	}
 	w.invalidate()
 }
 

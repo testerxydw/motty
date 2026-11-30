@@ -1,210 +1,581 @@
 # 数据库浏览器 · 页面草图（Wireframes）
 
-> 分册 1/4。绘制采用 ASCII + 明确控件/命中 ID 标注，映射到现有声明函数，便于编码时一一对应。
-> 主题：默认按浅色绘制；深色在「色板」节单独说明。所有命中 ID 均来自 `database_window.go` 的 `hitDatabaseWindow*` 常量。
+> 分册 1/5。状态：执行基线 v3，2026-11-29。
+> 文本草图描述布局与状态，不代替真实界面观察。可交互版本见 `wireframes-preview.html`。
 
-## 1. 共享顶栏 · 数据库标签
+## 1. 共享顶栏与整体骨架
 
-数据库连接作为共享顶栏的一个标签（与 工作区 / 文件·SFTP / 设置 并列）。同一连接已在标签列表时，再次打开聚焦到既有标签，不重复创建。
-
-```
+```text
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ [工作区] [文件·SFTP] [● 115.67 — 数据库] [设置]        ─  ┌ □  ┐ ×        │  ← 共享顶栏 windowTab
+│ 工作区  文件·SFTP  ● MySQL 测试连接  设置                                  │
+└──────────────────────────────────────────────────────────────────────────┘
+┌────────────────┬─────────────────────────────────────────────────────────┐
+│ 数据库对象      │ ● 已连接       [重新连接] [导出▾] [解锁写入]         │
+│ ┌────────────┐ │ 数据 | SQL | 结构 | 会话                                 │
+│ │搜索库和表… │ ├─────────────────────────────────────────────────────────┤
+│ │ [刷新]     │ │                                                         │
+│ │ ▾ app      │ │                                                         │
+│ │   users    │ │                                                         │
+│ │   orders   │ │                                                         │
+│ │ ▾ audit    │ │                                                         │
+│ │   logs     │ │                                                         │
+│ └────────────┘ │                                                         │
+└────────────────┴─────────────────────────────────────────────────────────┘
+```
+
+- 数据库标签属于共享顶栏；同一连接只保留一个标签。
+- 左侧对象树和右侧工作区使用可拖动分隔条。
+- 连接状态、重连和导出属于窗口工具栏，不放在表格内部。
+
+## 2. 数据页当前布局
+
+```text
+数据 | SQL | 结构 | 会话
+─────────────────────────────────────────────────────────────────────────
+[条件] [排序] [列]   已应用：2 条条件 · 2 列排序         [编辑] [删除] [导入]
+[快速筛选：全部列________________] [应用] [重置]       [＋新增] [⧉行] [⧉结果]
+─────────────────────────────────────────────────────────────────────────
+状态：users · 共 1234 条                 耗时 18ms · 结果完整
+┌─────────────────────────────────────────────────────────────────────────┐
+│ id ↕ │ name ↕ │ email     │ status ↕ │ created_at                      │
+├──────┼────────┼───────────┼──────────┼─────────────────────────────────┤
+│ 1    │ Alice  │ alice@ex  │ active   │ 2026-11-28T10:20:00Z             │
+│ 2    │ Bob    │ bob@ex    │ active   │ 2026-11-28T10:21:00Z             │
+│ 3    │ Cara   │ cara@ex   │ off      │ NULL                             │
+└─────────────────────────────────────────────────────────────────────────┘
+─────────────────────────────────────────────────────────────────────────
+单元格预览  name · Alice                                      [复制单元格]
+─────────────────────────────────────────────────────────────────────────
+[◀] [1] [2] [3] […] [▶]   每页 [50▾]  共 1234 条   跳页 [___]
+```
+
+当前已实现：快速筛选、逐列条件、三列组合排序、分页、预览、编辑、删除、新增、导入导出、复制和列视角投影。
+
+## 3. P1c 条件面板
+
+```text
+┌─ 条件 ─────────────────────────────────────────────────────────────────┐
+│ 模式： (●) 逐列条件  ( ) 快速筛选                                        │
+│                                                                          │
+│ 启用  连接符  字段       操作符        值                               │
+│  ☑     —      status     =              active                           │
+│  ☑     AND    name       contains       ali                             │
+│  ☐     OR     created_at >=             2026-11-01                      │
+│                                                                          │
+│ [+ 添加条件]   最多 20 条；未应用修改不会改变当前结果                     │
+│                                                                          │
+│ 错误：数值条件值无效                                                     │
+│                                         [清除] [取消] [应用]            │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+状态规则：
+
+- 面板打开不等于已应用；只有“应用”触发查询。
+- 运行中禁用应用和结构修改，避免修改请求快照。
+- 第一条条件无连接符；后续显示 AND/OR。
+- NULL 操作符隐藏值输入。
+- 快速筛选与逐列条件互斥；应用逐列条件后清除快速筛选。
+- 错误在面板内显示，不启动 COUNT 或 SELECT。
+
+## 4. P1c 排序面板
+
+```text
+┌─ 排序 ──────────────────────────────────────────────────────────────────┐
+│ 1. status        [ASC  ▾] [移除]                                        │
+│ 2. created_at    [DESC ▾] [移除]                                        │
+│ 3. + 添加排序列                                                        │
+│                                                                          │
+│ 最多三列；按从上到下顺序生成 ORDER BY。列名仅来自当前结果。              │
+│                                                         [清除] [应用]   │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+- 点击未排序列头：追加 ASC。
+- 点击已排序列头：ASC → DESC → 移除。
+- Shift＋点击列头：追加而不清空其他排序。
+- 满三条时提示，不静默替换。
+
+## 5. P1c 列视角面板
+
+```text
+┌─ 列视角 ────────────────────────────────────────────────────────────────┐
+│ 显示  字段          宽度    冻结                                        │
+│  ☑    id            [80]     ☑                                           │
+│  ☑    name          [180]    ☐    [↑] [↓] [自适应]                       │
+│  ☑    email         [220]    ☐    [↑] [↓] [自适应]                       │
+│  ☐    internal_note [180]    ☐    [↑] [↓] [自适应]                       │
+│                                                                          │
+│ 数字格式 [原值 ▾]   日期格式 [原值 ▾]                                    │
+│ 至少保留一列可见；视角按当前连接、库和表保存。                            │
+│                                           [重置视角] [取消] [完成]      │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+- 隐藏与列序只改变显示投影；原始 `resultColumns` 不变。
+- 宽度范围 80–360；自动宽度只基于当前已加载行。
+- 冻结列必须是可见列前缀。
+- 复制行/结果集使用可见列；复制 INSERT 始终使用全部原始列。
+- 筛选值不保存到配置。
+
+## 6. P1e 连接安全
+
+### 6.1 连接编辑表单
+
+```text
+┌─ 编辑数据库连接 ─────────────────────────────────────────────────────────┐
+│ 名称     [MySQL 测试连接___________________________________________]       │
+│ 地址     [192.168.115.67________________] 端口 [3306]                    │
+│ 数据库   [app___________________________]                                 │
+│ … SSH / TLS / 认证等现有字段 …                                            │
+│                                                                          │
+│ 连接安全                                                                │
+│ 只读         [○━━━━]  拒绝当前标签内未解锁的写入                          │
+│ 生产保护     [━━━━○]  每次写入都需要重新确认                             │
+│                                                                          │
+│ 两个开关默认关闭；旧配置兼容。正文在窄窗口可滚动。                        │
+│                                              [取消] [保存]                │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- 承载逻辑：`database_tabs.go` `declareDatabaseTab` / `openDatabaseTab` / `activateDatabaseTab`。
-- 标题：`fmt.Sprintf(m.WindowTitle, w.profile.Name)`，例「115.67 — 数据库」。
-- 顶栏下即数据库页正文区（见下节）。
+### 6.2 工具栏与解锁对话框
 
-## 2. 数据库页 · 总布局
-
-```
-┌───────────────────────────────────────────────────────────────────────────────┐
-│ 状态行: ●已连接   [重新连接]  [查看键] [下一页]  [CSV▾]  [导出]        ← 工具栏 42px
-├────────────────┬──────────────────────────────────────────────────────────────┤
-│ 数据库对象(标题) │ [数据] [SQL] [结构] [会话]   ← 二级标签 (.Line)                  │
-│ [搜索框]        ├──────────────────────────────────────────────────────────────┤
-│ [刷新]          │                                                              │
-│ ──────────      │       按二级标签切换的内容区                                  │
-│ ▸ app          │   → 数据页/ SQL页/ 结构页/ 会话页（见各节）                     │
-│   ▸ users      │                                                              │
-│   ▸ orders     │                                                              │
-│ ▾ audit        │                                                              │
-│   ▸ logs       │                                                              │
-│ ──────────      │                                                              │
-│ 192.168.115.67 │                                                              │
-│ :13306 (地址)   │                                                              │
-└────────────────┴──────────────────────────────────────────────────────────────┘
-   └ 侧栏宽= browserSidebar.Pos(默认224) ┘  └ 分隔条(Mins 180,420) ┘
+```text
+锁定：● 已连接  [重新连接] [导出▾] [解锁写入]
+解锁：● 已连接  [重新连接] [导出▾] [已解锁写入 · 42s]   （点击重新锁定）
 ```
 
-- 声明入口：`database_browser_page.go` `declareBrowserWindow`。
-- 顶栏：无标题栏（embedded），直接是 `ui.Row{Grow(1).Shrink(1)}` 左「侧栏 + Splitter」右「工具栏 + 二级标签 + 内容区」。
-- 侧栏 `ui.Column{Width(browserSidebar.Pos).Shrink(0)}`；右侧 `ui.Column{Grow(1).Shrink(1)}`。
-- 二级标签：`ui.Tabs(&w.browserTab, databaseBrowserTabs, w.browserTabLabel).FillWidth().Line().PadSides(16,0,0,0)`。
-
-## 3. 侧栏（Schema 树）
-
-```
-┌────────────────────┐
-│ 数据库对象          │  ← Text(m.Title) FontSizeM Medium
-│ [ 搜索库和表      ] │  ← TextField(hitDatabaseWindowBrowserSearch)
-│ (↻) 刷新            │  ← Button(hitDatabaseWindowBrowserRefresh)
-│ ─────────────────── │
-│ ▸ app              │  ← 库行（Branch）
-│   ▸ users          │  ← 表行（depth 1）
-│   ▸ orders         │
-│ ▾ audit            │  ← 已展开库（expanded）
-│   ▸ logs           │
-│   ▸ metrics        │
-│ ─────────────────── │
-│ 192.168.115.67:13306│  ← Text(profile.Address) muted Ellipsis
-└────────────────────┘
+```text
+┌─ 临时解锁写入？ ────────────────────────────────────────────────────────┐
+│ 写入只允许在当前数据库标签内执行，直到计时结束。重新连接或关闭标签后     │
+│ 会再次锁定。                                                              │
+│                                                                          │
+│ 时长   (●) 1 分钟    ( ) 5 分钟                                           │
+│                                                                          │
+│                                                [取消] [解锁写入]          │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- 声明：`declareBrowserSidebar`。
-- 树模型：`database_browser.go` `initBrowserSchemaTree`（`RowHeight=28, Indent=16`）；`Node`/`Label` 回调读 `schemaRows`。
-- 展开/收起：`schemaTree.Toggled()` → `toggleBrowserSchemaRow`；选择：`schemaTree.Chosen()` → `chooseBrowserSchemaRow`。
-- 空态：`len(schemaRows)==0` 时 `Scroll + Paragraph` 显示 正在连接/无结果/schemaError。
-- 可见性回归点：树行文字与 chevron 颜色取自 `theme.MutedForeground` / `theme.Accent`，须在两主题下均可见（见 7 节色板）。
+- 解锁状态不持久化、不跨标签；重连、自动重建客户端、SSH 中断和关闭均清零。
+- 剩余秒数在重绘时计算；执行授权以实际启动时的期限检查为准。
+- 解锁在确认前到期时，确认执行仍会被拒绝。
 
-## 4. 数据页（主标签）
+### 6.3 写入确认与错误
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│ (⚲)筛选  [筛选全部列… ] [应用] [重置]     ← filterOpen 时      │  34px
-│            或 已应用: xxx (accent 文本)                        │
-│ 状态: app · 总计 1234 · 耗时 12ms                    [警告]    │  26px
-│ [导出CSV▾] [编辑] [删除] [导入] ← 结果操作（有选中行时）         │
-├──────────────────────────────────────────────────────────────┤
-│  id │ name  │ email        │ ...                              │  ← Table(hitDatabaseWindowRows)
-│─────┼───────┼──────────────┼─────                             │
-│  1  │ Alice │ a@b.c        │ ...                              │   可排序列头
-│  2  │ Bob   │ b@c.d        │ ...                              │
-│  ...│       │              │                                  │
-│  (滚动条 hitDatabaseWindowScrollbar)                            │
-├──────────────────────────────────────────────────────────────┤
-│ 单元格预览 | name                     [⧉复制单元格]             │  ← 预览头 30px
-│  Alice                                    ...                 │  ← 预览体 Scroll
-└──────────────────────────────────────────────────────────────┘
-┌──────────────────────────────────────────────────────────────┐
-│ ◀ 1 / 25 ▸   每页[50▾]  共1234条   [跳页:__]                    │  ← pagination.View
-└──────────────────────────────────────────────────────────────┘
+```text
+┌─ 确认生产写入 ──────────────────────────────────────────────────────────┐
+│ DELETE FROM `app`.`users` WHERE …                                         │
+│ 将删除 1 行。                                                             │
+│                                                                          │
+│ 生产保护已开启。每次写入操作都需要再次确认。                             │
+│                                                [取消] [确认写入]          │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- 声明：`declareBrowserData`。
-- 筛选行：`Button(hitDatabaseWindowBrowserFilter)` 切换 `filterOpen`；`TextField(hitDatabaseWindowFilterText)` + `[应用 hitDatabaseWindowFilterApply]` `[重置 hitDatabaseWindowFilterReset]`。
-- 状态行：`declareBrowserResultStatus`（连接/运行/成功/失败/受影响 行数 + 耗时 + 截断警告）。
-- 结果表格：`ui.Table(&w.table, Rows:hitDatabaseWindowRows, Columns:w.columns, Source:&w.rows, Striped:true)`；排序经 `table.Sort()` → `browseSortColumn/Descending` → `browseMySQLData()`。
-- 预览：`browserPreview.Pos`(默认330) 高，`Splitter.Mins(120,96)`；`declareBrowserCellPreview` 显示 `selectedPreviewCell()`，`[复制单元格 hitDatabaseWindowCopyCell]`。
-- 分页：`pagination.View`（SizeOptions 25/50/100/200，Jumper `hitDatabaseWindowPageJump`）；`pagination.Changed()` → `browseMySQLData()`。
-
-## 5. SQL 页
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│ 查询历史(▾)  收藏(★)                                          │
-│ ┌──────────────────────────────────────────────────────────┐ │
-│ │ SELECT * FROM app.users WHERE ...                    (▶运行 │ │  ← Query 编辑器 + Run/Cancel
-│ └──────────────────────────────────────────────────────────┘ │
-│  结果区（同数据页状态行 + 结果表格，无分页，可截断）                │
-└──────────────────────────────────────────────────────────────┘
-```
-
-- 声明：`declareBrowserWindow` SQL 分支 → `declareQuery` + `declareResult`（在 `database_window_page.go`）。
-- 命中：`hitDatabaseWindowRun/Cancel`、`hitDatabaseWindowHistoryClear`、`hitDatabaseWindowFavorite/Favorites/FavSave/FavTitle/FavDelete`、`hitDatabaseWindowSchema/ShowDatabases/ShowTables`。
-- 破坏性查询（DELETE/UPDATE/DROP/INSERT…）走 `hitDatabaseWindowConfirm` 确认框 `confirmQuery` → `declareDestructiveDialog`。
-
-## 6. 结构页
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│ 表结构  app.users                        [显示建表语句]        │
-│ ─────────────────────────────────────────────────────────── │
-│ CREATE TABLE `users` (                                       │
-│   `id` int NOT NULL AUTO_INCREMENT,                          │
-│   ...                                                        │
-│ ) ENGINE=InnoDB ...                                          │
-└──────────────────────────────────────────────────────────────┘
-```
-
-- 声明：`declareBrowserStructure`；`Button(hitDatabaseWindowStructureOpen)` → `showBrowserStructure` → `SHOW CREATE TABLE`。
-- 展示：纯文本 `Scroll + Paragraph`（structureText / structureError / SelectTableHint）。
-- 交互点（待审批）：是否需要列式「字段/类型/键/默认」表格。
-
-## 7. 会话页
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│ 会话详情                                                      │
-│ 名称          MyDB                                          │
-│ 数据库类型    mysql                                          │
-│ 地址          192.168.115.67:13306                          │
-│ 数据库        app                                            │
-│ 用户名        root                                          │
-│ 传输方式      直连                                           │
-│ 使用TLS       否                                             │
-│ 状态          已连接                                         │
-│                          [重新连接]  [关闭]                  │
-└──────────────────────────────────────────────────────────────┘
-```
-
-- 声明：`declareBrowserSessions`；`[重新连接 hitDatabaseWindowReconnect]`、`[关闭 hitDatabaseWindowClose]`。
-
-## 8. Redis 差异（浏览框架复用）
-
-Redis 打开时侧栏只显示一个 Keyspace 分支，右侧数据页以键列表 + 值视图呈现：
-
-```
-侧栏                     数据页(Redis)
-┌───────────────────┐   ┌────────────────────────────────────────┐
-│ ▸ Keyspace        │   │ (⚲)筛选  [扫描所有列…] [应用][重置]        │
-│   <key 扫描区>    │   │ 状态: scan 0 · 已显示 200                 │
-│ ────────────────── │   ├────────────────────────────────────────┤
-│ 192.168.115.67    │   │  key            │ type  │ ttl            │  ← Redis 键表
-└───────────────────┘   │  users          │ hash  │ 3600           │
-                        │  session:1      │ string│ -1            │
-                        ├────────────────────────────────────────┤
-                        │ 键详情 | InspectKey  [查看键]            │
-                        │ (所选键值/成员/分数)                      │
-                        └────────────────────────────────────────┘
-                        [◀ 上一页 ▸]  ← hitDatabaseWindowNextPage(游标)
-```
-
-- 侧栏：`rebuildBrowserSchemaRows` Redis 分支只追加 Keyspace 行。
-- 数据：`SCAN cursor COUNT 200`；`redisCursor` 记录游标；`[下一页 hitDatabaseWindowNextPage]` 继续扫描。
-- `[查看键 hitDatabaseWindowInspect]` 加载键值/成员/分数到预览区。
-- 键编辑/新增/删除走 `databaseRedisEditor`（`hitDatabaseWindowRedis*`）。
-- `exportFormat`/导出在 Redis 上同样可用（CSV/JSON）。
-
-## 9. 色板与两主题可见性
-
-| 语义 | 浅色取值来源 | 深色取值来源 | 用途 |
-| --- | --- | --- | --- |
-| 正文 | `theme.Foreground` | `theme.Foreground` | 树行文字、表头、预览 |
-| 次要 | `theme.MutedForeground` | `theme.MutedForeground` | chevron、提示、地址 |
-| 强调 | `theme.Accent` | `theme.Accent` | 已选中行背景/文字、状态连接 |
-| 成功 | `pal.success` | `pal.success` | 已连接状态 |
-| 警示 | `pal.warning` | `pal.warning` | 截断/警告 |
-| 危险 | `pal.danger` | `pal.danger` | 连接失败/错误 |
-| 分隔线 | `pal.line` | `pal.line` | Divider |
-
-可见性回归（重点）：树行选中背景用 `theme.Accent`，其上的文字必须保证对比度。若浅色下 `Accent` 与选中文字同色系导致不可读，属框架 `Tree` 绘制主题缺陷，需最小 patch 到 `../viva/ui/tree_paint.go` / `components/tree.go`，并记录证据（headless 截图 + 可见像素断言）。
-
-## 10. 命中 ID 全表（编码对照）
-
-| 命中 ID | 所在区域 |
+| 状态 | 展示 |
 | --- | --- |
-| `hitDatabaseWindowBrowserSearch` / `BrowserRefresh` | 侧栏搜索框 / 刷新 |
-| `hitDatabaseWindowBrowserFilter` / `FilterApply` / `FilterReset` / `FilterText` | 数据页筛选 |
-| `hitDatabaseWindowRows` / `Scrollbar` | 结果表格 / 滚动条 |
-| `hitDatabaseWindowCopyCell` | 单元格预览复制 |
+| 只读未解锁 | “当前连接为只读，请先临时解锁”；不进入写确认 |
+| 数据库账号无权限 | “数据库账号被拒绝权限”；不冒充本地只读 |
+| 生产保护 | 每次写确认显示独立标题和逐次确认说明 |
+| 普通写入 | 保留原影响确认，不增加生产文案 |
+| 未知/不可靠语句 | 按写入处理；只读拒绝，非只读进入确认 |
+
+客户端门禁不是 SQL 沙箱；数据库账号权限仍是最终安全边界。
+
+## 7. 结果操作与编辑器
+
+```text
+[编辑] [删除] [导入] [导出] [＋新增] [⧉行] [⧉结果] [⧉INSERT]
+```
+
+```text
+┌─ 编辑行 ─────────────────────────────────────────────────────────────────┐
+│ id       1                                                            │
+│ name     [Alice____________________________]                            │
+│ email    [alice@ex________________________]                            │
+│ note     [________________________________]                            │
+│                                                                          │
+│ 保存前显示完整 UPDATE 和影响确认。取消不写入。                            │
+│                                                    [取消] [保存]         │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+- 单击只选择；双击在绘制结束后打开编辑器。
+- 截断值、重复列名或原值缺失时禁用编辑/删除。
+- 所有写操作二次确认；值参数绑定。
+- 写后保持条件、排序、页码和视角，自动刷新不写 SQL 历史。
+
+## 8. 结构页
+
+```text
+数据 | SQL | 结构 | 会话
+─────────────────────────────────────────────────────────────────────────
+表结构 · app.users                                  [显示建表语句]
+[字段] [索引] [建表语句]
+─────────────────────────────────────────────────────────────────────────
+字段       类型         允许NULL  键   默认值  额外       注释
+id         int          NO        PRI  NULL    auto_inc   主键
+name       varchar(64)  YES             NULL               用户名称
+```
+
+- 三次只读查询：`SHOW FULL COLUMNS`、`SHOW INDEX`、`SHOW CREATE TABLE`。
+- 三个视图独立错误；切换视图不重查。
+- 结构加载不改变数据页结果、条件、排序、分页、视角或预览。
+- 窄窗口下字段/索引表可横向滚动。
+
+## 9. SQL 页
+
+```text
+数据 | SQL | 结构 | 会话
+─────────────────────────────────────────────────────────────────────────
+[历史▾] [收藏★]                                          [运行] [取消]
+┌─────────────────────────────────────────────────────────────────────────┐
+│ SELECT * FROM app.users WHERE status='active';                          │
+└─────────────────────────────────────────────────────────────────────────┘
+结果
+id | name     | status
+1  | Alice    | active
+2  | Bob      | active
+```
+
+- 破坏性语句先确认；只读连接写入在执行层拒绝。
+- P3 增加格式化、补全、保存、多结果和历史/收藏管理。
+
+## 10. Redis 与会话页
+
+### Redis 数据页（P2b 已实现）
+
+```text
+数据 | SQL | 结构 | 会话
+MATCH [user:*________] [应用] [重置]    [◀] 游标 [7____] [应用] [▶]
+                                                [新增] [重命名] [TTL]
+提示：SCAN 非快照；最多 20 批 / 200 行 / 5 秒；键树最多 2000 键
+┌─ 对象 ───────────────┬─ 结果 ────────────────────────────────────────────────┐
+│ ▾ Keyspace           │ Cursor | Key                                          │
+│   user:1             │ 7      | user:1                                        │
+│   user:2             │ 7      | user:2                                        │
+│   session:abc        │                                                      │
+└──────────────────────┴──────────────────────────────────────────────────────┘
+```
+
+- 上一页在首页禁用；游标归零时下一页禁用；树达到 2000 键上限时停止继续扩充。
+- 点击键执行只读检查并选中该键；重命名和 TTL 仅在有选中键时显示。
+- 新增、重命名和 TTL 使用 480px 模态表单；新增默认 TTL 为 0，初始焦点进入键名；重命名和 TTL 初始焦点进入新值。
+- 表单保存先进入既有写入确认层；确认前不执行。只读拒绝和生产保护沿用连接级状态。
+- 失败导航保留历史；失败写入保留错误，不被成功刷新覆盖。
+- 当前为完整键名两层树；冒号前缀分组、Stream 消费组和 Pending 仍为后续范围。
+
+新增命中 ID：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowRedisMatchApply/MatchReset` | 应用和清空 MATCH |
+| `hitDatabaseWindowRedisPrevious` | 上一页 |
+| `hitDatabaseWindowRedisJump/JumpApply` | 游标输入和应用 |
+| `hitDatabaseWindowRedisAdd/Rename/TTL` | 打开键管理表单 |
+| `hitDatabaseWindowRedisFormKey/Value/TTL` | 表单输入焦点 |
+| `hitDatabaseWindowRedisFormSave` | 保存并进入写入确认 |
+
+### 会话当前页（P2a 已实现）
+
+```text
+数据 | SQL | 结构 | 会话
+[刷新]  [自动刷新 ○]  上次成功：15:04:05                [解锁写入] [重新连接] [关闭]
+只读视图，不提供终止会话功能。
+┌─ 连接资料（150px，可滚动）─────────────────────────────────────────────────────┐
+│ 名称：MySQL 测试连接    类型：mysql    地址：示例连接                            │
+│ 数据库：app  用户名：app  传输：直连  TLS：关闭  状态：已连接                    │
+│ 只读：关闭  生产保护：关闭                                                     │
+└────────────────────────────────────────────────────────────────────────────────┘
+客户端                                             3 行
+id | addr          | name | age | idle | flags | db | cmd
+1  | 127.0.0.1:…   |      | 12   | 0    | N     | 0  | Query
+2  | 127.0.0.1:…   |      | 8    | 1    | N     | 0  | Sleep
+────────────────────────────────────────────────────────────────────────────────
+服务器状态                                         3 行
+Variable_name | Value
+Uptime        | 86400
+Threads_connected | 3
+```
+
+- MySQL 同时显示“客户端”和固定 190px 高的“服务器状态”；Redis 只显示“客户端”。
+- 自动刷新默认关闭，10 秒轮询；刷新按钮运行中禁用，定时触发不会排队。
+- 首次未刷新、运行中、空列表、失败保留旧数据和截断提示分别展示，不混淆状态。
+- 刷新错误显示在工具栏下方；权限错误沿用 P1e 的独立错误文案。
+- 表格固定表头、条纹显示、可横向滚动；连接资料区域独立滚动。
+- 不提供 KILL / CLIENT KILL 入口，临时解锁不会改变只读会话边界。
+- P2b 后续 Redis 扫描、类型化键编辑等能力仍属于数据页，不在本页增加终止操作。
+
+### SQL 与资料管理（P3a 设计）
+
+```text
+数据 | SQL | 结构 | 会话
+查询
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ SELECT id, name FROM users WHERE active = 1;                                 │
+└──────────────────────────────────────────────────────────────────────────────┘
+[保存查询] [资料管理]                                                  [运行] [取消]
+
+资料管理（宽 760、高 540，内容可滚动）
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 查询资料管理                                                        [关闭]   │
+│ [历史] [已保存查询]  [搜索名称、SQL、文件夹…________]  [新建文件夹]         │
+│ 当前连接与数据库类型；管理操作不执行 SQL，也不新增历史。                   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ 已保存查询                                  名称 / SQL / 文件夹 / 更新时间 │
+│ ▸ 日常报表 (3)                                                            │
+│   活跃用户                                    SELECT …       2026-11-29    │
+│   用户复制品                                  SELECT …       根目录         │
+│   新建查询                                    INSERT …       2026-11-28    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [载入编辑器] [复制] [重命名/移动] [删除]           [清空当前历史（仅历史）] │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+保存查询（宽 560）
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 保存查询                                                          [关闭]   │
+│ 名称 [活跃用户________________________________________________]            │
+│ 文件夹 [根目录 ▾]                                                        │
+│ SQL                                                                        │
+│ ┌──────────────────────────────────────────────────────────────────────────┐ │
+│ │ SELECT id, name FROM users WHERE active = 1;                             │ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
+│ 验证或超限错误显示在表单内，不覆盖已有查询。                               │
+│                                                        [取消] [保存]        │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- SQL 操作区使用两个明确入口：保存当前编辑器内容；打开资料管理。运行中禁用保存和载入等编辑入口。
+- 资料管理按当前连接与数据库类型隔离，历史与已保存查询是两个独立列表；可分别搜索和单条删除。
+- 已保存查询支持复制，即使 SQL 相同也保留独立 ID；重命名、移动和更新时间不会执行 SQL。
+- 文件夹新建、重命名和删除采用独立表单；删除文件夹只把其查询移入根目录。
+- 列表为空、搜索无结果、文件夹为空分别有明确文案；长 SQL 在列表中截断，完整内容只在编辑器和载入后显示。
+- 保存 SQL 超过 16 KiB 时拒绝保存，不截断原语句；名称按现有规则规范化，文件夹名称同样受限。
+- 900×620 下弹窗宽度不超出工作区，列表与按钮行可滚动；搜索框初始焦点，Escape 依次关闭表单或弹窗。
+
+P3a 新增命中 ID：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowQuerySave/Library` | 保存当前 SQL、打开资料管理 |
+| `hitDatabaseWindowLibrarySearch` | 资料搜索输入 |
+| `hitDatabaseWindowLibraryHistory/Saved` | 历史与已保存查询切换 |
+| `hitDatabaseWindowLibraryLoad/Copy/Rename/Delete` | 列表载入、复制、编辑与删除 |
+| `hitDatabaseWindowLibraryClear` | 清空当前连接历史 |
+| `hitDatabaseWindowFolderAdd/Rename/Delete` | 文件夹新建、重命名与删除 |
+| `hitDatabaseWindowLibraryFormName` | 文件夹名称输入 |
+| `hitDatabaseWindowLibraryFormSave` | 保存文件夹表单 |
+| `hitDatabaseWindowQueryFormName/Folder/SQL` | 保存查询名称、文件夹与 SQL |
+| `hitDatabaseWindowQueryFormSave` | 提交保存查询 |
+
+### SQL 多语句批次（P3b 已实现）
+
+```text
+数据 | SQL | 结构 | 会话
+查询
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ SELECT id, name FROM app.users;                                              │
+│ UPDATE app.users SET active = 0 WHERE id = 7;                                 │
+│ SELECT * FROM app.orders;                                                     │
+└──────────────────────────────────────────────────────────────────────────────┘
+[保存查询] [资料管理]                                                  [运行] [取消]
+
+语句 2/3 · 执行中
+┌─ 批次结果 ──────────────────────────────────────────────────────────────────┐
+│ 1 · SELECT …                                          成功 · 12 ms          │
+│ 2 · UPDATE …                                          待确认                  │
+│ 3 · SELECT …                                          待执行                  │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+部分失败（首句成功、次句失败）
+语句 3/3 · 批次因失败停止，后续语句已跳过
+[1 · 成功 ▾] [2 · 失败] [3 · 已跳过]
+┌─ 当前语句结果 ────────────────────────────────────────────────────────────────┐
+│ 2 · UPDATE …                                    失败 · 8 ms                 │
+│ ERROR 1146: table 'app.missing' doesn't exist                               │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- 非空选区优先；无选区执行全部非空语句。未闭合引号、注释或 Dollar quote 在任何执行前拒绝。
+- 每句独立状态与耗时；结果选择器只切换已有结果，不重新执行。运行进度与选中结果错误同时可见。
+- 写语句逐句确认；取消确认停止该句及后续语句。取消运行不承诺回滚已发送写入。
+- 历史只记录收到运行器完成响应的非取消语句；跳过与未执行语句不进入历史。
+- Redis 保持单命令入口，不显示批次结果选择器。
+
+P3b 新增命中 ID：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowSQLResults` | 切换已执行语句的独立结果、错误和耗时 |
+| `hitDatabaseWindowRun` | 选区优先运行或启动 MySQL 批次（沿用） |
+| `hitDatabaseWindowCancel/Confirm` | 取消批次或确认当前写语句（沿用） |
+
+### SQL 格式化与上下文补全（P3c 已实现）
+
+```text
+数据 | SQL | 结构 | 会话
+查询                                                    [格式化 SQL] [保存查询] [资料管理]
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ SELECT * FROM app.users WHERE na█                                             │
+└──────────────────────────────────────────────────────────────────────────────┘
+        ┌─ 补全 · 仅使用已加载结构 ────────────────────────────────────────────┐
+        │ name                                                  列               │
+        │ users                                                 表               │
+        │ NATURAL                                               关键字            │
+        │ app                                                   数据库            │
+        └────────────────────────────────────────────────────────────────────────┘
+[历史选择器] [清空] [收藏选择器]                                      [运行]
+
+格式化后
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ SELECT                                                                        │
+│   *                                                                            │
+│ FROM app.users                                                                 │
+│ WHERE                                                                          │
+│   id = 1                                                                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+SQL 已格式化，未执行。
+```
+
+- Ctrl+Space 打开补全，Enter/Tab 或点击接受；浮层保持编辑器焦点，最多显示 8 行。
+- ↑↓ 移动一项，PageUp/PageDown 移动一屏，Home/End 到首尾，Escape 只关闭补全。
+- 文本、caret、选区、schema generation、运行、连接或标签变化使旧快照失效；点击也必须在 After 事件重新校验。
+- Ctrl+Shift+F 与“格式化 SQL”只修改编辑器，不执行 SQL、不新增历史；失败或超过 64 KiB 保留原文。
+- 输入法组合期间所有辅助快捷键和运行均不触发。900×620 无头原生布局已覆盖；真实数据库与 Xvfb 尚未验证。
+
+P3c 新增命中 ID：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowSQLFormat` | 格式化当前 MySQL SQL，不执行 |
+| `hitDatabaseWindowSQLCompletion` | 候选行父作用域；`.At(index)` 为具体候选 |
+| `hitDatabaseWindowSQLCompletionDismiss` | 关闭补全浮层 |
+
+### 当前结果安全导出（P4a 核心已实现并归档）
+
+```text
+数据结果                                      [CSV ▾] [导出]
+                                             CSV / JSON / JSONL / SQL
+JSONL：{"columns":["id","name"],"row":[null,"Alice"]}
+JSON： {"columns":["id","name"],"rows":[["1",null]],"nulls":[[false,true]]}
+SQL：  -- Review table, columns and values before executing.
+       INSERT INTO `app`.`users` (`id`, `name`) VALUES (1, CONVERT(0x416C696365 USING utf8mb4));
+
+ValueTruncated → 导出失败，不打开保存框
+CSV 成功        → NULL 与空字符串均写空字段，界面明确提示
+SQL             → 仅 MySQL 当前表；只生成文件，不执行
+```
+
+- 沿用 `hitDatabaseWindowExport`，不新增导出对话框或执行入口。
+- JSONL 每行自描述；JSON 的 `nulls` 可选且必须与行列同维度；SQL 使用当前表全部原始列。
+- 900×620 原生布局、正常/边界序列化和取消保存路径必须覆盖；本切片不含流式全表、映射、upsert 或对象操作。
+
+### P4b 列映射与预览（核心已实现并归档）
+
+```text
+┌─ 导入数据 · app.users ──────────────────────────────────────────────────┐
+│ 文件：customers.tsv · 3 行 · 4 列                                         │
+│ 源列                 目标字段                 预览（前 5 行）             │
+│ customer_id          [id          ▾]          id │ name │ note          │
+│ full_name            [name        ▾]          1  │ Alice│ NULL          │
+│ remark               [note        ▾]          2  │ Bob  │ kept          │
+│ ignored              [跳过        ▾]                                     │
+│                                                                          │
+│ 提示：CSV/TSV 空字段写入 SQL NULL；JSON/JSONL null 也写入 NULL。            │
+│ 错误：目标字段不得重复；至少映射一列。                                     │
+│                                                [取消] [下一步：确认写入] │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- 目标字段只来自当前表已加载的原始列；允许跳过和重排，不允许自由输入或隐藏查询。
+- 预览最多 5 行，长值只截断显示；确认后仍使用完整值。
+- 对话框宽度 720，映射列表可滚动；900×620 下按钮、字段选择和错误状态必须可命中。
+- 新查询、切换表、重连或关闭标签使旧预览失效；取消任何一步均不写入。
+
+## 11. 命中 ID 与代码符号
+
+当前已存在：
+
+| 命中 ID / 符号 | 用途 |
+| --- | --- |
+| `hitDatabaseWindowBrowserFilter` | 打开/关闭筛选 |
+| `hitDatabaseWindowFilterText` | 快速筛选输入 |
+| `hitDatabaseWindowFilterApply/Reset` | 应用/重置筛选 |
+| `hitDatabaseWindowRows` | 数据行与单元格 |
+| `hitDatabaseWindowScrollbar` | 数据表纵向滚动 |
 | `hitDatabaseWindowPageJump` | 分页跳页 |
-| `hitDatabaseWindowStructureOpen` | 结构页按钮 |
-| `hitDatabaseWindowReconnect` / `Close` | 工具栏/会话页 |
-| `hitDatabaseWindowRun` / `Cancel` | SQL 运行/取消 |
-| `hitDatabaseWindowExport` | 导出 |
-| `hitDatabaseWindowInspect` / `NextPage` | Redis 查看键 / 下一页 |
-| `hitDatabaseWindowConfirm` | 破坏性查询确认 |
-| `hitDatabaseWindowRedis*` | Redis 键编辑器 |
+| `hitDatabaseWindowCopyCell` | 复制预览单元格 |
+| `hitDatabaseWindowAddRow` | 新增行 |
+| `hitDatabaseWindowEdit/Delete` | 编辑/删除行 |
+| `hitDatabaseWindowImport/Export` | 导入/导出 |
+| `hitDatabaseWindowImportColumn` | P4b 源列到目标字段映射；`.At(index)` 为具体源列 |
+| `hitDatabaseWindowImportNext` | 校验映射并进入写确认 |
+| `hitDatabaseWindowCopyRow/CopyResults/CopyInsert` | 行/结果集/INSERT 复制 |
+| `hitDatabaseWindowConfirm/Cancel` | 确认/取消 |
+| `hitDatabaseWindowInspect/NextPage` | Redis 查看/下一页 |
+| `hitDatabaseWindowStructure*` | 结构页导航与表格 |
+| `hitDatabaseReadOnly` | 连接表单只读开关 |
+| `hitDatabaseProduction` | 连接表单生产保护开关 |
+| `hitDatabaseWindowUnlock/UnlockSave/Lock` | 打开解锁、确认解锁、重新锁定 |
+
+P1c 已新增：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowConditions` | 打开逐列条件面板 |
+| `hitDatabaseWindowSorts` | 打开组合排序面板 |
+| `hitDatabaseWindowColumns` | 打开列视角面板 |
+| `hitDatabaseWindowConditionAdd/Remove` | 添加/删除条件 |
+| `hitDatabaseWindowConditionEnabled` | 启用/禁用条件 |
+| `hitDatabaseWindowConditionJoiner` | AND/OR |
+| `hitDatabaseWindowConditionColumn` | 条件字段 |
+| `hitDatabaseWindowConditionOperator` | 条件操作符 |
+| `hitDatabaseWindowConditionValue` | 条件值 |
+| `hitDatabaseWindowSortAdd/Remove` | 添加/删除排序 |
+| `hitDatabaseWindowSortColumn/Direction` | 排序列/方向 |
+| `hitDatabaseWindowColumnVisibility` | 列显隐 |
+| `hitDatabaseWindowColumnUp/Down` | 列顺序 |
+| `hitDatabaseWindowColumnWidth/Fit` | 列宽/自适应 |
+| `hitDatabaseWindowViewReset/Close` | 重置/关闭视角面板 |
+| `hitDatabaseWindowHorizontalScrollbar` | 数据表横向滚动 |
+
+P2a 已新增：
+
+| 命中 ID | 用途 |
+| --- | --- |
+| `hitDatabaseWindowSessionRefresh` | 手动刷新会话与服务器状态 |
+| `hitDatabaseWindowSessionAutoRefresh` | 原生自动刷新开关 |
+| `hitDatabaseWindowSessionRows` | 客户端表体 |
+| `hitDatabaseWindowSessionScrollbar` | 客户端表纵向滚动 |
+| `hitDatabaseWindowSessionHorizontalScrollbar` | 客户端表横向滚动 |
+| `hitDatabaseWindowStatusRows` | MySQL 服务器状态表体 |
+| `hitDatabaseWindowStatusScrollbar` | 服务器状态纵向滚动 |
+| `hitDatabaseWindowStatusHorizontalScrollbar` | 服务器状态横向滚动 |
+
+## 12. 状态与视觉要求
+
+| 状态 | 视觉与行为 |
+| --- | --- |
+| 加载中 | Running；旧结果不冒充新结果 |
+| 空表 | 保留列元数据与新增入口 |
+| 无匹配 | 总数 0；显示清除条件 |
+| 条件错误 | 面板内红色说明；不查询 |
+| 权限失败 | 独立错误；不伪装空数据 |
+| 只读锁定 | 显示解锁入口；写入在执行层拒绝 |
+| 临时解锁 | 显示剩余秒数；点击可重新锁定；不跨标签或重连 |
+| 生产确认 | 每次写入重新确认；无永久跳过 |
+| 截断 | 明确提示；禁止依赖原值的写入 |
+| NULL | 本地化 NULL；与空串可区分 |
+| 选中 | 行与预览字段一致 |
+| 排序 | 表头显示序号和方向，不仅显示一个箭头 |
+| 隐藏列 | 面板保留原字段，可恢复 |
+| 窄窗口 | 操作栏可横向滚动；面板可滚动；表格有横滚条 |
+| 明暗主题 | 文本、边框、选中、错误和 NULL 均可读 |
+
+## 13. 不在当前范围
+
+- PostgreSQL 等其他数据库协议。
+- AI、MCP、CLI、Web API 和 Docker 管理。
+- MySQL KILL、Redis CLIENT KILL、FLUSH 和无确认批量对象删除。
+- 任意括号条件树、无限排序规则和未审阅脚本直接执行。
+- 独立原生数据库窗口或第二套标签页架构。

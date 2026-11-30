@@ -485,23 +485,25 @@ type State struct {
 	settingsTab bool
 	// settingsTabAnchor is the tab the settings page follows on the bar; zero
 	// leaves it last. When that tab is gone the settings tab comes back last.
-	settingsTabAnchor windowTab
-	fileTabOptions    []components.TabOption
-	windowTabOptions  []components.TabOption
-	fileTabStrip      tabStrip
-	fileManagerRect   gfx.Rect
-	databaseTabRect   gfx.Rect
-	remoteWindows     []*remoteToolsWindow
-	remoteWindow      *remoteToolsWindow // set only on a native tool window's isolated presenter
-	databaseProfiles  []databaseProfile
-	databaseHistory   []databaseHistoryEntry
-	databaseFavorites []databaseFavorite
-	databaseWindows   []*databaseWindow
-	activeDatabaseTab uint32
-	databaseLibrary   databaseLibraryUI
-	databaseForm      databaseProfileForm
-	databaseDelete    string
-	closed            bool
+	settingsTabAnchor   windowTab
+	fileTabOptions      []components.TabOption
+	windowTabOptions    []components.TabOption
+	fileTabStrip        tabStrip
+	fileManagerRect     gfx.Rect
+	databaseTabRect     gfx.Rect
+	remoteWindows       []*remoteToolsWindow
+	remoteWindow        *remoteToolsWindow // set only on a native tool window's isolated presenter
+	databaseProfiles    []databaseProfile
+	databaseHistory     []databaseHistoryEntry
+	databaseFavorites   []databaseFavorite
+	databaseFolders     []databaseQueryFolder
+	databaseColumnViews []savedDatabaseColumnView
+	databaseWindows     []*databaseWindow
+	activeDatabaseTab   uint32
+	databaseLibrary     databaseLibraryUI
+	databaseForm        databaseProfileForm
+	databaseDelete      string
+	closed              bool
 	// saveBlocked is set when the state file came from a newer build: nothing is
 	// ever written over it. stateNotice is the dialog that tells the user why a
 	// state file was not loaded as it was.

@@ -28,7 +28,16 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 			ui.Splitter(c, &w.browserSidebar).Mins(180, 420).Label(m.Schema)
 			ui.Column(c).Grow(1).Shrink(1).Children(func() {
 				w.declareBrowserToolbar(c)
+				previous := w.browserTab
 				ui.Tabs(c, &w.browserTab, databaseBrowserTabs, w.browserTabLabel).FillWidth().Line().PadSides(16, 0, 0, 0)
+				if previous != w.browserTab {
+					previous, current := previous, w.browserTab
+					c.After(func() { w.syncBrowserTab(previous, current) })
+					if current == databaseBrowserStructure && w.structureTable == "" && w.browseTable != "" {
+						database, table := w.browseDatabase, w.browseTable
+						c.After(func() { w.showMySQLStructure(database, table) })
+					}
+				}
 				ui.Divider(c).Background(pal.line)
 				switch w.browserTab {
 				case databaseBrowserData:
@@ -45,6 +54,15 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 				}
 			})
 		})
+		if w.unlockDialog && !w.confirmQuery {
+			w.declareUnlockDialog(c)
+		}
+		if w.batchDialog && !w.confirmQuery {
+			w.declareBatchDialog(c)
+		}
+		if w.importDialog != nil && !w.confirmQuery {
+			w.declareImportDialog(c)
+		}
 		if w.editDialog && !w.confirmQuery {
 			if w.redisEditor != nil {
 				w.declareRedisEditor(c)
@@ -57,6 +75,12 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 		}
 		if w.favoriteDialog {
 			w.declareFavoriteDialog(c)
+		}
+		if w.library.open && !w.favoriteDialog {
+			w.declareLibraryDialog(c)
+		}
+		if w.redisBrowser != nil && w.redisBrowser.form != "" && !w.confirmQuery {
+			w.declareRedisKeyForm(c)
 		}
 	})
 }
@@ -126,15 +150,20 @@ func (w *databaseWindow) declareBrowserToolbar(c ui.C) {
 		if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowReconnect) })
 		}
+		if w.profile.ReadOnly {
+			button := w.declareUnlockButton(c)
+			if button.Clicked() {
+				id := hitDatabaseWindowUnlock
+				if w.readOnlyUnlockRemaining(time.Now()) > 0 {
+					id = hitDatabaseWindowLock
+				}
+				c.After(func() { w.act(id) })
+			}
+		}
 		if w.profile.Kind == dbclient.Redis {
 			if _, selected := w.selectedObjectName(); selected {
 				if ui.Button(c, m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.running).Clicked() {
 					c.After(func() { w.act(hitDatabaseWindowInspect) })
-				}
-			}
-			if w.redisCursor != "" && w.redisCursor != "0" {
-				if ui.Button(c, m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowNextPage) })
 				}
 			}
 		}
@@ -157,53 +186,76 @@ func (w *databaseWindow) declareBrowserToolbar(c ui.C) {
 func (w *databaseWindow) declareBrowserData(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 8, 10, 16).Gap(6).Children(func() {
-		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(c, m.Filter).Small().Ghost().Hit(hitDatabaseWindowBrowserFilter, m.Filter).
-				Disabled(w.browseTable == "" || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
-			}
-			if w.filterOpen && w.browseTable != "" {
-				ui.TextField(c, &w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Shrink(1).Height(30)
-				if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowFilterApply) })
+		if w.profile.Kind == dbclient.Redis {
+			w.declareRedisKeyspaceControls(c)
+		} else {
+			ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+				if ui.Button(c, m.Filter).Small().Ghost().Hit(hitDatabaseWindowBrowserFilter, m.Filter).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
 				}
-				if ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowFilterReset) })
+				if ui.Button(c, m.Sort).Small().Ghost().Hit(hitDatabaseWindowBrowserSort, m.Sort).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserSort) })
 				}
-			} else if w.filterApplied != "" {
-				ui.Text(c, fmt.Sprintf("%s: %s", m.Filter, w.filterApplied)).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.accent).Grow(1).Ellipsis()
-			} else {
+				if ui.Button(c, m.Columns).Small().Ghost().Hit(hitDatabaseWindowBrowserColumns, m.Columns).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserColumns) })
+				}
+				if len(w.appliedConditions) > 0 {
+					ui.Text(c, fmt.Sprintf("%s: %d", m.Filter, len(w.appliedConditions))).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.accent).Ellipsis()
+				} else if w.filterApplied != "" {
+					ui.Text(c, fmt.Sprintf("%s: %s", m.Filter, w.filterApplied)).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.accent).Grow(1).Ellipsis()
+				}
+				if len(w.appliedSorts) > 0 {
+					ui.Text(c, fmt.Sprintf("%s: %d", m.Sort, len(w.appliedSorts))).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.accent).Ellipsis()
+				}
 				ui.Spacer(c)
-			}
-		})
+			})
+		}
 		w.declareBrowserResultStatus(c)
 		if len(w.resultColumns) == 0 {
 			w.declareBrowserEmpty(c)
 			return
 		}
 		w.declareResultActions(c)
-		ui.Column(c).Height(w.browserPreview.Pos).Shrink(0).Children(func() {
+		tableArea := ui.Column(c)
+		if w.dataPanel == databasePanelNone {
+			tableArea.Height(w.browserPreview.Pos).Shrink(1)
+		} else {
+			tableArea.Grow(1).Shrink(1)
+		}
+		tableArea.Children(func() {
 			area := ui.Table(c, &w.table, ui.TableSpec{
 				Rows: hitDatabaseWindowRows, Columns: w.columns,
 				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
-				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+				Checked: &w.resultSelection, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
+				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
+				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
 			}).Grow(1).Shrink(1)
-			_ = area
+			if _, ok := area.RowClicked(); ok {
+				info, _ := c.Canvas().ClickInfo()
+				if info.Clicks >= 2 && w.canEditResult() {
+					c.After(func() { w.openResultEditor() })
+				}
+			}
 			if w.table.Changed() && w.table.Selected() >= 0 {
 				w.previewRow, w.previewColumn = w.table.Selected(), 0
 			}
-			column, descending, sorted := w.table.Sort()
-			if sorted && (column != w.browseSortColumn || descending != w.browseSortDescending) {
-				c.After(func() {
-					w.browseSortColumn, w.browseSortDescending = column, descending
-					w.browseMySQLData()
-				})
+			column, _, sorted := w.table.Sort()
+			if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
+				name := w.displayColumns[column]
+				c.After(func() { w.toggleBrowserSort(name) })
 			}
 		})
-		ui.Splitter(c, &w.browserPreview).Mins(120, 96).Label(m.CellPreview)
-		ui.Column(c).Grow(1).Shrink(1).Children(func() {
-			w.declareBrowserCellPreview(c)
-		})
+		if w.dataPanel == databasePanelNone {
+			ui.Splitter(c, &w.browserPreview).Mins(120, 96).Label(m.CellPreview)
+			ui.Column(c).Grow(1).Shrink(1).Children(func() {
+				w.declareBrowserCellPreview(c)
+			})
+		} else {
+			w.declareBrowserDataPanel(c)
+		}
 		if w.browseTable != "" {
 			pagination.View(c, m.Data, &w.pagination, pagination.Spec{
 				Total: w.resultTotal, SizeOptions: []int{25, 50, 100, 200}, ShowTotal: true, Jumper: true,
@@ -212,7 +264,7 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			})
 			if w.pagination.Changed() {
 				page := w.pagination.Page
-				c.After(func() { w.pagination.Page = page; w.browseMySQLData() })
+				c.After(func() { w.pagination.Page = page; w.browseMySQLData(true) })
 			}
 		}
 	})
@@ -223,6 +275,8 @@ func (w *databaseWindow) declareBrowserResultStatus(c ui.C) {
 	ui.Row(c).Height(26).Shrink(0).Gap(12).Items(ui.Center).Children(func() {
 		status, tint := m.EmptyResult, pal.muted
 		switch {
+		case w.batchResultError != "":
+			status, tint = w.batchResultError, pal.danger
 		case w.actionError != "" || w.resultError != "":
 			status, tint = m.QueryFailed, pal.danger
 		case w.connecting:
@@ -255,6 +309,8 @@ func (w *databaseWindow) declareBrowserEmpty(c ui.C) {
 		tint := pal.muted
 		if w.connectError != "" {
 			message, tint = w.connectError, pal.danger
+		} else if w.batchResultError != "" {
+			message, tint = w.batchResultError, pal.danger
 		} else if w.actionError != "" {
 			message, tint = w.actionError, pal.danger
 		} else if w.resultError != "" {
@@ -274,7 +330,9 @@ func (w *databaseWindow) declareBrowserCellPreview(c ui.C) {
 		ui.Row(c).Height(30).Shrink(0).Items(ui.Center).PadSides(10, 0, 8, 10).Children(func() {
 			ui.Text(c, m.CellPreview).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			ui.Spacer(c)
-			if w.previewRow >= 0 && w.previewColumn >= 0 && w.previewColumn < len(w.resultColumns) {
+			if w.previewRow >= 0 && w.previewColumn >= 0 && w.previewColumn < len(w.displayColumns) {
+				ui.Text(c, w.displayColumns[w.previewColumn]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+			} else if !w.resultFromBrowser && w.previewColumn >= 0 && w.previewColumn < len(w.resultColumns) {
 				ui.Text(c, w.resultColumns[w.previewColumn]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
 			}
 			_, selected := w.selectedPreviewCell()
@@ -294,11 +352,21 @@ func (w *databaseWindow) declareBrowserCellPreview(c ui.C) {
 }
 
 func (w *databaseWindow) selectedPreviewCell() (string, bool) {
-	if w.previewRow < 0 || w.previewRow >= len(w.result.Rows) || w.previewColumn < 0 || w.previewColumn >= len(w.result.Rows[w.previewRow]) {
+	if w.previewRow < 0 || w.previewRow >= len(w.result.Rows) || w.previewColumn < 0 {
 		return "", false
 	}
-	value := databaseResultCell(w.result, w.previewRow, w.previewColumn)
-	if databaseResultIsNull(w.result, w.previewRow, w.previewColumn) {
+	column := w.previewColumn
+	if w.resultFromBrowser {
+		if column >= len(w.columnIndexes) {
+			return "", false
+		}
+		column = w.columnIndexes[column]
+	}
+	if column < 0 || column >= len(w.result.Rows[w.previewRow]) {
+		return "", false
+	}
+	value := databaseResultCell(w.result, w.previewRow, column)
+	if databaseResultIsNull(w.result, w.previewRow, column) {
 		value = w.owner.messages.Database.NullValue
 	}
 	return value, true
@@ -310,80 +378,139 @@ func (w *databaseWindow) copyPreviewCell() {
 		return
 	}
 	m := w.owner.messages.Database
-	if w.owner.options.SetClipboardText == nil {
-		w.owner.fileNotices.show(m.CellCopyFailed, "", components.ToastError)
-		return
+	w.copyDatabaseText(value, m.CellCopied, m.CellCopyFailed)
+}
+
+func (w *databaseWindow) structureViewLabel(view databaseStructureView) string {
+	m := w.owner.messages.Database
+	switch view {
+	case databaseStructureFields:
+		return m.StructureFields
+	case databaseStructureIndexes:
+		return m.StructureIndexes
+	case databaseStructureDDL:
+		return m.StructureDDL
 	}
-	if err := w.owner.options.SetClipboardText(value); err != nil {
-		w.owner.fileNotices.show(m.CellCopyFailed, err.Error(), components.ToastError)
-		return
+	return ""
+}
+
+func (w *databaseWindow) structureTableColumns(view databaseStructureView) []components.TableColumn {
+	m := w.owner.messages.Database
+	if view == databaseStructureIndexes {
+		return []components.TableColumn{
+			{Title: m.IndexName, Width: 180}, {Title: m.IndexUnique, Width: 80},
+			{Title: m.IndexColumns, Width: 240}, {Title: m.IndexType, Width: 100}, {Title: m.IndexComment, Width: 240},
+		}
 	}
-	w.owner.fileNotices.show(m.CellCopied, "", components.ToastSuccess)
+	return []components.TableColumn{
+		{Title: m.ColumnName, Width: 150}, {Title: m.ColumnType, Width: 150}, {Title: m.ColumnNullable, Width: 100},
+		{Title: m.ColumnKey, Width: 80}, {Title: m.ColumnDefault, Width: 150}, {Title: m.ColumnExtra, Width: 150}, {Title: m.ColumnComment, Width: 240},
+	}
 }
 
 func (w *databaseWindow) declareBrowserStructure(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 12, 12, 16).Gap(10).Children(func() {
+	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 12, 12, 16).Gap(8).Children(func() {
 		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, m.TableStructure).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1).Ellipsis()
-			if w.browseTable != "" {
-				ui.Text(c, databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(c, m.TableStructure).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(0)
+			source := ""
+			if w.structureTable != "" {
+				source = databaseQualifiedMySQLTable(w.structureDatabase, w.structureTable)
+			} else if w.browseTable != "" {
+				source = databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
 			}
-			if ui.Button(c, m.ShowCreate).Small().Ghost().Hit(hitDatabaseWindowStructureOpen, m.ShowCreate).
-				Disabled(w.browseTable == "" || w.client == nil || w.running).Clicked() {
+			ui.Text(c, source).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+			if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowStructureOpen, m.Refresh).
+				Disabled(w.structureTable == "" && w.browseTable == "" || w.client == nil || w.running).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowStructureOpen) })
 			}
 		})
 		ui.Divider(c).Background(pal.line)
-		ui.Scroll(c).Grow(1).Children(func() {
-			message, tint := m.SelectTableHint, pal.muted
-			if w.structureText != "" {
-				message, tint = w.structureText, c.Theme().Foreground
-			} else if w.structureError != "" {
-				message, tint = w.structureError, pal.danger
+		previous := w.structureView
+		ui.Tabs(c, &w.structureView, databaseStructureViews, w.structureViewLabel).FillWidth().Line()
+		if previous != w.structureView {
+			w.structureTableState = ui.TableState{}
+			w.syncStructureRows()
+		}
+		ui.Row(c).Height(26).Shrink(0).Gap(12).Items(ui.Center).Children(func() {
+			status, tint := m.EmptyResult, pal.muted
+			if w.running {
+				status, tint = m.Running, pal.accent
+			} else if w.structureView == databaseStructureDDL {
+				if w.structureError != "" {
+					status, tint = m.QueryFailed, pal.danger
+				} else if w.structureText != "" {
+					status, tint = m.StructureDDL, pal.success
+				}
+			} else if w.structureView == databaseStructureIndexes {
+				if w.structureIndexError != "" {
+					status, tint = m.QueryFailed, pal.danger
+				} else if len(w.structureIndexRows) > 0 {
+					status, tint = fmt.Sprintf(m.RowsFmt, len(w.structureIndexRows)), pal.success
+				}
+			} else {
+				if w.structureColumnError != "" {
+					status, tint = m.QueryFailed, pal.danger
+				} else if len(w.structureFieldRows) > 0 {
+					status, tint = fmt.Sprintf(m.RowsFmt, len(w.structureFieldRows)), pal.success
+				}
 			}
-			ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(22).Pad(10)
+			ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
+			if w.structureElapsed != 0 {
+				ui.Text(c, fmt.Sprintf(m.ElapsedFmt, w.structureElapsed.Round(time.Millisecond))).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			}
 		})
+		ui.Divider(c).Background(pal.line)
+		if w.structureView == databaseStructureDDL {
+			message, tint := m.EmptyResult, pal.muted
+			switch {
+			case w.structureError != "":
+				message, tint = w.structureError, pal.danger
+			case w.structureText != "":
+				message, tint = w.structureText, c.Theme().Foreground
+			case w.running:
+				message, tint = m.Running, pal.accent
+			case w.structureTable == "":
+				message, tint = m.SelectTableHint, pal.muted
+			}
+			ui.Scroll(c).Grow(1).Children(func() {
+				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(22).Pad(10)
+			})
+			return
+		}
+		rows := &w.structureFieldRows
+		viewError := w.structureColumnError
+		if w.structureView == databaseStructureIndexes {
+			rows = &w.structureIndexRows
+			viewError = w.structureIndexError
+		}
+		if viewError != "" || w.running && len(*rows) == 0 || w.structureTable == "" || len(*rows) == 0 && w.structureCompleted {
+			message, tint := m.EmptyResult, pal.muted
+			switch {
+			case viewError != "":
+				message, tint = viewError, pal.danger
+			case w.running:
+				message, tint = m.Running, pal.accent
+			case w.structureTable == "":
+				message, tint = m.SelectTableHint, pal.muted
+			}
+			ui.Scroll(c).Grow(1).Children(func() {
+				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(22).Pad(10)
+			})
+			return
+		}
+		w.syncStructureRows()
+		ui.Table(c, &w.structureTableState, ui.TableSpec{
+			Rows: hitDatabaseWindowStructureRows, Columns: w.structureTableColumns(w.structureView), Source: &w.structureRows,
+			Scrollbar: hitDatabaseWindowStructureScrollbar, HorizontalScrollbar: hitDatabaseWindowStructureHorizontalScrollbar,
+			ScrollbarLabel: m.RowsFmt, HorizontalScrollbarLabel: m.StructureColumns,
+			ScrollbarGutter: 8, FrozenColumns: 1, FitHeadings: true, Striped: true,
+		}).Grow(1).Shrink(1)
 	})
 }
 
 func (w *databaseWindow) declareBrowserSessions(c ui.C) {
-	m, pal := w.owner.messages.Database, w.owner.pal
-	status := m.Disconnected
-	if w.client != nil {
-		status = m.Connected
-	} else if w.connecting {
-		status = m.Connecting
-	}
-	transport := m.Direct
-	if w.profile.HostID != "" {
-		transport = m.Credential
-	}
-	rows := [][2]string{
-		{m.Name, w.profile.Name}, {m.Kind, string(w.profile.Kind)}, {m.Address, w.profile.Address},
-		{m.Database, w.profile.Database}, {m.Username, w.profile.Username}, {m.Transport, transport},
-		{m.TLS, strconvBool(w.profile.TLS)}, {m.Connected, status},
-	}
-	ui.Scroll(c).Grow(1).PadSides(16, 14, 14, 16).Children(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, m.SessionDetails).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-			for _, row := range rows {
-				ui.Row(c).Height(32).Shrink(0).Gap(16).Items(ui.Center).Children(func() {
-					ui.Text(c, row[0]).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Width(130).Shrink(0)
-					ui.Text(c, row[1]).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1).Ellipsis()
-				})
-			}
-			ui.Row(c).Height(36).Gap(8).Items(ui.Center).Children(func() {
-				if ui.Button(c, m.Reconnect).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowReconnect, m.Reconnect).
-					Disabled(w.connecting || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowReconnect) })
-				}
-				if ui.Button(c, m.Close).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowClose, m.Close).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowClose) })
-				}
-			})
-		})
-	})
+	w.declareBrowserSessionsPage(c)
 }
 
 func strconvBool(value bool) string {

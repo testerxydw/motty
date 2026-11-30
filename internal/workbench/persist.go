@@ -268,9 +268,11 @@ type savedState struct {
 
 	// DatabaseProfiles are shared connection definitions. Their passwords stay
 	// in the vault, under the profile id rather than in these records.
-	DatabaseProfiles  []savedDatabaseProfile      `json:"database_profiles,omitempty"`
-	DatabaseHistory   []savedDatabaseHistoryEntry `json:"database_history,omitempty"`
-	DatabaseFavorites []savedDatabaseFavorite     `json:"database_favorites,omitempty"`
+	DatabaseProfiles    []savedDatabaseProfile      `json:"database_profiles,omitempty"`
+	DatabaseHistory     []savedDatabaseHistoryEntry `json:"database_history,omitempty"`
+	DatabaseFavorites   []savedDatabaseFavorite     `json:"database_favorites,omitempty"`
+	DatabaseFolders     []savedDatabaseQueryFolder  `json:"database_query_folders,omitempty"`
+	DatabaseColumnViews []savedDatabaseColumnView   `json:"database_column_views,omitempty"`
 }
 
 type savedOutboundProxy struct {
@@ -726,6 +728,8 @@ func (state *State) snapshot() savedState {
 	saved.DatabaseProfiles = state.savedDatabaseProfiles()
 	saved.DatabaseHistory = append([]savedDatabaseHistoryEntry(nil), state.databaseHistory...)
 	saved.DatabaseFavorites = append([]savedDatabaseFavorite(nil), state.databaseFavorites...)
+	saved.DatabaseFolders = append([]savedDatabaseQueryFolder(nil), state.databaseFolders...)
+	saved.DatabaseColumnViews = cloneSavedDatabaseColumnViews(state.databaseColumnViews)
 	saved.ProxyProfiles = state.savedProxyProfiles()
 	saved.NoteView = state.savedNotesView()
 	saved.NoteSidebars = state.savedNoteSidebars()
@@ -1170,7 +1174,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.setVerticalTabsAutoHide(saved.VerticalTabsAutoHide)
 	state.setVerticalTabsGrouping(saved.VerticalTabsGrouping)
 	state.restoreSFTPLocalFavorites(saved.SFTPLocalBookmarks)
-	state.restoreDatabaseLibrary(saved.DatabaseHistory, saved.DatabaseFavorites)
+	state.restoreDatabaseLibrary(saved.DatabaseHistory, saved.DatabaseFavorites, saved.DatabaseFolders)
 	state.terminalFindPrefs = saved.TerminalFind.normalized()
 	state.localShell = saved.LocalShell
 	state.localStartupCommands = cleanLocalStartupCommands(saved.LocalStartupCommands)

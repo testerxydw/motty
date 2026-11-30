@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
 )
@@ -37,21 +39,6 @@ func TestDatabaseBrowserFilterEncodesValuesAndQuotesColumns(t *testing.T) {
 	}
 	if got := databaseBrowserFilterWhere([]string{""}, "value"); got != "" {
 		t.Fatalf("unnamed column filter SQL = %q", got)
-	}
-}
-
-func TestDatabaseBrowserOrderUsesKnownColumns(t *testing.T) {
-	columns := []string{"id", "select"}
-	if got := databaseBrowserOrder(columns, 0, false); got != " ORDER BY `id` ASC" {
-		t.Fatalf("ascending order = %q", got)
-	}
-	if got := databaseBrowserOrder(columns, 1, true); got != " ORDER BY `select` DESC" {
-		t.Fatalf("descending order = %q", got)
-	}
-	for _, column := range []int{-1, 2} {
-		if got := databaseBrowserOrder(columns, column, false); got != "" {
-			t.Fatalf("invalid column %d produced %q", column, got)
-		}
 	}
 }
 
@@ -102,9 +89,9 @@ func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
 			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
 			resultColumns: []string{"id"}, pagination: pagination.State{Page: 3, PageSize: 50},
-			browseSortColumn: -1, previewRow: -1,
+			previewRow: -1,
 		}
-		w.rows.rows = &w.result.Rows
+		w.rows.rows = &w.displayRows
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -112,7 +99,7 @@ func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 		w.window = window
 		state.databaseWindows = append(state.databaseWindows, w)
 		defer w.close()
-		w.browseMySQLData()
+		w.browseMySQLData(true)
 		host.until(t, func() bool { return !w.running && len(w.result.Rows) > 0 })
 		if w.pagination.Page != 1 || w.resultTotal != 3 || len(w.result.Rows) != 50 {
 			t.Fatalf("page=%d total=%d rows=%d", w.pagination.Page, w.resultTotal, len(w.result.Rows))
@@ -135,18 +122,33 @@ func TestDatabaseBrowserStructureKeepsDataAndReportsOwnErrors(t *testing.T) {
 		state := newTestState(t, testOptions(t))
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		client := &fakeDatabaseClient{
-			kind:   dbclient.MySQL,
-			result: dbclient.Result{Columns: []string{"Table", "Create Table"}, Rows: [][]string{{"users", "CREATE TABLE `users` (`id` int)"}}},
+		client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+		client.query = func(_ context.Context, statement string, limit int) (dbclient.Result, error) {
+			switch statement {
+			case "SHOW FULL COLUMNS FROM `app`.`users`":
+				return dbclient.Result{Columns: []string{"Field", "Type", "Null", "Key", "Default", "Extra", "Comment"}, Rows: [][]string{{"id", "int", "NO", "PRI", "NULL", "auto_increment", "primary"}}, Nulls: [][]bool{{false, false, false, false, true, false, false}}}, nil
+			case "SHOW INDEX FROM `app`.`users`":
+				return dbclient.Result{}, errors.New("index permission denied")
+			case "SHOW CREATE TABLE `app`.`users`":
+				return dbclient.Result{Columns: []string{"Table", "Create Table"}, Rows: [][]string{{"users", "CREATE TABLE `users` (`id` int)"}}}, nil
+			default:
+				return dbclient.Result{}, errors.New("unexpected structure query: " + statement)
+			}
 		}
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
 			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
 			result: dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"7"}}}, resultColumns: []string{"id"},
-			resultError: "data error", browseSortColumn: -1, previewRow: -1,
+			resultError: "data error", actionError: "data action error", elapsed: 3 * time.Millisecond,
+			filterApplied: "keep", sorts: []databaseSortSpec{{column: "id", descending: true}}, appliedSorts: []databaseSortSpec{{column: "id", descending: true}},
+			pagination: pagination.State{Page: 2, PageSize: 25}, previewRow: -1,
 		}
-		w.rows.rows = &w.result.Rows
+		w.rows.rows = &w.displayRows
 		w.rebuildResultColumns()
+		w.table.Select(0)
+		w.previewRow, w.previewColumn = 0, 0
+		w.setQuery("SELECT 42")
+		beforeResult, beforeColumns := w.result, slices.Clone(w.resultColumns)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -155,12 +157,225 @@ func TestDatabaseBrowserStructureKeepsDataAndReportsOwnErrors(t *testing.T) {
 		state.databaseWindows = append(state.databaseWindows, w)
 		defer w.close()
 		w.showMySQLStructure("app", "users")
-		host.until(t, func() bool { return !w.running && w.structureText != "" })
+		host.until(t, func() bool { return !w.running && w.structureCompleted })
 		if w.browserTab != databaseBrowserStructure || !strings.Contains(w.structureText, "CREATE TABLE") {
 			t.Fatalf("structure result = tab %d, %q", w.browserTab, w.structureText)
 		}
-		if !reflect.DeepEqual(w.result.Rows, [][]string{{"7"}}) || w.resultError != "data error" || w.structureError != "" {
+		if len(w.structureFieldRows) != 1 || w.structureFieldRows[0][4] != "NULL" || w.structureColumnError != "" {
+			t.Fatalf("field rows=%#v error=%q", w.structureFieldRows, w.structureColumnError)
+		}
+		if w.structureIndexError != "index permission denied" || w.structureError != "" {
+			t.Fatalf("independent errors: index=%q ddl=%q", w.structureIndexError, w.structureError)
+		}
+		if !reflect.DeepEqual(w.result, beforeResult) || !reflect.DeepEqual(w.resultColumns, beforeColumns) || w.resultError != "data error" || w.actionError != "data action error" {
 			t.Fatalf("structure query changed data state: %+v", w)
+		}
+		if w.filterApplied != "keep" || len(w.appliedSorts) != 1 || !w.appliedSorts[0].descending || w.pagination.Page != 2 || w.table.Selected() != 0 || w.previewRow != 0 || w.elapsed != 3*time.Millisecond {
+			t.Fatalf("structure query changed browse state: %+v", w)
+		}
+		if w.query.String() != "SELECT 42" || len(state.databaseHistory) != 0 {
+			t.Fatalf("structure query polluted user library: query=%q history=%+v", w.query.String(), state.databaseHistory)
+		}
+		wantQueries := []string{"SHOW FULL COLUMNS FROM `app`.`users`", "SHOW INDEX FROM `app`.`users`", "SHOW CREATE TABLE `app`.`users`"}
+		if !reflect.DeepEqual(client.queries, wantQueries) {
+			t.Fatalf("structure queries = %q, want %q", client.queries, wantQueries)
+		}
+	})
+}
+
+func TestDatabaseStructureRowsPreserveNullsAndIndexColumnOrder(t *testing.T) {
+	fields := dbclient.Result{
+		Columns: []string{"Comment", "Default", "Field", "Extra", "Type", "Key", "Null"},
+		Rows: [][]string{
+			{"primary", "", "id", "auto_increment", "int", "PRI", "NO"},
+			{"optional", "", "name", "", "varchar(64)", "", "YES"},
+		},
+		Nulls: [][]bool{{false, true, false, false, false, false, false}, {false, false, false, false, false, false, false}},
+	}
+	got, err := databaseStructureFieldRows(fields, "NULL")
+	want := [][]string{{"id", "int", "NO", "PRI", "NULL", "auto_increment", "primary"}, {"name", "varchar(64)", "YES", "", "", "", "optional"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("field rows=%#v error=%v, want %#v", got, err, want)
+	}
+	indexes := dbclient.Result{
+		Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Index_type", "Comment"},
+		Rows: [][]string{
+			{"idx_name", "1", "2", "email", "BTREE", "lookup"},
+			{"PRIMARY", "0", "1", "id", "BTREE", ""},
+			{"idx_name", "1", "1", "name", "BTREE", "lookup"},
+		},
+	}
+	got, err = databaseStructureIndexRows(indexes, "Yes", "No")
+	want = [][]string{{"idx_name", "No", "name, email", "BTREE", "lookup"}, {"PRIMARY", "Yes", "id", "BTREE", ""}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("index rows=%#v error=%v, want %#v", got, err, want)
+	}
+	if _, err = databaseStructureFieldRows(dbclient.Result{Columns: []string{"Field"}}, "NULL"); err == nil {
+		t.Fatal("missing structure columns were accepted")
+	}
+	indexes.Rows[0][2] = "invalid"
+	if _, err = databaseStructureIndexRows(indexes, "Yes", "No"); err == nil {
+		t.Fatal("invalid index sequence was accepted")
+	}
+}
+
+func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		started, finished := make(chan struct{}), make(chan struct{})
+		client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+		client.query = func(ctx context.Context, statement string, _ int) (dbclient.Result, error) {
+			switch statement {
+			case "SHOW FULL COLUMNS FROM `app`.`users`":
+				close(started)
+				<-ctx.Done()
+				close(finished)
+				return dbclient.Result{}, ctx.Err()
+			case "SELECT COUNT(*) FROM `app`.`orders`":
+				<-finished
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+			case "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0":
+				return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"9"}}}, nil
+			default:
+				return dbclient.Result{}, errors.New("unexpected query after table change: " + statement)
+			}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+		}
+		w.rows.rows = &w.displayRows
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.databaseWindows = append(state.databaseWindows, w)
+		defer w.close()
+		w.showMySQLStructure("app", "users")
+		host.until(t, func() bool {
+			select {
+			case <-started:
+				return true
+			default:
+				return false
+			}
+		})
+		w.selectBrowserTable("app", "orders")
+		host.until(t, func() bool { return !w.running && len(w.result.Rows) == 1 })
+		if w.browseTable != "orders" || databaseResultCell(w.result, 0, 0) != "9" || w.structureTable != "" || w.structureCompleted || len(w.structureFieldRows) != 0 {
+			t.Fatalf("stale structure survived table change: %+v", w)
+		}
+		wantQueries := []string{"SHOW FULL COLUMNS FROM `app`.`users`", "SELECT COUNT(*) FROM `app`.`orders`", "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0"}
+		if !reflect.DeepEqual(client.queries, wantQueries) {
+			t.Fatalf("queries after cancellation=%q, want %q", client.queries, wantQueries)
+		}
+	})
+}
+
+func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+		client.query = func(_ context.Context, statement string, _ int) (dbclient.Result, error) {
+			switch statement {
+			case "SHOW FULL COLUMNS FROM `app`.`users`":
+				rows := make([][]string, 30)
+				for index := range rows {
+					rows[index] = []string{"field_" + strconv.Itoa(index), "varchar(64)", "YES", "", "NULL", "", "comment"}
+				}
+				return dbclient.Result{Columns: []string{"Field", "Type", "Null", "Key", "Default", "Extra", "Comment"}, Rows: rows}, nil
+			case "SHOW INDEX FROM `app`.`users`":
+				return dbclient.Result{Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Index_type", "Comment"}, Rows: [][]string{{"idx_name", "1", "1", "field_0", "BTREE", "lookup"}}}, nil
+			case "SHOW CREATE TABLE `app`.`users`":
+				return dbclient.Result{Columns: []string{"Table", "Create Table"}, Rows: [][]string{{"users", "CREATE TABLE `users` (`field_0` varchar(64))"}}}, nil
+			default:
+				return dbclient.Result{}, errors.New("unexpected structure paint query: " + statement)
+			}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			result: dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"data-cell"}}}, resultColumns: []string{"id"},
+			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+		}
+		w.rows.rows = &w.displayRows
+		w.rebuildResultColumns()
+		w.table.Select(0)
+		w.previewRow = 0
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.databaseWindows = append(state.databaseWindows, w)
+		defer w.close()
+		driver := nativeWindowDriver(t, host.windows[0].config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, driverHit(t, driver, m.Structure, gfx.RoleTab))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		host.until(t, func() bool { return !w.running && w.structureCompleted })
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("structure layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+		rows := hitDatabaseWindowStructureRows.At(0)
+		if !slices.ContainsFunc(driver.Snapshot().Hits, func(hit gfx.Hit) bool { return hit.ID == rows }) {
+			t.Fatalf("structure view did not paint rows hit %v", rows)
+		}
+		row := hitOf(t, driver, rows)
+		if err := driver.Move(row.Bounds.X+20, row.Bounds.Y+row.Bounds.Height/2); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, control := range []struct {
+			name string
+			id   gfx.ID
+		}{{"scrollbar", hitDatabaseWindowStructureScrollbar}, {"horizontal scrollbar", hitDatabaseWindowStructureHorizontalScrollbar}} {
+			if !slices.ContainsFunc(driver.Snapshot().Hits, func(hit gfx.Hit) bool { return hit.ID == control.id }) {
+				t.Fatalf("structure view did not paint %s hit %v", control.name, control.id)
+			}
+		}
+		driverClick(t, driver, driverHit(t, driver, m.StructureIndexes, gfx.RoleTab))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if w.structureView != databaseStructureIndexes || !slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return text.Value == "idx_name" }) {
+			t.Fatalf("index view was not painted: %+v", driver.Snapshot().Texts)
+		}
+		w.structureIndexError = "index permission denied"
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return text.Value == w.structureIndexError }) {
+			t.Fatal("index error was not painted in its own view")
+		}
+		driverClick(t, driver, driverHit(t, driver, m.StructureDDL, gfx.RoleTab))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if w.structureView != databaseStructureDDL || !slices.ContainsFunc(driver.Snapshot().Texts, func(text gfx.Text) bool { return strings.Contains(text.Value, "CREATE TABLE") }) {
+			t.Fatal("DDL view was not painted")
+		}
+		if databaseResultCell(w.result, 0, 0) != "data-cell" || w.table.Selected() != 0 || w.previewRow != 0 {
+			t.Fatal("structure painting changed data table selection")
 		}
 	})
 }
@@ -173,9 +388,9 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 			owner: state, profile: databaseProfile{Kind: dbclient.MySQL, Name: "Local", Address: "127.0.0.1:3306"}, ctx: ctx, cancel: cancel,
 			schemaDatabases: []string{"app"}, schemaTables: map[string][]string{"app": {"users"}}, schemaExpanded: map[string]bool{"app": true},
 			browseDatabase: "app", browseTable: "users", resultColumns: []string{"id", "name"},
-			filterOpen: true,
-			result:     dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}}, resultTotal: 1,
-			pagination: pagination.State{Page: 1, PageSize: 50}, browseSortColumn: -1, previewRow: -1,
+			dataPanel: databasePanelConditions,
+			result:    dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}}, resultTotal: 1,
+			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
 		}
 		w.initBrowserSchemaTree()
 		w.schemaSearchField.Bind(&w.schemaSearch)
@@ -183,7 +398,7 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 		w.pagination.Jumper().Bind(&w.pageJump)
 		w.rebuildBrowserSchemaRows()
 		w.rebuildResultColumns()
-		w.rows.rows = &w.result.Rows
+		w.rows.rows = &w.displayRows
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -228,11 +443,174 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 	})
 }
 
+func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := &fakeDatabaseClient{kind: dbclient.MySQL}
+		client.onQuery = func(statement string) dbclient.Result {
+			if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}
+			}
+			return dbclient.Result{Columns: []string{"id", "name", "email"}, Rows: [][]string{{"1", "Ada", "ada@example.test"}}}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			schemaDatabases: []string{"app"}, schemaTables: map[string][]string{"app": {"users"}}, schemaExpanded: map[string]bool{"app": true},
+			browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
+			resultColumns: []string{"id", "name", "email"}, resultFromBrowser: true,
+			result: dbclient.Result{Columns: []string{"id", "name", "email"}, Rows: [][]string{{"1", "Ada", "ada@example.test"}}}, resultTotal: 1,
+			dataPanel: databasePanelConditions, filterMode: databaseFilterColumns,
+			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+		}
+		w.resultView = databaseDefaultColumnView(w.resultColumns)
+		w.initBrowserSchemaTree()
+		w.schemaSearchField.Bind(&w.schemaSearch)
+		w.filterField.Bind(&w.filterText)
+		w.pagination.Jumper().Bind(&w.pageJump)
+		w.rebuildBrowserSchemaRows()
+		w.rebuildResultColumns()
+		w.syncColumnWidthSliders(false)
+		w.addBrowserFilterCondition()
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.databaseWindows = append(state.databaseWindows, w)
+		defer w.close()
+		config := host.windows[0].config
+		driver := nativeWindowDriver(t, config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		checkPanel := func() {
+			t.Helper()
+			if err := driver.Paint(); err != nil {
+				t.Fatal(err)
+			}
+			for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+				t.Errorf("data panel layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+			}
+			for _, id := range []gfx.ID{hitDatabaseWindowRows.At(0), hitDatabaseWindowPageJump} {
+				if !slices.ContainsFunc(driver.Snapshot().Hits, func(hit gfx.Hit) bool { return hit.ID == id }) {
+					t.Fatalf("data panel did not paint control %v", id)
+				}
+			}
+		}
+		checkPanel()
+		input := config.TextInput(app.TextInputContext{ID: hitDatabaseWindowConditionValue.At(0)})
+		if input == nil || input.Editor != &w.filterValues[0] {
+			t.Fatal("condition value was not routed to its editor")
+		}
+		panelClose := func() gfx.Hit {
+			t.Helper()
+			for _, hit := range driver.Snapshot().Hits {
+				if hit.Label == m.Close && hit.Role == gfx.RoleButton && hit.Bounds.Y > 36 && !hit.Block {
+					return hit
+				}
+			}
+			t.Fatal("missing panel Close button")
+			return gfx.Hit{}
+		}
+		hitValue := func(value string, role gfx.Role) gfx.Hit {
+			t.Helper()
+			for _, hit := range driver.Snapshot().Hits {
+				if hit.Value == value && hit.Role == role && !hit.Block {
+					return hit
+				}
+			}
+			t.Fatalf("missing %v with value %q", role, value)
+			return gfx.Hit{}
+		}
+		driverClick(t, driver, hitValue("=", gfx.RoleCombobox))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, driverHit(t, driver, "IS NULL", gfx.RoleOption))
+		host.until(t, func() bool { return w.filterConditions[0].operator == "IS NULL" })
+		checkPanel()
+		driverClick(t, driver, driverHit(t, driver, m.Apply, gfx.RoleButton))
+		host.until(t, func() bool { return !w.running && len(w.result.Rows) == 1 })
+		if len(w.appliedConditions) != 1 || w.appliedConditions[0].operator != "IS NULL" {
+			t.Fatalf("condition was not applied: %+v", w.appliedConditions)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, panelClose())
+		host.until(t, func() bool { return w.dataPanel == databasePanelNone })
+		driverClick(t, driver, driverHit(t, driver, m.Sort, gfx.RoleButton))
+		host.until(t, func() bool { return w.dataPanel == databasePanelSorts })
+		w.sorts = []databaseSortSpec{{column: "id"}, {column: "name"}}
+		w.addBrowserSort()
+		w.addBrowserSort()
+		checkPanel()
+		if len(w.sorts) != databaseMaxSorts || w.sortError == "" {
+			t.Fatalf("sort limit was not enforced: %+v, %q", w.sorts, w.sortError)
+		}
+		w.sorts = w.sorts[:1]
+		w.elapsed = 0
+		driverClick(t, driver, driverHit(t, driver, m.Apply, gfx.RoleButton))
+		host.until(t, func() bool { return w.elapsed != 0 && !w.running })
+		if len(w.appliedSorts) != 1 || w.appliedSorts[0].column != "id" || w.sortError != "" {
+			t.Fatalf("sort was not applied: %+v, %q", w.appliedSorts, w.sortError)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		checkPanel()
+		driverClick(t, driver, panelClose())
+		host.until(t, func() bool { return w.dataPanel == databasePanelNone })
+		driverClick(t, driver, driverHit(t, driver, m.Columns, gfx.RoleButton))
+		host.until(t, func() bool { return w.dataPanel == databasePanelColumns })
+		checkPanel()
+		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: 550, DeltaX: 1000, Precise: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, driverHit(t, driver, "id", gfx.RoleSlider))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if w.resultView.columns[0].width == 80 {
+			t.Fatal("slider input did not update the column width")
+		}
+		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: 550, DeltaX: -1000, Precise: true}); err != nil {
+			t.Fatal(err)
+		}
+		checkPanel()
+		driverClick(t, driver, driverHit(t, driver, m.Visible, gfx.RoleSwitch))
+		host.until(t, func() bool { return w.resultView.columns[0].hidden })
+		checkPanel()
+		w.toggleResultColumnHidden(1)
+		if !w.resultView.columns[1].hidden {
+			t.Fatal("second column was not hidden")
+		}
+		w.toggleResultColumnHidden(2)
+		if w.columnError == "" || w.resultView.columns[2].hidden || len(w.displayColumns) != 1 {
+			t.Fatalf("last visible column was hidden: %+v", w.resultView)
+		}
+	})
+}
+
+type databaseWriteRecord struct {
+	statement string
+	args      []any
+}
+
 type synchronizedDatabaseClient struct {
-	kind    dbclient.Kind
-	query   func(context.Context, string) (dbclient.Result, error)
-	mu      sync.Mutex
-	queries []string
+	kind       dbclient.Kind
+	query      func(context.Context, string) (dbclient.Result, error)
+	execParams func(context.Context, string, ...any) (dbclient.Result, error)
+	mu         sync.Mutex
+	queries    []string
+	writes     []databaseWriteRecord
 }
 
 func (client *synchronizedDatabaseClient) Query(ctx context.Context, statement string, _ int) (dbclient.Result, error) {
@@ -252,8 +630,20 @@ func (client *synchronizedDatabaseClient) Exec(context.Context, string) (dbclien
 	return dbclient.Result{}, fmt.Errorf("unexpected write")
 }
 
-func (client *synchronizedDatabaseClient) ExecParams(context.Context, string, ...any) (dbclient.Result, error) {
+func (client *synchronizedDatabaseClient) ExecParams(ctx context.Context, statement string, args ...any) (dbclient.Result, error) {
+	client.mu.Lock()
+	client.writes = append(client.writes, databaseWriteRecord{statement: statement, args: slices.Clone(args)})
+	client.mu.Unlock()
+	if client.execParams != nil {
+		return client.execParams(ctx, statement, args...)
+	}
 	return dbclient.Result{}, fmt.Errorf("unexpected parameterized write")
+}
+
+func (client *synchronizedDatabaseClient) written() []databaseWriteRecord {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return slices.Clone(client.writes)
 }
 
 func (client *synchronizedDatabaseClient) Close() error { return nil }
@@ -458,7 +848,8 @@ func TestDatabaseBrowserRefreshReloadsSelectedDatabaseAndData(t *testing.T) {
 	window.browseDatabase, window.browseTable = "audit", "events"
 	window.resultColumns = []string{"id"}
 	window.filterApplied = "failure"
-	window.browseSortColumn, window.browseSortDescending = 0, true
+	window.sorts = []databaseSortSpec{{column: "id", descending: true}}
+	window.appliedSorts = slices.Clone(window.sorts)
 	window.pagination.Page = 2
 	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
 	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
@@ -527,6 +918,445 @@ func TestDatabaseBrowserCopiesSelectedPreviewCell(t *testing.T) {
 	}
 }
 
+func TestDatabaseResultTSVSanitizesCellsAndPreservesNulls(t *testing.T) {
+	result := dbclient.Result{
+		Columns: []string{"id", "=name", "note"},
+		Rows:    [][]string{{"1", "Ada", "line1\r\nline2\t\"q\""}, {"2", "", "@risk"}},
+		Nulls:   [][]bool{{false, false, false}, {false, true, false}},
+	}
+	if got, want := databaseResultTSV(result, []int{0}, false), "1\tAda\tline1  line2 \"q\""; got != want {
+		t.Fatalf("row TSV = %q, want %q", got, want)
+	}
+	if got, want := databaseResultTSV(result, []int{0, 1}, true), "id\t'=name\tnote\n1\tAda\tline1  line2 \"q\"\n2\t\t'@risk"; got != want {
+		t.Fatalf("result TSV = %q, want %q", got, want)
+	}
+}
+
+func TestDatabaseBrowserConditionsAndSortsShareQuerySnapshot(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 911, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id", "name", "score"}
+	window.filterAppliedMode = databaseFilterColumns
+	window.appliedConditions = []databaseFilterCondition{
+		{enabled: true, column: "name", operator: "contains", value: "a%"},
+		{enabled: true, column: "score", operator: ">=", value: "10", joiner: "AND"},
+	}
+	window.sorts = []databaseSortSpec{{column: "name", descending: true}, {column: "id"}}
+	window.appliedSorts = slices.Clone(window.sorts)
+	started, release := make(chan struct{}), make(chan struct{})
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+			close(started)
+			<-release
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		}
+		return dbclient.Result{Columns: []string{"id", "name", "score"}, Rows: [][]string{{"1", "Ada", "12"}}}, nil
+	}
+	window.client = client
+	window.browseMySQLData(false)
+	<-started
+	window.appliedConditions[0].value = "changed"
+	window.appliedSorts[0].column = "score"
+	window.resultView = databaseColumnView{columns: []databaseViewColumn{{name: "score"}}}
+	close(release)
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	statements := client.statements()
+	if len(statements) != 2 {
+		t.Fatalf("queries = %q", statements)
+	}
+	for _, statement := range statements {
+		if !strings.Contains(statement, "CAST(`name` AS CHAR) LIKE CONCAT('%', CONVERT(0x612125 USING utf8mb4), '%') ESCAPE '!'") ||
+			!strings.Contains(statement, "`score` >= 10") {
+			t.Fatalf("query lost its condition snapshot: %q", statement)
+		}
+	}
+	if !strings.Contains(statements[1], "ORDER BY `name` DESC, `id` ASC LIMIT 51 OFFSET 0") {
+		t.Fatalf("query lost its sort snapshot: %q", statements[1])
+	}
+	if !reflect.DeepEqual(window.displayColumns, []string{"id", "name", "score"}) {
+		t.Fatalf("result inherited a later draft view: %v", window.displayColumns)
+	}
+}
+
+func TestDatabaseBrowserInvalidConditionsDoNotStartQuery(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 912, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id"}
+	window.filterAppliedMode = databaseFilterColumns
+	window.appliedConditions = []databaseFilterCondition{{enabled: true, column: "id", operator: ">", value: "NaN"}}
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	window.client = client
+	serial := window.browseSerial
+	window.browseMySQLData(false)
+	if len(client.statements()) != 0 || window.browseSerial != serial || window.filterError == "" {
+		t.Fatalf("invalid filter started work: queries=%q serial=%d error=%q", client.statements(), window.browseSerial, window.filterError)
+	}
+}
+
+func TestDatabaseBrowserQueryFailuresDoNotLandResults(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		countResult   dbclient.Result
+		countError    error
+		selectError   error
+		wantQueries   int
+		wantErrorPart string
+	}{
+		{name: "count error", countError: errors.New("count denied"), wantQueries: 1, wantErrorPart: "count denied"},
+		{name: "empty count", countResult: dbclient.Result{Columns: []string{"count"}}, wantQueries: 1, wantErrorPart: "count returned no rows"},
+		{name: "invalid count", countResult: dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"invalid"}}}, wantQueries: 1, wantErrorPart: "MySQL count"},
+		{name: "select error", countResult: dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, selectError: errors.New("select denied"), wantQueries: 2, wantErrorPart: "select denied"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options := testOptions(t)
+			posted := make(chan func(), 16)
+			options.Post = func(run func()) { posted <- run }
+			options.Invalidate = func() {}
+			state := newTestState(t, options)
+			window := databaseTabFixture(t, state, 913, "Local", "app")
+			window.browseDatabase, window.browseTable = "app", "users"
+			window.resultColumns = []string{"id"}
+			client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+			client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+				if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+					return test.countResult, test.countError
+				}
+				return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"partial"}}}, test.selectError
+			}
+			window.client = client
+			window.browseMySQLData(false)
+			drainDatabasePosts(t, posted, func() bool { return !window.running })
+			if window.running || window.browseRunning || window.commandCancel != nil {
+				t.Fatal("failed query left active browse state")
+			}
+			if len(client.statements()) != test.wantQueries {
+				t.Fatalf("queries = %q, want %d", client.statements(), test.wantQueries)
+			}
+			if !strings.Contains(window.resultError, test.wantErrorPart) {
+				t.Fatalf("result error = %q, want %q", window.resultError, test.wantErrorPart)
+			}
+			if len(window.result.Rows) != 0 || len(window.resultColumns) != 0 || len(window.displayRows) != 0 || window.resultFromBrowser {
+				t.Fatalf("failed query landed data: %+v", window.result)
+			}
+		})
+	}
+}
+
+func TestDatabaseBrowserCancelledCallbackDoesNotLandResult(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 914, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id"}
+	started, finished := make(chan struct{}), make(chan struct{})
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, _ string) (dbclient.Result, error) {
+		close(started)
+		<-ctx.Done()
+		close(finished)
+		return dbclient.Result{}, ctx.Err()
+	}
+	window.client = client
+	window.browseMySQLData(false)
+	<-started
+	window.cancelCommand()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled query did not stop")
+	}
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled query did not post its completion")
+	}
+	if window.resultError != "" || len(window.result.Rows) != 0 || window.resultFromBrowser {
+		t.Fatalf("cancelled callback landed state: error=%q result=%+v", window.resultError, window.result)
+	}
+}
+
+func TestDatabaseBrowserStaleSuccessDoesNotReplaceNewResult(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 915, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id"}
+	oldStarted, releaseOld := make(chan struct{}), make(chan struct{})
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "SELECT COUNT(*) FROM `app`.`users`") {
+			close(oldStarted)
+			<-releaseOld
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		}
+		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		}
+		value := "new"
+		if strings.Contains(statement, "FROM `app`.`users`") {
+			value = "old"
+		}
+		return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{value}}}, nil
+	}
+	window.client = client
+	window.browseMySQLData(false)
+	<-oldStarted
+	window.browseDatabase, window.browseTable = "app", "orders"
+	window.browseMySQLData(false)
+	drainDatabasePosts(t, posted, func() bool {
+		return !window.running && reflect.DeepEqual(window.result.Rows, [][]string{{"new"}})
+	})
+	close(releaseOld)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale query did not post its completion")
+	}
+	if window.browseTable != "orders" || !reflect.DeepEqual(window.result.Rows, [][]string{{"new"}}) || window.resultError != "" {
+		t.Fatalf("stale result replaced current data: table=%q rows=%v error=%q", window.browseTable, window.result.Rows, window.resultError)
+	}
+}
+
+func TestDatabaseBrowserCopiesVisibleColumnsAndKeepsInsertOriginal(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 913, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.result = dbclient.Result{
+		Columns: []string{"id", "name", "secret"}, Rows: [][]string{{"1", "Ada", "hidden"}},
+		Nulls: [][]bool{{false, true, false}},
+	}
+	window.resultColumns = slices.Clone(window.result.Columns)
+	window.resultFromBrowser = true
+	window.resultView = databaseColumnView{columns: []databaseViewColumn{
+		{name: "name"}, {name: "id"}, {name: "secret", hidden: true},
+	}}
+	window.rebuildResultColumns()
+	window.table.Select(0)
+	window.previewRow, window.previewColumn = 0, 0
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	if selected, ok := window.selectedPreviewCell(); !ok || selected != "NULL" {
+		t.Fatalf("projected preview = %q, %t", selected, ok)
+	}
+	window.copySelectedResultRow()
+	if copied != "\t1" {
+		t.Fatalf("projected row TSV = %q", copied)
+	}
+	window.copyLoadedResults()
+	if copied != "name\tid\n\t1" {
+		t.Fatalf("projected result TSV = %q", copied)
+	}
+	window.copySelectedResultInsert()
+	want := "INSERT INTO `app`.`users` (`id`, `name`, `secret`) VALUES (CONVERT(0x31 USING utf8mb4), NULL, CONVERT(0x68696464656e USING utf8mb4));"
+	if copied != want {
+		t.Fatalf("INSERT used projected columns: %q", copied)
+	}
+	if !reflect.DeepEqual(window.result.Rows, [][]string{{"1", "Ada", "hidden"}}) || !reflect.DeepEqual(window.resultColumns, []string{"id", "name", "secret"}) {
+		t.Fatalf("projection modified raw result: %+v", window.result)
+	}
+}
+
+func TestDatabaseBrowserCopiesRowsAndLoadedResults(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 906, "Local", "app")
+	window.result = dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, true}}}
+	window.resultColumns = []string{"id", "name"}
+	window.table.Select(0)
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	window.copySelectedResultRow()
+	if copied != "1\tAda" {
+		t.Fatalf("copied row = %q", copied)
+	}
+	window.copyLoadedResults()
+	if copied != "id\tname\n1\tAda\n2\t" {
+		t.Fatalf("copied results = %q", copied)
+	}
+	window.table.Select(-1)
+	window.copySelectedResultRow()
+	if copied != "id\tname\n1\tAda\n2\t" {
+		t.Fatal("copy without a selected row changed the clipboard")
+	}
+	window.result.ValueTruncated = true
+	window.copyLoadedResults()
+	if copied != "id\tname\n1\tAda\n2\t" {
+		t.Fatal("copy of truncated values changed the clipboard")
+	}
+}
+
+func TestDatabaseBrowserCopiesSelectedRowAsInsert(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 910, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.result = dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}, Nulls: [][]bool{{false, false}}}
+	window.resultColumns = []string{"id", "name"}
+	window.table.Select(0)
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	window.copySelectedResultInsert()
+	want := "INSERT INTO `app`.`users` (`id`, `name`) VALUES (CONVERT(0x31 USING utf8mb4), CONVERT(0x416461 USING utf8mb4));"
+	if copied != want {
+		t.Fatalf("copied INSERT = %q, want %q", copied, want)
+	}
+	window.table.Select(-1)
+	window.copySelectedResultInsert()
+	if copied != want {
+		t.Fatal("copy INSERT without a selected row changed the clipboard")
+	}
+	window.table.Select(0)
+	window.result.ValueTruncated = true
+	window.copySelectedResultInsert()
+	if copied != want {
+		t.Fatal("copy INSERT of truncated values changed the clipboard")
+	}
+	window.result.ValueTruncated = false
+	state.options.SetClipboardText = func(string) error { return errors.New("clipboard denied") }
+	window.copySelectedResultInsert()
+	notices := state.fileNotices.items
+	if len(notices) == 0 || notices[len(notices)-1].title != state.messages.Database.ResultCopyFailed || notices[len(notices)-1].detail != "clipboard denied" {
+		t.Fatalf("clipboard failure was not reported: %+v", notices)
+	}
+}
+
+func TestDatabaseInsertEditorSupportsDefaultsValuesNullsAndEmptyTables(t *testing.T) {
+	table := databaseQualifiedMySQLTable("odd`db", "user`table")
+	fields := []databaseEditField{
+		{column: "id", value: *text.NewEditor(""), mode: "default"},
+		{column: "name", value: *text.NewEditor(""), mode: "value"},
+		{column: "note", value: *text.NewEditor("ignored"), mode: "null"},
+	}
+	statement, args, err := databaseInsertEditorStatement(table, fields)
+	if err != nil || statement != "INSERT INTO `odd``db`.`user``table` (`name`, `note`) VALUES (?, ?)" || !reflect.DeepEqual(args, []any{"", nil}) {
+		t.Fatalf("insert = %q %#v, %v", statement, args, err)
+	}
+	fields[1].mode, fields[2].mode = "default", "default"
+	statement, args, err = databaseInsertEditorStatement(table, fields)
+	if err != nil || statement != "INSERT INTO `odd``db`.`user``table` () VALUES ()" || len(args) != 0 {
+		t.Fatalf("default insert = %q %#v, %v", statement, args, err)
+	}
+	fields[1].column = "id"
+	if _, _, err := databaseInsertEditorStatement(table, fields); err == nil {
+		t.Fatal("duplicate insert columns were accepted")
+	}
+}
+
+func TestDatabaseBrowserWriteRefreshesWithBrowseContext(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 907, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id", "name"}
+	window.filterApplied = "keep"
+	window.sorts = []databaseSortSpec{{column: "id", descending: true}}
+	window.appliedSorts = slices.Clone(window.sorts)
+	window.pagination.Page = 2
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.execParams = func(context.Context, string, ...any) (dbclient.Result, error) {
+		return dbclient.Result{Affected: 1}, nil
+	}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"75"}}}, nil
+		case strings.HasPrefix(statement, "SELECT * FROM `app`.`users`"):
+			return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"99", " refreshed "}}}, nil
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.executePendingWrite(databasePendingWrite{statement: "UPDATE `app`.`users` SET `name` = ? WHERE `id` = ?", args: []any{"new", "1"}, parameterized: true, refresh: true})
+	drainDatabasePosts(t, posted, func() bool { return !window.running && len(client.statements()) == 2 })
+	writes := client.written()
+	if len(writes) != 1 || writes[0].statement != "UPDATE `app`.`users` SET `name` = ? WHERE `id` = ?" || !reflect.DeepEqual(writes[0].args, []any{"new", "1"}) {
+		t.Fatalf("writes = %#v", writes)
+	}
+	statements := client.statements()
+	if len(statements) != 2 || !strings.Contains(statements[1], "LIKE") || !strings.Contains(statements[1], "ORDER BY `id` DESC LIMIT 51 OFFSET 50") {
+		t.Fatalf("refresh lost browse context: %q", statements)
+	}
+	if window.pagination.Page != 2 || window.filterApplied != "keep" || len(window.appliedSorts) != 1 || !window.appliedSorts[0].descending || window.result.Rows[0][0] != "99" || window.resultError != "" {
+		t.Fatalf("refreshed state: page=%d filter=%q sort=%v rows=%v error=%q", window.pagination.Page, window.filterApplied, window.appliedSorts, window.result.Rows, window.resultError)
+	}
+	if len(state.databaseHistory) != 0 {
+		t.Fatalf("write refresh polluted SQL history: %#v", state.databaseHistory)
+	}
+}
+
+func TestDatabaseBrowserFailedWriteDoesNotRefresh(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 8)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 908, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id"}
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL, execParams: func(context.Context, string, ...any) (dbclient.Result, error) {
+		return dbclient.Result{}, errors.New("write denied")
+	}}
+	window.client = client
+	window.executePendingWrite(databasePendingWrite{statement: "DELETE FROM `app`.`users` WHERE `id` = ?", args: []any{"1"}, parameterized: true, refresh: true})
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if len(client.statements()) != 0 || window.resultError != "write denied" {
+		t.Fatalf("failed write refreshed or lost its error: queries=%q error=%q", client.statements(), window.resultError)
+	}
+}
+
+func TestDatabaseBrowserAddRowEditorHandlesEmptyResultAndCancel(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 909, "Local", "app")
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.result = dbclient.Result{Columns: []string{"id", "name"}}
+	window.resultColumns = []string{"id", "name"}
+	window.client = &fakeDatabaseClient{kind: dbclient.MySQL}
+	if !window.canAddResult() {
+		t.Fatal("empty table does not allow adding a row")
+	}
+	window.openAddRowEditor()
+	if !window.editDialog || !window.inserting || len(window.editFields) != 2 || window.editFields[0].mode != "default" {
+		t.Fatalf("add editor state: dialog=%v inserting=%v fields=%#v", window.editDialog, window.inserting, window.editFields)
+	}
+	window.editFields[1].mode = "value"
+	window.editFields[1].value.ReplaceRange(gfxTextRange(&window.editFields[1].value), "")
+	window.submitRowEditor()
+	if !window.confirmQuery || window.pendingWrite == nil || window.pendingWrite.statement != "INSERT INTO `app`.`users` (`name`) VALUES (?)" || !reflect.DeepEqual(window.pendingWrite.args, []any{""}) {
+		t.Fatalf("add confirmation = %#v", window.pendingWrite)
+	}
+	window.act(hitDatabaseWindowCancel)
+	if window.confirmQuery || window.pendingWrite != nil {
+		t.Fatal("cancelling the add confirmation left a pending write")
+	}
+}
+
 func TestDatabaseBrowserRedisScanPagesAndInspectsKeys(t *testing.T) {
 	options := testOptions(t)
 	posted := make(chan func(), 16)
@@ -541,7 +1371,9 @@ func TestDatabaseBrowserRedisScanPagesAndInspectsKeys(t *testing.T) {
 	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
 		switch {
 		case statement == "SCAN 0 COUNT 200":
-			return dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"37", "session:1"}}, Cursor: "37"}, nil
+			rows := fullRedisKeyspacePage("37")
+			rows[0][1], rows[1][1] = "session:1", "session:2"
+			return dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: rows, Cursor: "37"}, nil
 		case statement == "SCAN 37 COUNT 200":
 			return dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"0", "users"}}, Cursor: "0"}, nil
 		case statement == `TYPE "session:1"`:
@@ -563,7 +1395,7 @@ func TestDatabaseBrowserRedisScanPagesAndInspectsKeys(t *testing.T) {
 	if window.redisCursor != "37" || !slices.Contains(scans, "SCAN 0 COUNT 200") {
 		t.Fatalf("first scan cursor=%q queries=%v", window.redisCursor, scans)
 	}
-	if len(window.result.Rows) != 1 || window.result.Rows[0][1] != "session:1" {
+	if len(window.result.Rows) != databaseRedisKeyPageSize || window.result.Rows[0][1] != "session:1" || window.result.Rows[1][1] != "session:2" {
 		t.Fatalf("first scan results = %+v", window.result.Rows)
 	}
 	// Advancing with a live cursor issues a SCAN from that cursor.
@@ -586,10 +1418,10 @@ func TestDatabaseBrowserRedisScanPagesAndInspectsKeys(t *testing.T) {
 	window.result = dbclient.Result{Columns: []string{"Cursor", "Key"}, Rows: [][]string{{"37", "session:1"}}}
 	window.resultColumns = []string{"Cursor", "Key"}
 	window.table.Select(0)
-	window.inspectSelectedRedisKey()
+	window.inspectRedisKey("session:1")
 	drainDatabasePosts(t, posted, func() bool { return !window.running })
 	if len(window.result.Rows) != 1 || window.result.Rows[0][1] != "string" || window.result.Rows[0][3] != "payload" {
-		t.Fatalf("inspect results = %+v", window.result.Rows)
+		t.Fatalf("inspect results = %+v running=%v error=%q queries=%v", window.result.Rows, window.running, window.resultError, client.statements())
 	}
 }
 

@@ -20,22 +20,21 @@ func databaseTabFixture(t *testing.T, state *State, id uint32, name, database st
 	ctx, cancel := context.WithCancel(context.Background())
 	window := &databaseWindow{
 		owner: state, id: id, embedded: true, ctx: ctx, cancel: cancel,
-		profile:          databaseProfile{ID: name, Name: name, Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: database},
-		exportFormat:     "csv",
-		browserSidebar:   ui.SplitterState{Pos: 224},
-		browserPreview:   ui.SplitterState{Pos: 330},
-		pagination:       pagination.State{Page: 1, PageSize: 50},
-		schemaTables:     make(map[string][]string),
-		schemaExpanded:   make(map[string]bool),
-		schemaLoaded:     make(map[string]bool),
-		previewRow:       -1,
-		browseSortColumn: -1,
+		profile:        databaseProfile{ID: name, Name: name, Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: database},
+		exportFormat:   "csv",
+		browserSidebar: ui.SplitterState{Pos: 224},
+		browserPreview: ui.SplitterState{Pos: 330},
+		pagination:     pagination.State{Page: 1, PageSize: 50},
+		schemaTables:   make(map[string][]string),
+		schemaExpanded: make(map[string]bool),
+		schemaLoaded:   make(map[string]bool),
+		previewRow:     -1,
 	}
 	window.initBrowserSchemaTree()
 	window.schemaSearchField.Bind(&window.schemaSearch)
 	window.filterField.Bind(&window.filterText)
 	window.pagination.Jumper().Bind(&window.pageJump)
-	window.rows.rows = &window.result.Rows
+	window.rows.rows = &window.displayRows
 	state.databaseWindows = append(state.databaseWindows, window)
 	t.Cleanup(func() {
 		if !window.closed {

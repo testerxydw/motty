@@ -10,16 +10,24 @@ type DatabaseMessages struct {
 	DeleteTitle, DeleteMessage      string
 	DeleteConfirm                   string
 
-	Direct, ProfilePassword       string
-	Kind, Name, NamePlaceholder   string
-	Address, AddressPlaceholder   string
-	Database, DatabasePlaceholder string
-	Username, UsernamePlaceholder string
-	Password, PasswordKeep        string
-	Credential, Transport         string
-	TLS, ServerName               string
-	ServerNamePlaceholder         string
-	Save, Cancel                  string
+	Direct, ProfilePassword                                string
+	Kind, Name, NamePlaceholder                            string
+	Address, AddressPlaceholder                            string
+	Database, DatabasePlaceholder                          string
+	Username, UsernamePlaceholder                          string
+	Password, PasswordKeep                                 string
+	Credential, Transport                                  string
+	TLS, ServerName                                        string
+	ServerNamePlaceholder                                  string
+	ReadOnly, ProductionProtection                         string
+	UnlockWrites, LockWrites                               string
+	UnlockWriteTitle, UnlockWriteMessage                   string
+	UnlockOneMinute, UnlockFiveMinutes                     string
+	Unlock, WriteUnlockedFmt                               string
+	WriteBlocked, ErrorPermissionFmt                       string
+	ErrorUnlockDuration                                    string
+	ProductionProtectionTitle, ProductionProtectionMessage string
+	Save, Cancel                                           string
 
 	ErrorName, ErrorNameTaken         string
 	ErrorAddress, ErrorLogin          string
@@ -30,51 +38,124 @@ type DatabaseMessages struct {
 	ErrorCredentialMissing            string
 	ErrorCredentialInUse              string
 
-	WindowTitle, Reconnect, Close           string
-	Query, QueryPlaceholder                 string
-	Run, CancelRun, Running                 string
-	Connected, Connecting, ConnectFailed    string
-	QueryFailed                             string
-	RowsFmt, AffectedFmt, ElapsedFmt        string
-	Truncated                               string
-	SessionResetAfterTruncation             string
-	DestructiveTitle, DestructiveMessage    string
-	DestructiveConfirm                      string
-	History, Schema                         string
-	ShowDatabases, ShowTables               string
-	HistoryClear, HistoryOK, HistoryFail    string
-	Favorites, FavoriteAdd, FavoriteRemove  string
-	FavoriteTitle, FavoriteNamePlaceholder  string
-	ErrorFavorite                           string
-	Export, ExportedFmt, ExportFailedFmt    string
-	BrowseData, ShowCreate, NextPage        string
-	InspectKey, KeyDetails                  string
-	Keyspace, ScanKeys, EmptyResult         string
-	EditTitle, EditHint, EditUnchanged      string
-	EditRowMessage, EditRedisMessage        string
-	ErrorEditResult                         string
-	ErrorRedisTTL                           string
-	DeleteRow, DeleteRowTitle               string
-	DeleteRowMessage, DeleteKey             string
-	DeleteKeyTitle, DeleteKeyMessage        string
-	Import, ImportTitle, ImportMessage      string
-	ImportFailedFmt, NullValue              string
-	RedisField, RedisMember, RedisScore     string
-	RedisAdd, RedisPushLeft                 string
-	RedisPushRight, RedisPreviousPage       string
-	RedisEditMessage                        string
-	RedisFieldRequired, RedisMemberRequired string
-	RedisInvalidScore, RedisSelectItem      string
-	RedisKeyGone                            string
-	Ready, Disconnected                     string
-	Data, Structure, Sessions               string
-	SearchObjects, SearchPlaceholder        string
-	Refresh, Filter, FilterPlaceholder      string
-	Apply, Reset, CellPreview               string
-	CopyCell, CellCopied, CellCopyFailed    string
-	Total, RowsPerPage, GoToPage            string
-	SessionDetails, TableStructure          string
-	SelectTableHint                         string
+	WindowTitle, Reconnect, Close                   string
+	Query, QueryPlaceholder                         string
+	Run, CancelRun, Running                         string
+	Connected, Connecting, ConnectFailed            string
+	QueryFailed                                     string
+	RowsFmt, AffectedFmt, ElapsedFmt                string
+	Truncated                                       string
+	SessionResetAfterTruncation                     string
+	DestructiveTitle, DestructiveMessage            string
+	DestructiveConfirm                              string
+	History, Schema                                 string
+	ShowDatabases, ShowTables                       string
+	HistoryClear, HistoryOK, HistoryFail            string
+	Favorites, FavoriteAdd, FavoriteRemove          string
+	FavoriteTitle, FavoriteNamePlaceholder          string
+	ErrorFavorite                                   string
+	QuerySave, QueryLibrary, SavedQueries           string
+	LibraryTitle, LibraryHint                       string
+	LibrarySearchPlaceholder, HistoryTab, SavedTab  string
+	LoadQuery, CopyQuery, RenameQuery, DeleteQuery  string
+	ClearCurrentHistory, RootFolder                 string
+	NewFolder, RenameFolder, DeleteFolder           string
+	FolderTitle, FolderNamePlaceholder              string
+	FolderDeleteMessage                             string
+	EmptyLibrary, NoLibraryMatches                  string
+	ErrorFolderName, ErrorFolderLimit               string
+	ErrorQueryTooLong, LoadQueryRunning             string
+	QueryCopied, QueryCopyFailed                    string
+	SQLSplitFailed                                  string
+	SQLBatchProgressFmt, SQLBatchPartial            string
+	SQLBatchCanceled                                string
+	SQLStatePending, SQLStateRunning                string
+	SQLStateSucceeded, SQLStateFailed               string
+	SQLStateCanceled, SQLStateSkipped               string
+	SQLFormat, SQLFormatDone, SQLFormatFailed       string
+	SQLFormatTooLong, SQLCompletionHint             string
+	SQLCompletionEmpty, SQLCompletionLimit          string
+	SQLCompletionKeyword, SQLCompletionColumn       string
+	SQLCompletionTable, SQLCompletionDatabase       string
+	Export, ExportedFmt, ExportFailedFmt            string
+	ExportTruncated, ExportSQLUnavailable           string
+	ExportCSVNullHint                               string
+	BrowseData, ShowCreate, NextPage                string
+	InspectKey, KeyDetails                          string
+	Keyspace, ScanKeys, EmptyResult                 string
+	EditTitle, EditHint, EditUnchanged              string
+	EditRowMessage, EditRedisMessage                string
+	ErrorEditResult                                 string
+	ErrorRedisTTL                                   string
+	DeleteRow, DeleteRowTitle                       string
+	DeleteRowMessage, DeleteKey                     string
+	DeleteKeyTitle, DeleteKeyMessage                string
+	Import, ImportTitle, ImportMessage              string
+	ImportFailedFmt, NullValue                      string
+	ImportFileFmt, ImportMappingHint                string
+	ImportSkip, ImportPreviewTitle, ImportNext      string
+	ImportNoMapping, ImportDuplicateMapping         string
+	ImportInvalidMapping, ImportStale               string
+	AddRow, AddRowTitle, AddRowHint, AddRowMessage  string
+	DefaultOption, ValueOption, ErrorAddRow         string
+	SelectAllRows, SelectRow                        string
+	SelectedRowsFmt                                 string
+	BatchSet, BatchSetTitle, BatchSetHint           string
+	BatchFindReplace, BatchFindReplaceTitle         string
+	BatchFindReplaceHint, BatchColumn               string
+	BatchFind, BatchReplace                         string
+	BatchCaseSensitive, BatchWholeCell              string
+	BatchNoSelection, BatchTooMany                  string
+	BatchNoMatch, BatchNoChanges, BatchFindRequired string
+	BatchDeleteMessageFmt, BatchSetMessageFmt       string
+	BatchReplaceMessageFmt, BatchConflictWarning    string
+	BatchPartialFmt, BatchDoneFmt, BatchRowFmt      string
+	CopyRow, CopyResults, CopyInsert                string
+	ResultCopied, ResultCopyFailed                  string
+	RedisField, RedisMember, RedisScore             string
+	RedisAdd, RedisPushLeft                         string
+	RedisPushRight, RedisPreviousPage               string
+	RedisEditMessage                                string
+	RedisFieldRequired, RedisMemberRequired         string
+	RedisInvalidScore, RedisSelectItem              string
+	RedisKeyGone                                    string
+	Ready, Disconnected                             string
+	Data, Structure, Sessions                       string
+	SearchObjects, SearchPlaceholder                string
+	Refresh, Filter, FilterPlaceholder              string
+	Apply, Reset, CellPreview                       string
+	CopyCell, CellCopied, CellCopyFailed            string
+	Total, RowsPerPage, GoToPage                    string
+	SessionDetails, TableStructure                  string
+	SessionClients, ServerStatus                    string
+	AutoRefresh, SessionLastRefreshFmt              string
+	SessionRefreshNever, SessionReadOnlyHint        string
+	StructureFields, StructureIndexes               string
+	StructureDDL, StructureColumns                  string
+	ColumnName, ColumnType, ColumnNullable          string
+	ColumnKey, ColumnDefault                        string
+	ColumnExtra, ColumnComment                      string
+	IndexName, IndexUnique, IndexColumns            string
+	IndexType, IndexComment, Yes, No                string
+	SelectTableHint                                 string
+	Sort, Columns, FilterQuick, FilterColumns       string
+	Enabled, Value, FilterValuePlaceholder, Remove  string
+	AddSort, SortAscending, SortDescending          string
+	NumberRaw, NumberGrouped, DateRaw, DateISO8601  string
+	ResetView, Visible, Frozen, MoveUp, MoveDown    string
+	AutoWidth                                       string
+	ErrorFilterLimit, ErrorFilterColumn             string
+	ErrorFilterOperator, ErrorFilterJoiner          string
+	ErrorFilterNumber, ErrorSortLimit               string
+	ErrorSortDuplicate, ErrorViewHidden             string
+	RedisMatch, RedisMatchPlaceholder               string
+	RedisKey, RedisNewKey, RedisKeyRequired         string
+	RedisAddTitle, RedisAddMessage                  string
+	RedisRename, RedisRenameMessage                 string
+	RedisTTL, RedisTTLSeconds, RedisTTLHint         string
+	RedisTTLMessage, RedisInvalidTTL                string
+	RedisInvalidCursor, RedisKeyExists, RedisCursor string
+	RedisScanHint, RedisScanTruncated               string
 }
 
 var englishDatabase = DatabaseMessages{
@@ -95,7 +176,14 @@ var englishDatabase = DatabaseMessages{
 	Credential: "Identity", Transport: "Transport",
 	TLS: "Use TLS", ServerName: "TLS server name",
 	ServerNamePlaceholder: "Optional; defaults to the address host",
-	Save:                  "Save", Cancel: "Cancel",
+	ReadOnly:              "Read-only", ProductionProtection: "Production protection",
+	UnlockWrites: "Unlock writes", LockWrites: "Lock writes", UnlockWriteTitle: "Temporarily unlock writes?",
+	UnlockWriteMessage: "Writes are allowed only in this database tab until the timer expires. Reconnecting or closing the tab locks writes again.",
+	UnlockOneMinute:    "1 minute", UnlockFiveMinutes: "5 minutes", Unlock: "Unlock", WriteUnlockedFmt: "Writes unlocked · %ds",
+	WriteBlocked:       "This connection is read-only. Temporarily unlock writes in this tab before trying again.",
+	ErrorPermissionFmt: "The database account was denied permission: %s", ErrorUnlockDuration: "Choose a valid unlock duration.",
+	ProductionProtectionTitle: "Confirm production write", ProductionProtectionMessage: "Production protection is enabled. This confirmation is required again for every write operation.",
+	Save: "Save", Cancel: "Cancel",
 
 	ErrorName: "Enter a name.", ErrorNameTaken: "A database profile with this name already exists.",
 	ErrorAddress: "Enter host:port with a port from 1 to 65535.", ErrorLogin: "The username or password is too long.",
@@ -122,8 +210,26 @@ var englishDatabase = DatabaseMessages{
 	Favorites: "Favorites", FavoriteAdd: "Save query", FavoriteRemove: "Remove saved query",
 	FavoriteTitle: "Save query", FavoriteNamePlaceholder: "Query name",
 	ErrorFavorite: "Enter a query name and query, and stay within the saved-query limit.",
-	Export:        "Export results", ExportedFmt: "Results exported to %s", ExportFailedFmt: "Could not export results: %s",
-	BrowseData: "Browse data", ShowCreate: "Show create table", NextPage: "Next page",
+	QuerySave:     "Save query", QueryLibrary: "Query library", SavedQueries: "Saved queries",
+	LibraryTitle: "Query library", LibraryHint: "Local to this connection and database type. Management never runs SQL or adds history.",
+	LibrarySearchPlaceholder: "Search names, SQL, folders or status", HistoryTab: "History", SavedTab: "Saved queries",
+	LoadQuery: "Load", CopyQuery: "Copy", RenameQuery: "Rename / move", DeleteQuery: "Delete", ClearCurrentHistory: "Clear current history",
+	RootFolder: "Root", NewFolder: "New folder", RenameFolder: "Rename folder", DeleteFolder: "Delete folder",
+	FolderTitle: "Query folder", FolderNamePlaceholder: "Folder name", FolderDeleteMessage: "Delete this folder? Its saved queries will move to the root folder.", EmptyLibrary: "No entries in this view.", NoLibraryMatches: "No entries match the current search and folder.",
+	ErrorFolderName: "Enter a unique folder name.", ErrorFolderLimit: "The folder or local storage limit has been reached.",
+	ErrorQueryTooLong: "SQL exceeds the 16 KiB saved-query limit and was not saved.", LoadQueryRunning: "Wait for the running query before loading SQL.",
+	QueryCopied: "SQL copied", QueryCopyFailed: "Could not copy SQL",
+	SQLSplitFailed: "SQL contains an unterminated quote or comment; nothing was executed.", SQLBatchProgressFmt: "Statement %d/%d",
+	SQLBatchPartial: "Batch stopped after a failure; later statements were skipped.", SQLBatchCanceled: "Batch canceled; already completed results were kept.",
+	SQLStatePending: "Pending", SQLStateRunning: "Running", SQLStateSucceeded: "Succeeded", SQLStateFailed: "Failed", SQLStateCanceled: "Canceled", SQLStateSkipped: "Skipped",
+	SQLFormat: "Format SQL", SQLFormatDone: "SQL formatted without executing it.", SQLFormatFailed: "SQL could not be formatted safely; the original text was kept.",
+	SQLFormatTooLong: "SQL exceeds the 64 KiB formatting limit and was not changed.", SQLCompletionHint: "Completion uses only loaded schema objects and fixed SQL keywords; it never runs hidden queries.",
+	SQLCompletionEmpty: "No completion matches the current context.", SQLCompletionLimit: "Completion results are limited to 50 entries.",
+	SQLCompletionKeyword: "Keyword", SQLCompletionColumn: "Column", SQLCompletionTable: "Table", SQLCompletionDatabase: "Database",
+	Export: "Export results", ExportedFmt: "Results exported to %s", ExportFailedFmt: "Could not export results: %s",
+	ExportTruncated: "Results contain truncated cell values and were not exported. Narrow the query or increase the client limit.", ExportSQLUnavailable: "SQL export requires MySQL and a currently browsed table.",
+	ExportCSVNullHint: "CSV cannot distinguish NULL from an empty string; both were written as empty fields.",
+	BrowseData:        "Browse data", ShowCreate: "Show create table", NextPage: "Next page",
 	InspectKey: "Inspect key", KeyDetails: "Key details",
 	Keyspace: "Keyspace", ScanKeys: "Scan keys", EmptyResult: "No results",
 	EditTitle: "Edit result", EditHint: "Changes match every row with the same displayed values. Duplicate rows are updated or deleted together.",
@@ -131,8 +237,25 @@ var englishDatabase = DatabaseMessages{
 	ErrorEditResult: "The selected result row cannot be edited safely.", ErrorRedisTTL: "The Redis key TTL is invalid or has expired.",
 	DeleteRow: "Delete row", DeleteRowTitle: "Delete matching rows?", DeleteRowMessage: "Delete every row in %s matching the displayed values?",
 	DeleteKey: "Delete key", DeleteKeyTitle: "Delete Redis key?", DeleteKeyMessage: "Delete Redis key %q?",
-	Import: "Import CSV/JSON", ImportTitle: "Import rows", ImportMessage: "Insert %d rows into %s? CSV empty fields and JSON null values become SQL NULL.",
+	Import: "Import CSV/TSV/JSON/JSONL", ImportTitle: "Import rows", ImportMessage: "Insert %d rows into %s? CSV/TSV empty fields and JSON/JSONL null values become SQL NULL.",
 	ImportFailedFmt: "Could not import rows: %s", NullValue: "NULL",
+	ImportFileFmt: "File: %s · %d rows · %d columns", ImportMappingHint: "Map each source column to a loaded table field or skip it. CSV/TSV empty fields and JSON/JSONL null values become SQL NULL.",
+	ImportSkip: "Skip", ImportPreviewTitle: "Preview · first 5 rows", ImportNext: "Next: confirm write",
+	ImportNoMapping: "Map at least one source column to a table field.", ImportDuplicateMapping: "Each table field can be mapped only once.",
+	ImportInvalidMapping: "Choose target fields from the current table's loaded columns.", ImportStale: "The table, columns or connection changed; reopen the file and review the import again.",
+	AddRow: "Add row", AddRowTitle: "Add row", AddRowHint: "Leave a field empty to use its database default or auto-increment value. Select NULL to insert SQL NULL explicitly.",
+	AddRowMessage: "Insert this row into %s?",
+	DefaultOption: "Default", ValueOption: "Value", ErrorAddRow: "The row cannot be inserted safely.",
+	SelectAllRows: "Select all rows", SelectRow: "Select row", SelectedRowsFmt: "%d selected",
+	BatchSet: "Batch edit", BatchSetTitle: "Batch edit selected rows", BatchSetHint: "Set one field to the same value or NULL in the selected rows on this page.",
+	BatchFindReplace: "Find / replace", BatchFindReplaceTitle: "Find / replace in selected rows", BatchFindReplaceHint: "Replace text in one field for the selected rows on this page.",
+	BatchColumn: "Field", BatchFind: "Find", BatchReplace: "Replace with", BatchCaseSensitive: "Case sensitive", BatchWholeCell: "Whole cell",
+	BatchNoSelection: "Select at least one row on this page.", BatchTooMany: "A batch can contain at most 200 rows.",
+	BatchNoMatch: "No selected rows match the find text.", BatchNoChanges: "The selected rows already have these values.", BatchFindRequired: "Enter text to find.",
+	BatchDeleteMessageFmt: "Delete selected rows from %s (%d)? Duplicate displayed rows are deleted together.", BatchSetMessageFmt: "In %s, set %s to %s in %d selected rows?",
+	BatchReplaceMessageFmt: "In %s, replace %q with %q in %s in %d selected rows?", BatchConflictWarning: "Some selected values match unselected rows; those matching rows will be affected too.",
+	BatchPartialFmt: "%d statements succeeded, %d failed.", BatchDoneFmt: "%d statements completed.", BatchRowFmt: "row %d",
+	CopyRow: "Copy row", CopyResults: "Copy results", CopyInsert: "Copy INSERT", ResultCopied: "Results copied", ResultCopyFailed: "Could not copy results",
 	RedisField: "Field", RedisMember: "Member", RedisScore: "Score", RedisAdd: "Add",
 	RedisPushLeft: "Push left", RedisPushRight: "Push right", RedisPreviousPage: "Previous page",
 	RedisEditMessage:   "Apply this change to Redis %s key %q?",
@@ -146,7 +269,30 @@ var englishDatabase = DatabaseMessages{
 	CopyCell: "Copy cell", CellCopied: "Cell copied", CellCopyFailed: "Could not copy cell",
 	Total: "Total", RowsPerPage: "Rows per page", GoToPage: "Go to page",
 	SessionDetails: "Session details", TableStructure: "Table structure",
+	SessionClients: "Clients", ServerStatus: "Server status", AutoRefresh: "Auto refresh",
+	SessionLastRefreshFmt: "Last success: %s", SessionRefreshNever: "Not refreshed yet",
+	SessionReadOnlyHint: "Read-only view. Terminating sessions is not available.",
+	StructureFields:     "Fields", StructureIndexes: "Indexes", StructureDDL: "Create statement", StructureColumns: "Table columns",
+	ColumnName: "Field", ColumnType: "Type", ColumnNullable: "Null", ColumnKey: "Key", ColumnDefault: "Default", ColumnExtra: "Extra", ColumnComment: "Comment",
+	IndexName: "Index name", IndexUnique: "Unique", IndexColumns: "Columns", IndexType: "Type", IndexComment: "Comment", Yes: "Yes", No: "No",
 	SelectTableHint: "Select a table to browse its data and structure.",
+	Sort:            "Sort", Columns: "Columns", FilterQuick: "Quick filter", FilterColumns: "Column conditions",
+	Enabled: "Enabled", Value: "Value", FilterValuePlaceholder: "Filter value", Remove: "Remove",
+	AddSort: "Add sort", SortAscending: "Ascending", SortDescending: "Descending",
+	NumberRaw: "Original numbers", NumberGrouped: "Grouped numbers", DateRaw: "Original dates", DateISO8601: "ISO 8601 dates",
+	ResetView: "Reset view", Visible: "Visible", Frozen: "Frozen", MoveUp: "Move up", MoveDown: "Move down", AutoWidth: "Auto width",
+	ErrorFilterLimit: "At most 20 filter conditions are allowed.", ErrorFilterColumn: "Choose a field from the current result.",
+	ErrorFilterOperator: "Choose a supported filter operator.", ErrorFilterJoiner: "Conditions must be joined with AND or OR.",
+	ErrorFilterNumber: "Enter a finite number for this comparison.", ErrorSortLimit: "At most three sort fields are allowed.",
+	ErrorSortDuplicate: "Each sort field can be used only once.", ErrorViewHidden: "At least one column must remain visible.",
+	RedisMatch: "MATCH", RedisMatchPlaceholder: "e.g. user:*",
+	RedisKey: "Key", RedisNewKey: "New key", RedisKeyRequired: "Enter a valid Redis key.",
+	RedisAddTitle: "Add Redis string key", RedisAddMessage: "Create Redis string key %q? An existing key will not be overwritten.",
+	RedisRename: "Rename", RedisRenameMessage: "Rename Redis key %q to %q? The target key will not be overwritten.",
+	RedisTTL: "TTL", RedisTTLSeconds: "TTL in seconds (0 keeps the key)", RedisTTLHint: "Set a new expiry in seconds, or 0 to remove the current expiry.",
+	RedisTTLMessage: "Set Redis key %q TTL to %d seconds?", RedisInvalidTTL: "Enter a non-negative whole number of seconds.",
+	RedisInvalidCursor: "Enter a valid non-negative Redis cursor.", RedisKeyExists: "The Redis key already exists or no longer exists.", RedisCursor: "Cursor",
+	RedisScanHint: "SCAN is not a snapshot; results can contain duplicates or omit keys.", RedisScanTruncated: "Scan or key-tree limit reached. Narrow MATCH or jump to another cursor; the tree may be incomplete.",
 }
 
 var chineseDatabase = DatabaseMessages{
@@ -167,7 +313,14 @@ var chineseDatabase = DatabaseMessages{
 	Credential: "身份", Transport: "传输方式",
 	TLS: "使用 TLS", ServerName: "TLS 服务器名称",
 	ServerNamePlaceholder: "可选；默认使用地址中的主机名",
-	Save:                  "保存", Cancel: "取消",
+	ReadOnly:              "只读", ProductionProtection: "生产保护",
+	UnlockWrites: "临时解锁写入", LockWrites: "重新锁定", UnlockWriteTitle: "临时解锁写入？",
+	UnlockWriteMessage: "仅在当前数据库标签页内允许写入，直到计时结束。重新连接或关闭标签页后会重新锁定。",
+	UnlockOneMinute:    "1 分钟", UnlockFiveMinutes: "5 分钟", Unlock: "解锁", WriteUnlockedFmt: "写入已解锁 · %d 秒",
+	WriteBlocked:       "此连接为只读连接，请先在当前标签页临时解锁写入后再试。",
+	ErrorPermissionFmt: "数据库账号权限不足：%s", ErrorUnlockDuration: "请选择有效的解锁时长。",
+	ProductionProtectionTitle: "确认生产写入", ProductionProtectionMessage: "已启用生产保护，每次写入都需要重新确认。",
+	Save: "保存", Cancel: "取消",
 
 	ErrorName: "请输入名称。", ErrorNameTaken: "已存在同名的数据库连接。",
 	ErrorAddress: "请输入主机：端口格式的地址，端口范围为 1 到 65535。", ErrorLogin: "用户名或密码过长。",
@@ -194,8 +347,26 @@ var chineseDatabase = DatabaseMessages{
 	Favorites: "收藏", FavoriteAdd: "收藏查询", FavoriteRemove: "移除收藏查询",
 	FavoriteTitle: "收藏查询", FavoriteNamePlaceholder: "查询名称",
 	ErrorFavorite: "请输入查询名称和内容，并确保收藏数量未超过上限。",
-	Export:        "导出结果", ExportedFmt: "结果已导出到 %s", ExportFailedFmt: "无法导出结果：%s",
-	BrowseData: "浏览数据", ShowCreate: "显示建表语句", NextPage: "下一页",
+	QuerySave:     "保存查询", QueryLibrary: "查询资料", SavedQueries: "已保存查询",
+	LibraryTitle: "查询资料管理", LibraryHint: "仅限当前连接与数据库类型；管理操作不执行 SQL，也不新增历史。",
+	LibrarySearchPlaceholder: "搜索名称、SQL、文件夹或状态", HistoryTab: "历史记录", SavedTab: "已保存查询",
+	LoadQuery: "载入编辑器", CopyQuery: "复制", RenameQuery: "重命名 / 移动", DeleteQuery: "删除", ClearCurrentHistory: "清空当前历史",
+	RootFolder: "根目录", NewFolder: "新建文件夹", RenameFolder: "重命名文件夹", DeleteFolder: "删除文件夹",
+	FolderTitle: "查询文件夹", FolderNamePlaceholder: "文件夹名称", FolderDeleteMessage: "删除此文件夹？其中的已保存查询会移入根目录。", EmptyLibrary: "当前视图没有资料。", NoLibraryMatches: "当前搜索和文件夹下没有匹配资料。",
+	ErrorFolderName: "请输入不重复的文件夹名称。", ErrorFolderLimit: "已达到文件夹数量或本地存储上限。",
+	ErrorQueryTooLong: "SQL 超过 16 KiB 保存上限，未保存。", LoadQueryRunning: "请等待当前查询结束后再载入 SQL。",
+	QueryCopied: "已复制 SQL", QueryCopyFailed: "无法复制 SQL",
+	SQLSplitFailed: "SQL 存在未闭合的引号或注释，未执行任何语句。", SQLBatchProgressFmt: "语句 %d/%d",
+	SQLBatchPartial: "批次因失败停止，后续语句已跳过。", SQLBatchCanceled: "批次已取消，已完成的结果已保留。",
+	SQLStatePending: "待执行", SQLStateRunning: "执行中", SQLStateSucceeded: "成功", SQLStateFailed: "失败", SQLStateCanceled: "已取消", SQLStateSkipped: "已跳过",
+	SQLFormat: "格式化 SQL", SQLFormatDone: "SQL 已格式化，未执行。", SQLFormatFailed: "无法安全格式化 SQL，已保留原文。",
+	SQLFormatTooLong: "SQL 超过 64 KiB 格式化上限，未修改。", SQLCompletionHint: "补全只使用已加载的结构对象和固定 SQL 关键字，不发起隐藏查询。",
+	SQLCompletionEmpty: "当前上下文没有匹配的补全项。", SQLCompletionLimit: "补全结果最多显示 50 项。",
+	SQLCompletionKeyword: "关键字", SQLCompletionColumn: "列", SQLCompletionTable: "表", SQLCompletionDatabase: "数据库",
+	Export: "导出结果", ExportedFmt: "结果已导出到 %s", ExportFailedFmt: "无法导出结果：%s",
+	ExportTruncated: "结果包含已截断的单元格值，未导出。请缩小查询范围或提高客户端上限。", ExportSQLUnavailable: "SQL 导出需要 MySQL 连接和当前正在浏览的表。",
+	ExportCSVNullHint: "CSV 无法区分 NULL 与空字符串，二者均写为空字段。",
+	BrowseData:        "浏览数据", ShowCreate: "显示建表语句", NextPage: "下一页",
 	InspectKey: "查看键", KeyDetails: "键详情",
 	Keyspace: "Keyspace", ScanKeys: "扫描键", EmptyResult: "没有查询结果",
 	EditTitle: "编辑结果", EditHint: "修改会作用于所有显示值相同的行；重复行会一起更新或删除。",
@@ -203,8 +374,25 @@ var chineseDatabase = DatabaseMessages{
 	ErrorEditResult: "无法安全编辑所选结果行。", ErrorRedisTTL: "Redis 键的 TTL 无效或已过期。",
 	DeleteRow: "删除行", DeleteRowTitle: "删除匹配行？", DeleteRowMessage: "删除 %s 中所有显示值相同的行？",
 	DeleteKey: "删除键", DeleteKeyTitle: "删除 Redis 键？", DeleteKeyMessage: "删除 Redis 键 %q？",
-	Import: "导入 CSV/JSON", ImportTitle: "导入数据", ImportMessage: "向 %2$s 插入 %1$d 行？CSV 空字段和 JSON null 会写入 SQL NULL。",
+	Import: "导入 CSV/TSV/JSON/JSONL", ImportTitle: "导入数据", ImportMessage: "向 %2$s 插入 %1$d 行？CSV/TSV 空字段和 JSON/JSONL null 会写入 SQL NULL。",
 	ImportFailedFmt: "无法导入数据：%s", NullValue: "NULL",
+	ImportFileFmt: "文件：%s · %d 行 · %d 列", ImportMappingHint: "将每个源列映射到当前表已加载字段或跳过。CSV/TSV 空字段和 JSON/JSONL null 会写入 SQL NULL。",
+	ImportSkip: "跳过", ImportPreviewTitle: "预览 · 前 5 行", ImportNext: "下一步：确认写入",
+	ImportNoMapping: "至少将一个源列映射到表字段。", ImportDuplicateMapping: "每个表字段只能映射一次。",
+	ImportInvalidMapping: "请从当前表已加载的字段中选择目标列。", ImportStale: "表、字段或连接已变化，请重新选择文件并审阅导入。",
+	AddRow: "新增行", AddRowTitle: "新增行", AddRowHint: "留空字段将使用数据库默认值或自增值；选择 NULL 可显式写入 SQL NULL。",
+	AddRowMessage: "向 %s 插入这一行？",
+	DefaultOption: "默认值", ValueOption: "值", ErrorAddRow: "无法安全插入这一行。",
+	SelectAllRows: "选择本页全部行", SelectRow: "选择行", SelectedRowsFmt: "已选择 %d 行",
+	BatchSet: "批量修改", BatchSetTitle: "批量修改所选行", BatchSetHint: "将本页所选行的同一字段设为相同值或 NULL。",
+	BatchFindReplace: "查找 / 替换", BatchFindReplaceTitle: "替换所选行中的文本", BatchFindReplaceHint: "仅替换本页所选行中指定字段的文本。",
+	BatchColumn: "字段", BatchFind: "查找", BatchReplace: "替换为", BatchCaseSensitive: "区分大小写", BatchWholeCell: "整格匹配",
+	BatchNoSelection: "请至少选择本页的一行。", BatchTooMany: "单批最多处理 200 行。",
+	BatchNoMatch: "所选行中没有匹配的文本。", BatchNoChanges: "所选行的值没有变化。", BatchFindRequired: "请输入要查找的文本。",
+	BatchDeleteMessageFmt: "删除 %s 中所选的 %d 行？显示值相同的重复行会一起删除。", BatchSetMessageFmt: "将 %s 中所选 %d 行的 %s 设为 %s？",
+	BatchReplaceMessageFmt: "在 %s 的 %d 行所选行中，将 %s 中的 %q 替换为 %q？", BatchConflictWarning: "部分所选值也匹配未选中的行，这些匹配行也会受到影响。",
+	BatchPartialFmt: "%d 条语句成功，%d 条失败。", BatchDoneFmt: "已完成 %d 条语句。", BatchRowFmt: "第 %d 行",
+	CopyRow: "复制行", CopyResults: "复制结果", CopyInsert: "复制 INSERT", ResultCopied: "已复制结果", ResultCopyFailed: "无法复制结果",
 	RedisField: "字段", RedisMember: "成员", RedisScore: "分数", RedisAdd: "新增",
 	RedisPushLeft: "左侧入队", RedisPushRight: "右侧入队", RedisPreviousPage: "上一页",
 	RedisEditMessage:   "确认修改 Redis %s 键 %q？",
@@ -218,7 +406,30 @@ var chineseDatabase = DatabaseMessages{
 	CopyCell: "复制单元格", CellCopied: "已复制单元格", CellCopyFailed: "无法复制单元格",
 	Total: "总数", RowsPerPage: "每页行数", GoToPage: "跳转页码",
 	SessionDetails: "会话详情", TableStructure: "数据表结构",
+	SessionClients: "客户端", ServerStatus: "服务器状态", AutoRefresh: "自动刷新",
+	SessionLastRefreshFmt: "上次成功：%s", SessionRefreshNever: "尚未刷新",
+	SessionReadOnlyHint: "只读视图，不提供终止会话功能。",
+	StructureFields:     "字段", StructureIndexes: "索引", StructureDDL: "建表语句", StructureColumns: "表格列",
+	ColumnName: "字段", ColumnType: "类型", ColumnNullable: "允许 NULL", ColumnKey: "键", ColumnDefault: "默认值", ColumnExtra: "额外信息", ColumnComment: "注释",
+	IndexName: "索引名称", IndexUnique: "唯一", IndexColumns: "列", IndexType: "类型", IndexComment: "注释", Yes: "是", No: "否",
 	SelectTableHint: "选择数据表后可浏览数据和查看结构。",
+	Sort:            "排序", Columns: "列", FilterQuick: "快速筛选", FilterColumns: "逐列条件",
+	Enabled: "启用", Value: "值", FilterValuePlaceholder: "筛选值", Remove: "移除",
+	AddSort: "添加排序", SortAscending: "升序", SortDescending: "降序",
+	NumberRaw: "数字原值", NumberGrouped: "数字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
+	ResetView: "重置视角", Visible: "显示", Frozen: "冻结", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自适应宽度",
+	ErrorFilterLimit: "最多允许 20 条筛选条件。", ErrorFilterColumn: "请从当前结果中选择字段。",
+	ErrorFilterOperator: "请选择支持的筛选操作符。", ErrorFilterJoiner: "条件之间只能使用 AND 或 OR。",
+	ErrorFilterNumber: "数值比较请输入有限数字。", ErrorSortLimit: "最多允许三个排序字段。",
+	ErrorSortDuplicate: "每个排序字段只能使用一次。", ErrorViewHidden: "至少需要保留一列可见。",
+	RedisMatch: "MATCH", RedisMatchPlaceholder: "例如 user:*",
+	RedisKey: "键", RedisNewKey: "新键名", RedisKeyRequired: "请输入有效的 Redis 键。",
+	RedisAddTitle: "新增 Redis 字符串键", RedisAddMessage: "创建 Redis 字符串键 %q？不会覆盖已有键。",
+	RedisRename: "改名", RedisRenameMessage: "将 Redis 键 %q 改名为 %q？不会覆盖目标键。",
+	RedisTTL: "有效期", RedisTTLSeconds: "TTL 秒数（0 表示保留）", RedisTTLHint: "输入新的有效秒数，或输入 0 移除当前过期时间。",
+	RedisTTLMessage: "将 Redis 键 %q 的 TTL 设置为 %d 秒？", RedisInvalidTTL: "请输入非负整数秒数。",
+	RedisInvalidCursor: "请输入有效的非负 Redis 游标。", RedisKeyExists: "Redis 目标键已存在，或源键已不存在。", RedisCursor: "游标",
+	RedisScanHint: "SCAN 不是快照，结果可能重复或遗漏键。", RedisScanTruncated: "已达到扫描或键树上限。请缩小 MATCH 范围或跳转到其他游标；键树可能不完整。",
 }
 
 var traditionalDatabase = DatabaseMessages{
@@ -239,7 +450,14 @@ var traditionalDatabase = DatabaseMessages{
 	Credential: "身分", Transport: "傳輸方式",
 	TLS: "使用 TLS", ServerName: "TLS 伺服器名稱",
 	ServerNamePlaceholder: "選填；預設使用位址中的主機名稱",
-	Save:                  "儲存", Cancel: "取消",
+	ReadOnly:              "唯讀", ProductionProtection: "正式環境保護",
+	UnlockWrites: "暫時解鎖寫入", LockWrites: "重新鎖定", UnlockWriteTitle: "暫時解鎖寫入？",
+	UnlockWriteMessage: "僅在目前資料庫分頁內允許寫入，直到計時結束。重新連線或關閉分頁後會重新鎖定。",
+	UnlockOneMinute:    "1 分鐘", UnlockFiveMinutes: "5 分鐘", Unlock: "解鎖", WriteUnlockedFmt: "寫入已解鎖 · %d 秒",
+	WriteBlocked:       "此連線為唯讀連線，請先在目前分頁暫時解鎖寫入後再試。",
+	ErrorPermissionFmt: "資料庫帳號權限不足：%s", ErrorUnlockDuration: "請選擇有效的解鎖時長。",
+	ProductionProtectionTitle: "確認正式環境寫入", ProductionProtectionMessage: "已啟用正式環境保護，每次寫入都需要重新確認。",
+	Save: "儲存", Cancel: "取消",
 
 	ErrorName: "請輸入名稱。", ErrorNameTaken: "已存在同名的資料庫連線。",
 	ErrorAddress: "請輸入主機：連接埠格式的位址，連接埠範圍為 1 到 65535。", ErrorLogin: "使用者名稱或密碼過長。",
@@ -266,8 +484,26 @@ var traditionalDatabase = DatabaseMessages{
 	Favorites: "收藏", FavoriteAdd: "收藏查詢", FavoriteRemove: "移除收藏查詢",
 	FavoriteTitle: "收藏查詢", FavoriteNamePlaceholder: "查詢名稱",
 	ErrorFavorite: "請輸入查詢名稱和內容，並確保收藏數量未超過上限。",
-	Export:        "匯出結果", ExportedFmt: "結果已匯出到 %s", ExportFailedFmt: "無法匯出結果：%s",
-	BrowseData: "瀏覽資料", ShowCreate: "顯示建表語句", NextPage: "下一頁",
+	QuerySave:     "儲存查詢", QueryLibrary: "查詢資料", SavedQueries: "已儲存查詢",
+	LibraryTitle: "查詢資料管理", LibraryHint: "僅限目前連線與資料庫類型；管理操作不執行 SQL，也不新增歷史。",
+	LibrarySearchPlaceholder: "搜尋名稱、SQL、資料夾或狀態", HistoryTab: "歷史記錄", SavedTab: "已儲存查詢",
+	LoadQuery: "載入編輯器", CopyQuery: "複製", RenameQuery: "重新命名 / 移動", DeleteQuery: "刪除", ClearCurrentHistory: "清空目前歷史",
+	RootFolder: "根目錄", NewFolder: "新增資料夾", RenameFolder: "重新命名資料夾", DeleteFolder: "刪除資料夾",
+	FolderTitle: "查詢資料夾", FolderNamePlaceholder: "資料夾名稱", FolderDeleteMessage: "刪除此資料夾？其中的已儲存查詢會移入根目錄。", EmptyLibrary: "目前檢視沒有資料。", NoLibraryMatches: "目前搜尋和資料夾下沒有符合資料。",
+	ErrorFolderName: "請輸入不重複的資料夾名稱。", ErrorFolderLimit: "已達到資料夾數量或本機儲存上限。",
+	ErrorQueryTooLong: "SQL 超過 16 KiB 儲存上限，未儲存。", LoadQueryRunning: "請等待目前查詢結束後再載入 SQL。",
+	QueryCopied: "已複製 SQL", QueryCopyFailed: "無法複製 SQL",
+	SQLSplitFailed: "SQL 存在未閉合的引號或註解，未執行任何陳述式。", SQLBatchProgressFmt: "陳述式 %d/%d",
+	SQLBatchPartial: "批次因失敗停止，後續陳述式已略過。", SQLBatchCanceled: "批次已取消，已完成的結果已保留。",
+	SQLStatePending: "待執行", SQLStateRunning: "執行中", SQLStateSucceeded: "成功", SQLStateFailed: "失敗", SQLStateCanceled: "已取消", SQLStateSkipped: "已略過",
+	SQLFormat: "格式化 SQL", SQLFormatDone: "SQL 已格式化，未執行。", SQLFormatFailed: "無法安全格式化 SQL，已保留原文。",
+	SQLFormatTooLong: "SQL 超過 64 KiB 格式化上限，未修改。", SQLCompletionHint: "補全只使用已載入的結構物件和固定 SQL 關鍵字，不發起隱藏查詢。",
+	SQLCompletionEmpty: "目前內容沒有符合的補全項。", SQLCompletionLimit: "補全結果最多顯示 50 項。",
+	SQLCompletionKeyword: "關鍵字", SQLCompletionColumn: "欄", SQLCompletionTable: "表", SQLCompletionDatabase: "資料庫",
+	Export: "匯出結果", ExportedFmt: "結果已匯出到 %s", ExportFailedFmt: "無法匯出結果：%s",
+	ExportTruncated: "結果包含已截斷的儲存格值，未匯出。請縮小查詢範圍或提高用戶端上限。", ExportSQLUnavailable: "SQL 匯出需要 MySQL 連線和目前正在瀏覽的表。",
+	ExportCSVNullHint: "CSV 無法區分 NULL 與空字串，二者均寫為空欄位。",
+	BrowseData:        "瀏覽資料", ShowCreate: "顯示建表語句", NextPage: "下一頁",
 	InspectKey: "查看鍵", KeyDetails: "鍵詳情",
 	Keyspace: "Keyspace", ScanKeys: "掃描鍵值", EmptyResult: "沒有查詢結果",
 	EditTitle: "編輯結果", EditHint: "修改會作用於所有顯示值相同的列；重複列會一起更新或刪除。",
@@ -275,8 +511,25 @@ var traditionalDatabase = DatabaseMessages{
 	ErrorEditResult: "無法安全編輯所選結果列。", ErrorRedisTTL: "Redis 鍵的 TTL 無效或已過期。",
 	DeleteRow: "刪除列", DeleteRowTitle: "刪除符合列？", DeleteRowMessage: "刪除 %s 中所有顯示值相同的列？",
 	DeleteKey: "刪除鍵", DeleteKeyTitle: "刪除 Redis 鍵？", DeleteKeyMessage: "刪除 Redis 鍵 %q？",
-	Import: "匯入 CSV/JSON", ImportTitle: "匯入資料", ImportMessage: "向 %2$s 插入 %1$d 列？CSV 空欄位和 JSON null 會寫入 SQL NULL。",
+	Import: "匯入 CSV/TSV/JSON/JSONL", ImportTitle: "匯入資料", ImportMessage: "向 %2$s 插入 %1$d 列？CSV/TSV 空欄位和 JSON/JSONL null 會寫入 SQL NULL。",
 	ImportFailedFmt: "無法匯入資料：%s", NullValue: "NULL",
+	ImportFileFmt: "檔案：%s · %d 列 · %d 欄", ImportMappingHint: "將每個來源欄對應到目前資料表已載入欄位或略過。CSV/TSV 空欄位和 JSON/JSONL null 會寫入 SQL NULL。",
+	ImportSkip: "略過", ImportPreviewTitle: "預覽 · 前 5 列", ImportNext: "下一步：確認寫入",
+	ImportNoMapping: "至少將一個來源欄對應到資料表欄位。", ImportDuplicateMapping: "每個資料表欄位只能對應一次。",
+	ImportInvalidMapping: "請從目前資料表已載入的欄位中選擇目標欄位。", ImportStale: "資料表、欄位或連線已變更，請重新選擇檔案並審閱匯入。",
+	AddRow: "新增列", AddRowTitle: "新增列", AddRowHint: "留空欄位將使用資料庫預設值或自動遞增值；選擇 NULL 可明確寫入 SQL NULL。",
+	AddRowMessage: "向 %s 插入這一列？",
+	DefaultOption: "預設值", ValueOption: "值", ErrorAddRow: "無法安全插入這一列。",
+	SelectAllRows: "選取本頁全部列", SelectRow: "選取列", SelectedRowsFmt: "已選取 %d 列",
+	BatchSet: "批次修改", BatchSetTitle: "批次修改所選列", BatchSetHint: "將本頁所選列的同一欄位設為相同值或 NULL。",
+	BatchFindReplace: "尋找 / 取代", BatchFindReplaceTitle: "取代所選列中的文字", BatchFindReplaceHint: "僅取代本頁所選列中指定欄位的文字。",
+	BatchColumn: "欄位", BatchFind: "尋找", BatchReplace: "取代為", BatchCaseSensitive: "區分大小寫", BatchWholeCell: "全格符合",
+	BatchNoSelection: "請至少選取本頁的一列。", BatchTooMany: "單批最多處理 200 列。",
+	BatchNoMatch: "所選列中沒有符合的文字。", BatchNoChanges: "所選列的值沒有變化。", BatchFindRequired: "請輸入要尋找的文字。",
+	BatchDeleteMessageFmt: "刪除 %s 中所選的 %d 列？顯示值相同的重複列會一起刪除。", BatchSetMessageFmt: "將 %s 中所選 %d 列的 %s 設為 %s？",
+	BatchReplaceMessageFmt: "在 %s 的 %d 列所選列中，將 %s 中的 %q 取代為 %q？", BatchConflictWarning: "部分所選值也符合未選取的列，這些符合列也會受到影響。",
+	BatchPartialFmt: "%d 條陳述式成功，%d 條失敗。", BatchDoneFmt: "已完成 %d 條陳述式。", BatchRowFmt: "第 %d 列",
+	CopyRow: "複製列", CopyResults: "複製結果", CopyInsert: "複製 INSERT", ResultCopied: "已複製結果", ResultCopyFailed: "無法複製結果",
 	RedisField: "欄位", RedisMember: "成員", RedisScore: "分數", RedisAdd: "新增",
 	RedisPushLeft: "左側入隊", RedisPushRight: "右側入隊", RedisPreviousPage: "上一頁",
 	RedisEditMessage:   "確認修改 Redis %s 鍵 %q？",
@@ -287,7 +540,31 @@ var traditionalDatabase = DatabaseMessages{
 	SearchObjects: "資料庫物件", SearchPlaceholder: "篩選資料庫與資料表",
 	Refresh: "重新整理", Filter: "篩選", FilterPlaceholder: "篩選所有欄位",
 	Apply: "套用", Reset: "重設", CellPreview: "儲存格預覽",
+	CopyCell: "複製儲存格", CellCopied: "已複製儲存格", CellCopyFailed: "無法複製儲存格",
 	Total: "總數", RowsPerPage: "每頁列數", GoToPage: "跳轉頁碼",
 	SessionDetails: "工作階段詳細資料", TableStructure: "資料表結構",
+	SessionClients: "用戶端", ServerStatus: "伺服器狀態", AutoRefresh: "自動重新整理",
+	SessionLastRefreshFmt: "上次成功：%s", SessionRefreshNever: "尚未重新整理",
+	SessionReadOnlyHint: "唯讀檢視，不提供終止工作階段功能。",
+	StructureFields:     "欄位", StructureIndexes: "索引", StructureDDL: "建表語句", StructureColumns: "表格欄位",
+	ColumnName: "欄位", ColumnType: "類型", ColumnNullable: "允許 NULL", ColumnKey: "鍵", ColumnDefault: "預設值", ColumnExtra: "額外資訊", ColumnComment: "註解",
+	IndexName: "索引名稱", IndexUnique: "唯一", IndexColumns: "欄位", IndexType: "類型", IndexComment: "註解", Yes: "是", No: "否",
 	SelectTableHint: "選擇資料表後即可瀏覽資料與查看結構。",
+	Sort:            "排序", Columns: "欄", FilterQuick: "快速篩選", FilterColumns: "逐欄條件",
+	Enabled: "啟用", Value: "值", FilterValuePlaceholder: "篩選值", Remove: "移除",
+	AddSort: "新增排序", SortAscending: "升冪", SortDescending: "降冪",
+	NumberRaw: "數字原值", NumberGrouped: "數字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
+	ResetView: "重設視角", Visible: "顯示", Frozen: "凍結", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自動調整欄寬",
+	ErrorFilterLimit: "最多允許 20 條篩選條件。", ErrorFilterColumn: "請從目前結果中選擇欄位。",
+	ErrorFilterOperator: "請選擇支援的篩選運算子。", ErrorFilterJoiner: "條件之間只能使用 AND 或 OR。",
+	ErrorFilterNumber: "數值比較請輸入有限數字。", ErrorSortLimit: "最多允許三個排序欄位。",
+	ErrorSortDuplicate: "每個排序欄位只能使用一次。", ErrorViewHidden: "至少需要保留一欄可見。",
+	RedisMatch: "MATCH", RedisMatchPlaceholder: "例如 user:*",
+	RedisKey: "鍵", RedisNewKey: "新鍵名", RedisKeyRequired: "請輸入有效的 Redis 鍵。",
+	RedisAddTitle: "新增 Redis 字串鍵", RedisAddMessage: "建立 Redis 字串鍵 %q？不會覆寫已有鍵。",
+	RedisRename: "重新命名", RedisRenameMessage: "將 Redis 鍵 %q 改名為 %q？不會覆寫目標鍵。",
+	RedisTTL: "有效期限", RedisTTLSeconds: "TTL 秒數（0 表示保留）", RedisTTLHint: "輸入新的有效秒數，或輸入 0 移除目前過期時間。",
+	RedisTTLMessage: "將 Redis 鍵 %q 的 TTL 設為 %d 秒？", RedisInvalidTTL: "請輸入非負整數秒數。",
+	RedisInvalidCursor: "請輸入有效的非負 Redis 游標。", RedisKeyExists: "Redis 目標鍵已存在，或來源鍵已不存在。", RedisCursor: "游標",
+	RedisScanHint: "SCAN 不是快照，結果可能重複或遺漏鍵。", RedisScanTruncated: "已達到掃描或鍵樹上限。請縮小 MATCH 範圍或跳至其他游標；鍵樹可能不完整。",
 }

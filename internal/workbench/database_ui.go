@@ -62,6 +62,9 @@ func (state *State) declareDatabaseRows(c ui.C) {
 							if profile.HostID != "" {
 								detail += " · SSH"
 							}
+							if security := databaseSecuritySummary(profile.ReadOnly, profile.ProductionProtection, m); security != "" {
+								detail += " · " + security
+							}
 							ui.Text(c, detail).FontSize(c.Theme().Metrics.FontSizeS).Color(state.pal.muted).Ellipsis()
 						})
 						ui.Button(c, m.Open).Small().Icon(lucideIcons[iconPlay]).Hit(hitDatabaseOpenList.At(index), m.Open)
@@ -128,6 +131,14 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
 					ui.Text(c, m.TLS).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
 					ui.Switch(c, &form.tls, "").Label(m.TLS)
+				})
+				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
+					ui.Text(c, m.ReadOnly).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
+					ui.Switch(c, &form.readOnly, "").Label(m.ReadOnly).Hit(hitDatabaseReadOnly, m.ReadOnly)
+				})
+				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
+					ui.Text(c, m.ProductionProtection).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
+					ui.Switch(c, &form.productionProtection, "").Label(m.ProductionProtection).Hit(hitDatabaseProduction, m.ProductionProtection)
 				})
 				state.databaseProfileField(c, hitDatabaseServerName, &form.serverField, m.ServerName, m.ServerNamePlaceholder, false, form.tls)
 				if form.dialogError != "" {

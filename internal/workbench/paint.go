@@ -637,8 +637,8 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 	// lie over the panel, and the wheel there is the dialog's, not the panel's
 	// to swallow.
 	if state.modal != modalNone {
-		if state.modal == modalProxyBatchAssociate {
-			// The jump picker's open list and the candidates are the page's.
+		if state.modal == modalProxyBatchAssociate || state.modal == modalDatabaseProfile {
+			// The jump picker's open list and the connection form are the page's.
 			result := state.windowPage().RouteWheel(event)
 			result.Handled = true
 			return result

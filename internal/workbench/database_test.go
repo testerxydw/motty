@@ -529,12 +529,18 @@ func TestDatabaseWindowClosesClientWhenSSHDisconnects(t *testing.T) {
 		status.Phase = sshconn.PhaseClosed
 		status.Err = sshconn.ErrDisconnected
 	})
-	w := &databaseWindow{owner: state, client: client, connection: connection, ctx: context.Background()}
+	w := &databaseWindow{
+		owner: state, client: client, connection: connection, ctx: context.Background(),
+		profile: databaseProfile{ReadOnly: true}, readOnlyUntil: time.Now().Add(time.Minute), unlockDialog: true,
+	}
 	w.session.phase = sshconn.PhaseConnected
 	w.running = true
 	w.pumpConnection()
 	if !client.closed || w.client != nil || w.running || w.connectError == "" {
 		t.Fatalf("disconnect left an active query window: %+v", w)
+	}
+	if !w.readOnlyUntil.IsZero() || w.unlockDialog {
+		t.Fatal("SSH disconnect retained a temporary write unlock")
 	}
 }
 

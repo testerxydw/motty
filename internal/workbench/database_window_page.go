@@ -80,9 +80,13 @@ func (w *databaseWindow) declareToolbar(c ui.C) {
 		if w.exportFormat == "" {
 			w.exportFormat = "csv"
 		}
-		ui.Choice(c, &w.exportFormat, []string{"csv", "json"}, strings.ToUpper).Width(76).FillHeight().Disabled(w.running)
+		formats := []string{"csv", "json", "jsonl"}
+		if w.profile.Kind == dbclient.MySQL {
+			formats = append(formats, "sql")
+		}
+		ui.Choice(c, &w.exportFormat, formats, strings.ToUpper).Width(92).FillHeight().Disabled(w.running)
 		if ui.Button(c, m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).IconOnly().Hit(hitDatabaseWindowExport, m.Export).
-			Disabled(w.running || len(w.result.Rows) == 0).Clicked() {
+			Disabled(w.running || len(w.result.Columns) == 0 || len(w.result.Rows) == 0).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowExport) })
 		}
 	})
@@ -90,10 +94,29 @@ func (w *databaseWindow) declareToolbar(c ui.C) {
 
 func (w *databaseWindow) declareQuery(c ui.C) {
 	m := w.owner.messages.Database
+	if c.Canvas().Focused() == hitDatabaseWindowQuery {
+		w.updateSQLCompletion(false)
+	} else {
+		w.closeSQLCompletion()
+	}
 	ui.Column(c).Shrink(0).Gap(6).MarginSides(0, 0, 0, 10).Children(func() {
-		ui.Text(c, m.Query).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+		ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, m.Query).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1)
+			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.SQLFormat).Small().Ghost().Hit(hitDatabaseWindowSQLFormat, m.SQLFormat).
+				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowSQLFormat) })
+			}
+			if ui.Button(c, m.QuerySave).Small().Ghost().Icon(lucideIcons[iconStar]).Hit(hitDatabaseWindowQuerySave, m.QuerySave).
+				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowQuerySave) })
+			}
+			if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
+			}
+		})
 		w.queryField.Disabled = w.client == nil || w.running
-		ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Height(150).FillWidth().Shrink(0)
+		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Height(150).FillWidth().Shrink(0)
+		w.declareSQLCompletion(c, queryBox)
 		ui.Row(c).Height(34).Gap(8).Items(ui.Center).Children(func() {
 			history := w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind)
 			if len(history) > 0 {
@@ -146,15 +169,6 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 			} else {
 				ui.Text(c, m.Favorites).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Width(100).Shrink(1)
 			}
-			_, favoriteSelected := w.selectedFavorite()
-			if ui.Button(c, m.FavoriteAdd).Small().Ghost().Icon(lucideIcons[iconStar]).IconOnly().Hit(hitDatabaseWindowFavorite, m.FavoriteAdd).
-				Disabled(w.client == nil || w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowFavorite) })
-			}
-			if ui.Button(c, m.FavoriteRemove).Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Hit(hitDatabaseWindowFavDelete, m.FavoriteRemove).
-				Disabled(!favoriteSelected || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowFavDelete) })
-			}
 			ui.Spacer(c)
 			if w.running {
 				if ui.Button(c, m.CancelRun).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowCancel, m.CancelRun).Clicked() {
@@ -164,6 +178,9 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 				c.After(func() { w.act(hitDatabaseWindowRun) })
 			}
 		})
+		if w.sqlAssistNotice != "" {
+			ui.Text(c, w.sqlAssistNotice).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Ellipsis()
+		}
 	})
 }
 
@@ -186,6 +203,9 @@ func (w *databaseWindow) declareResult(c ui.C) {
 				status, tint = fmt.Sprintf(m.AffectedFmt, w.result.Affected), pal.success
 			}
 			ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
+			if batchStatus, ok := w.sqlBatchStatus(m); ok {
+				ui.Text(c, batchStatus).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Ellipsis()
+			}
 			if w.result.Truncated {
 				ui.Text(c, m.Truncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Ellipsis()
 			}
@@ -197,6 +217,7 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			}
 		})
 		ui.Divider(c).Background(pal.line)
+		w.declareSQLBatchResults(c)
 		if len(w.resultColumns) == 0 {
 			message := m.EmptyResult
 			if w.connectError != "" {
@@ -228,16 +249,23 @@ func (w *databaseWindow) declareResult(c ui.C) {
 
 func (w *databaseWindow) declareFavoriteDialog(c ui.C) {
 	m := w.owner.messages.Database
+	title := m.FavoriteTitle
+	if w.favoriteEditing != "" {
+		title = m.RenameQuery
+	}
 	dialog := ui.Dialog(c, ui.DialogSpec{
-		Title: m.FavoriteTitle, Width: 460, Layer: dialogLayer, Scope: dialogScope,
-		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowFavTitle,
+		Title: title, Width: 560, Height: 430, Layer: dialogLayer, Scope: dialogScope,
+		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowQueryFormName,
 	})
 	dialog.Body(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			ui.Text(c, m.FavoriteNamePlaceholder).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			w.favoriteField.Secure = false
 			w.favoriteField.Disabled = false
-			ui.TextField(c, &w.favoriteField, m.FavoriteNamePlaceholder, m.FavoriteNamePlaceholder, ui.WithID(hitDatabaseWindowFavTitle)).FillWidth()
+			ui.TextField(c, &w.favoriteField, m.FavoriteNamePlaceholder, m.FavoriteNamePlaceholder, ui.WithID(hitDatabaseWindowQueryFormName)).FillWidth()
+			ui.Select(c, &w.favoriteFolderChoice, w.databaseLibraryFolderChoices(), w.databaseLibraryFolderLabel).FillWidth().Height(32)
+			w.favoriteStatementField.Disabled = false
+			ui.TextArea(c, &w.favoriteStatementField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQueryFormSQL)).Height(170).FillWidth().Shrink(0)
 			if w.favoriteError != "" {
 				w.owner.problemLineC(c, w.favoriteError)
 			}
@@ -247,8 +275,8 @@ func (w *databaseWindow) declareFavoriteDialog(c ui.C) {
 		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Save, components.ButtonDefault, false).Hit(hitDatabaseWindowFavSave, m.Save).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowFavSave) })
+		if dialogButton(c, m.Save, components.ButtonDefault, false).Hit(hitDatabaseWindowQueryFormSave, m.Save).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowQueryFormSave) })
 		}
 	})
 	if dialog.Dismissed() {
@@ -259,6 +287,9 @@ func (w *databaseWindow) declareFavoriteDialog(c ui.C) {
 func (w *databaseWindow) declareDestructiveDialog(c ui.C) {
 	m := w.owner.messages.Database
 	title, message := m.DestructiveTitle, m.DestructiveMessage
+	if w.confirmTitle != "" {
+		title, message = w.confirmTitle, w.confirmMessage
+	}
 	if w.pendingWrite != nil {
 		title, message = w.pendingWrite.title, w.pendingWrite.message
 	}
@@ -269,9 +300,26 @@ func (w *databaseWindow) declareDestructiveDialog(c ui.C) {
 	dialog.Body(func() {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
 			ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
-			ui.Container(c).FillWidth().MaxHeight(120).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+			previewHeight := float32(120)
+			if w.pendingWrite != nil && w.pendingWrite.batch != nil && len(w.pendingWrite.batch.changes) > 0 {
+				previewHeight = 200
+			}
+			ui.Container(c).FillWidth().MaxHeight(previewHeight).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
 				ui.Scroll(c).Fill().Children(func() {
-					ui.Paragraph(c, w.pendingQuery, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18).Pad(10)
+					if w.pendingWrite != nil && w.pendingWrite.batch != nil && len(w.pendingWrite.batch.changes) > 0 {
+						ui.Column(c).FillWidth().Gap(6).Pad(10).Children(func() {
+							for _, change := range w.pendingWrite.batch.changes {
+								before := databaseBatchValuesText(change.before, m.NullValue)
+								after := m.DeleteRow
+								if !change.deleted {
+									after = databaseBatchValuesText(change.after, m.NullValue)
+								}
+								ui.Paragraph(c, fmt.Sprintf("%s: %s → %s", fmt.Sprintf(m.BatchRowFmt, change.row+1), before, after), 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
+							}
+						})
+					} else {
+						ui.Paragraph(c, w.pendingQuery, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18).Pad(10)
+					}
 				})
 			})
 		})

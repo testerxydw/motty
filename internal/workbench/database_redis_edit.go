@@ -352,7 +352,7 @@ func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor str
 			}
 			w.running, w.commandCancel, editor.loading = false, nil, false
 			if err != nil {
-				editor.error = err.Error()
+				editor.error = w.databaseErrorText(err)
 			} else {
 				editor.pageCursor = cursor
 				editor.apply(data)
@@ -561,7 +561,7 @@ func (w *databaseWindow) submitRedisEditor(action databaseRedisEditAction) {
 
 func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 	editor := w.redisEditor
-	if editor == nil || w.client == nil {
+	if editor == nil || w.client == nil || w.rejectReadOnlyWrite() {
 		return
 	}
 	client, generation := w.client, w.generation
@@ -596,21 +596,22 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 			w.running, w.commandCancel, editor.loading = false, nil, false
 			w.elapsed = time.Since(started)
 			if writeErr != nil {
-				w.resultError, editor.error = writeErr.Error(), writeErr.Error()
+				message := w.databaseErrorText(writeErr)
+				w.resultError, editor.error = message, message
 				w.invalidate()
 				return
 			}
 			w.result, w.resultColumns = inspection, append([]string(nil), inspection.Columns...)
 			w.resultError = ""
 			if inspectionErr != nil {
-				w.resultError = inspectionErr.Error()
+				w.resultError = w.databaseErrorText(inspectionErr)
 			}
 			if detailErr != nil {
 				if strings.EqualFold(databaseResultCell(inspection, 0, 1), "none") {
 					w.result.Notice = w.owner.messages.Database.RedisKeyGone
 					w.redisEditor, w.editDialog = nil, false
 				} else {
-					editor.error = detailErr.Error()
+					editor.error = w.databaseErrorText(detailErr)
 				}
 			} else {
 				editor.apply(detail)

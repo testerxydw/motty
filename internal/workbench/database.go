@@ -21,29 +21,33 @@ const (
 )
 
 type databaseProfile struct {
-	ID           string
-	Name         string
-	Kind         dbclient.Kind
-	Address      string
-	Database     string
-	Username     string
-	CredentialID string
-	HostID       string
-	TLS          bool
-	ServerName   string
+	ID                   string
+	Name                 string
+	Kind                 dbclient.Kind
+	Address              string
+	Database             string
+	Username             string
+	CredentialID         string
+	HostID               string
+	TLS                  bool
+	ServerName           string
+	ReadOnly             bool
+	ProductionProtection bool
 }
 
 type savedDatabaseProfile struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Kind         string `json:"kind"`
-	Address      string `json:"address"`
-	Database     string `json:"database,omitempty"`
-	Username     string `json:"username,omitempty"`
-	CredentialID string `json:"credential_id,omitempty"`
-	HostID       string `json:"host_id,omitempty"`
-	TLS          bool   `json:"tls,omitempty"`
-	ServerName   string `json:"server_name,omitempty"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Kind                 string `json:"kind"`
+	Address              string `json:"address"`
+	Database             string `json:"database,omitempty"`
+	Username             string `json:"username,omitempty"`
+	CredentialID         string `json:"credential_id,omitempty"`
+	HostID               string `json:"host_id,omitempty"`
+	TLS                  bool   `json:"tls,omitempty"`
+	ServerName           string `json:"server_name,omitempty"`
+	ReadOnly             bool   `json:"read_only,omitempty"`
+	ProductionProtection bool   `json:"production_protection,omitempty"`
 }
 
 func databaseSecretName(id string) string { return "database:" + id + ":password" }
@@ -75,6 +79,7 @@ func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {
 			ID: entry.ID, Name: entry.Name, Kind: string(entry.Kind), Address: entry.Address,
 			Database: entry.Database, Username: entry.Username, CredentialID: entry.CredentialID,
 			HostID: entry.HostID, TLS: entry.TLS, ServerName: entry.ServerName,
+			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
 		})
 	}
 	return saved
@@ -102,6 +107,7 @@ func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
 			ID: entry.ID, Name: name, Kind: kind, Address: address, Database: strings.TrimSpace(entry.Database),
 			Username: strings.TrimSpace(entry.Username), CredentialID: entry.CredentialID, HostID: entry.HostID,
 			TLS: entry.TLS, ServerName: strings.TrimSpace(entry.ServerName),
+			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
 		})
 	}
 	return profiles
@@ -126,6 +132,7 @@ func (state *State) restoreDatabaseProfiles(saved savedState) {
 		}
 	}
 	state.databaseProfiles = profiles
+	state.restoreDatabaseColumnViews(saved.DatabaseColumnViews)
 	state.databaseLibrary.selected = ""
 }
 
@@ -145,6 +152,8 @@ var (
 	hitDatabaseUsername     = tree.ID(databaseHits, "username")
 	hitDatabasePassword     = tree.ID(databaseHits, "password")
 	hitDatabaseServerName   = tree.ID(databaseHits, "server-name")
+	hitDatabaseReadOnly     = tree.ID(databaseHits, "read-only")
+	hitDatabaseProduction   = tree.ID(databaseHits, "production-protection")
 	hitDatabaseDeleteAccept = tree.ID(databaseHits, "delete-accept")
 )
 
@@ -162,6 +171,8 @@ type databaseProfileForm struct {
 	kindChoice, hostChoice         string
 	credentialChoice               string
 	tls                            bool
+	readOnly                       bool
+	productionProtection           bool
 	passwordShown                  bool
 	dialogError                    string
 	nameField, addressField        ui.Field
@@ -174,6 +185,7 @@ func (state *State) openDatabaseProfileDialog(id string) {
 	*form = databaseProfileForm{open: true, editing: id, kind: dbclient.MySQL}
 	if profile, ok := state.databaseProfileByID(id); ok {
 		form.kind, form.tls = profile.Kind, profile.TLS
+		form.readOnly, form.productionProtection = profile.ReadOnly, profile.ProductionProtection
 		form.name.Insert(profile.Name)
 		form.address.Insert(profile.Address)
 		form.database.Insert(profile.Database)
@@ -318,6 +330,7 @@ func (state *State) databaseProfileFromForm() (databaseProfile, bool) {
 		ID: form.editing, Kind: kind, Address: address, Database: database, Username: username,
 		CredentialID: state.databaseCredentialID(form.credentialChoice), HostID: state.databaseHostID(form.hostChoice),
 		TLS: form.tls, ServerName: serverName,
+		ReadOnly: form.readOnly, ProductionProtection: form.productionProtection,
 	}, true
 }
 
@@ -404,6 +417,8 @@ func (state *State) deleteDatabaseProfile(id string) {
 	}
 	state.databaseProfiles = slices.Delete(state.databaseProfiles, index, index+1)
 	state.databaseFavorites = slices.DeleteFunc(state.databaseFavorites, func(entry databaseFavorite) bool { return entry.ProfileID == id })
+	state.databaseFolders = slices.DeleteFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ProfileID == id })
+	state.databaseColumnViews = slices.DeleteFunc(state.databaseColumnViews, func(entry savedDatabaseColumnView) bool { return entry.ProfileID == id })
 	state.closeDatabaseWindowsForProfile(id)
 	state.databaseDelete = ""
 	state.closeModal()

@@ -10,7 +10,12 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		want      bool
 	}{
 		{"select", MySQL, "SELECT * FROM users", false},
+		{"show", MySQL, "SHOW TABLES FROM app", false},
+		{"explain", MySQL, "EXPLAIN SELECT * FROM users", false},
 		{"insert", MySQL, "INSERT INTO users VALUES (1)", true},
+		{"update", MySQL, "UPDATE users SET name = 'Ada'", true},
+		{"delete", MySQL, "DELETE FROM users WHERE id = 1", true},
+		{"ddl", MySQL, "ALTER TABLE users ADD COLUMN note TEXT", true},
 		{"commented delete", MySQL, "/* note */ DELETE FROM users", true},
 		{"second statement", MySQL, "SELECT 1; DROP TABLE users", true},
 		{"literal write word", MySQL, "SELECT 'DELETE FROM users'", false},
@@ -22,8 +27,17 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		{"shutdown", MySQL, "SHUTDOWN", true},
 		{"kill", MySQL, "KILL CONNECTION 12", true},
 		{"purge logs", MySQL, "PURGE BINARY LOGS BEFORE '2026-01-01'", true},
+		{"second statement shutdown", MySQL, "SELECT 1; SHUTDOWN", true},
+		{"second statement kill", MySQL, "SELECT 1; KILL CONNECTION 12", true},
+		{"second statement purge", MySQL, "SELECT 1; PURGE BINARY LOGS BEFORE '2026-01-01'", true},
+		{"select into variable", MySQL, "SELECT 1 INTO @value", true},
+		{"literal into word", MySQL, "SELECT ' INTO '", false},
 		{"unknown mysql", MySQL, "MYSTERY users", true},
 		{"redis read", Redis, "GET user:1", false},
+		{"redis empty key", Redis, `GET ""`, false},
+		{"redis multi read", Redis, "MGET a b", false},
+		{"redis scan", Redis, "SCAN 0 MATCH user:* COUNT 20", false},
+		{"redis hash scan", Redis, "HSCAN user:1 0 COUNT 20", false},
 		{"quoted redis read", Redis, `GET "user:1"`, false},
 		{"redis write", Redis, `SET "user:1" "value"`, true},
 		{"redis script", Redis, "EVAL \"return 1\" 0", true},
@@ -42,6 +56,9 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		{"mysql ambiguous quote outfile", MySQL, `SELECT 'x\', 'y\', 'z' INTO OUTFILE '/tmp/x'`, true},
 		{"mysql unambiguous backslash", MySQL, `SELECT 'C:\tmp'`, false},
 		{"mysql executable comment", MySQL, "SELECT 1 /*! INTO OUTFILE '/tmp/users' */", true},
+		{"mysql dollar literal", MySQL, "SELECT $$DELETE FROM users$$", false},
+		{"mysql write after dollar literal", MySQL, "SELECT $$/* comment */$$; DELETE FROM users", true},
+		{"mysql unterminated dollar literal", MySQL, "SELECT $$DELETE FROM users", true},
 		{"mysql unterminated comment", MySQL, "SELECT 1 /* DROP TABLE users", true},
 		{"mysql hash comment eof", MySQL, "# DROP TABLE users", true},
 		{"mysql dash comment eof", MySQL, "-- DROP TABLE users", true},
@@ -51,6 +68,9 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if got := StatementNeedsConfirmation(test.kind, test.statement); got != test.want {
 				t.Fatalf("StatementNeedsConfirmation(%q) = %v, want %v", test.statement, got, test.want)
+			}
+			if got := StatementMayWrite(test.kind, test.statement); got != test.want {
+				t.Fatalf("StatementMayWrite(%q) = %v, want %v", test.statement, got, test.want)
 			}
 		})
 	}

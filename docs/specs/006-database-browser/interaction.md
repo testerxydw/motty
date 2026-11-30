@@ -1,159 +1,482 @@
 # 数据库浏览器 · 交互流程（Interaction Flow）
 
-> 分册 2/4。每个流程给出触发、状态迁移、投递边界与失败路径，映射到现有符号。
+> 分册 2/5。状态：执行基线 v3，2026-11-29。
+> 每个流程给出触发、状态迁移、投递边界与失败路径。
 
-## 1. 打开数据库标签（工作区 → 数据库）
+## 1. 打开数据库标签
 
+```text
+工作区「数据库」→ 打开已保存连接
+  ├─ 同一连接已有标签 → 激活既有标签，不重复连接
+  └─ 新连接 → 创建 databaseWindow{embedded:true}
+               绑定编辑器、条件、分页、视角和树状态
+               加入共享顶栏 → connect()
 ```
-用户: 工作区「数据库」→ 点某个已保存连接「打开」
-   └─ openDatabaseWindow(profile)
-        ├─ 已在 tab 列表? ── 是 ─> activateDatabaseTab(id)（聚焦既有，不重复连接）
-        └─ 否 ─> 新建 databaseWindow{embedded:true, id:seq++}
-                initBrowserSchemaTree() 绑定 editor/field
-                state.openDatabaseTab(w)  // 追加 + activate + connect()
-```
 
-- 边界：同一 profile 重复打开只聚焦；打开后立即异步 `connect()`，不阻塞 Paint。
-- 投递：embedded 窗口 `w.window==nil`，`post()` 走 `owner.options.Post`。
+- 连接异步启动，不阻塞绘制。
+- embedded 窗口通过 `owner.options.Post` 投递；原生窗口通过 `window.Post`。
+- 关闭标签后，旧连接、SSH 会话、上下文和异步回调成对释放。
 
-## 2. 连接生命周期
+## 2. 连接、重连与关闭
 
-```
+```text
 connect()
-   ├─ 清理旧 client/connection/session；重置 result/schema/structure/browse 状态
-   ├─ connecting=true
-   ├─ HostID=="" ? startDatabaseClient : 先起 SSH 再连（session）
-   └─ 成功回调(post): 置 client；重置 schemaTables/Expanded/Loaded
-         rebuildBrowserSchemaRows(); loadBrowserSchema("")
-reconnect()  = cancelCommand() + connect() 并刷新当前浏览
-close()      = 幂等关闭；释放 ctx/cancel/goroutine；标记 closed；选中邻近标签
+  ├─ 取消旧命令，关闭旧 client/SSH connection/session
+  ├─ 清空结果、schema、结构和编辑器
+  ├─ 保留已保存列视角，清空当前筛选值
+  ├─ connecting=true
+  └─ 成功 → client 落地 → 重置 schema 缓存 → 加载库/表
 ```
 
-- 失败路径：`connectError` 填充 → 工具栏「连接失败」+ 数据页空态红字；不遗留半开连接。
-- 代次/序号：`generation`、`commandSerial`、`schemaSerial`、`browseSerial` 共同防陈旧结果落地。
+- 重连递增代次并清空 `schemaPending`，旧请求不得进入新连接。
+- 连接失败保留错误与重连入口，不遗留半开连接。
+- 关闭幂等；先标记 `closed`，再取消上下文和释放资源。
+- 只读与生产保护属于持久化连接配置；临时解锁只属于当前标签，不持久化。显式重连、自动重建客户端、SSH 失败/关闭均立即清空解锁，不延长期限。
 
-## 3. 加载库/表树（schema）
+## 3. 加载与选择库/表
 
-```
+```text
 loadBrowserSchema("")
-   ├─ 前置守卫: closed / client==nil / 非MySQL / schemaLoading -> 直接 return
-   ├─ schemaSerial++，抓取 client+generation
-   ├─ schemaLoading=true；invalidate()
-   └─ goroutine:
-        SHOW DATABASES (databaseResultLimit)
-        + SHOW TABLES FROM <profile.Database 或 browseDatabase>
-        → post(): serial 匹配才落地 schemaDatabases/schemaTables
-                  rebuildBrowserSchemaRows()
-                  默认库有表时 selectBrowserTable(默认库, 首表)
-                  invalidate()
+  → SHOW DATABASES
+  → 可选 SHOW TABLES FROM <当前库>
+  → 重建树 → 默认库有表时选择首表
 ```
 
-- 点击库行（未展开/未加载）→ `chooseBrowserSchemaRow`：展开；`!schemaLoaded` 时 `loadBrowserSchema(库名)` 单独拉 `SHOW TABLES`。
-- 点击表行 → `selectBrowserTable(库, 表)`：清 filter/sort/structure；`browseMySQLData()`。
-- 刷新按钮 → `refreshBrowserSchema`：无浏览则重载 schema；有浏览则 cancel 当前 + 重载 schema + 重查数据。
-- 搜索框 → `rebuildBrowserSchemaRows` 过滤库/表（子串，大小写不敏感）；匹配即展开。
-- 失败：`SHOW TABLES` 失败不丢弃已成功的 `SHOW DATABASES`（`tableErr` 独立记录）。
+- 点击未加载数据库：展开并懒加载表列表。
+- 加载中点击其他数据库：请求进入 `schemaPending`，当前请求完成后继续。
+- 点击表：设置库表，清空旧筛选和排序，恢复目标表列视角，重置第 1 页并查询。
+- 刷新：重载 schema；已有浏览时重查当前数据。
+- 搜索：按库名/表名子串过滤并自动展开匹配项。
 
-## 4. 浏览数据（数据页）
+失败路径：
 
-```
-选择表 → browseMySQLData()
-   ├─ 守卫: closed/client==nil/非MySQL/缺库表
-   ├─ running 且非 browseRunning -> 返回；否则 cancelCommand()
-   ├─ browseSerial++
-   ├─ ctx=WithCancel(w.ctx)；commandCancel/running/browseRunning 置位
-   └─ goroutine:
-        SELECT COUNT(*) FROM <db>.<table> [WHERE 筛选]
-        → 算 total，clamp page
-        SELECT * ... [WHERE] [ORDER] LIMIT pageSize+1 OFFSET off
-        → post(): serial 匹配才落地 result/resultColumns/resultTotal/pagination.Page
-                  recordDatabaseHistory; rebuildResultColumns; invalidate()
-```
+- `SHOW DATABASES` 失败：显示 schema 错误。
+- `SHOW TABLES` 失败：保留数据库列表，不伪装成空表。
+- 取消或切换连接：`schemaSerial/generation` 不匹配的回调直接丢弃。
 
-- 筛选：`applyBrowserFilter` 把 `filterText` → `filterApplied` → `page=1` → `browseMySQLData`。`resetBrowserFilter` 清空重查。
-- 排序：`table.Sort()` 变化 → `browseSortColumn/Descending` → `browseMySQLData`。
-- 分页：`pagination.Changed()` → `browseMySQLData`；超出页 clamp。
-- 取消：`cancelCommand()` 增 `browseSerial`、取消 ctx、清 running。
-- LIMIT `pageSize+1` 探测截断：多出 1 行 → 截掉并标记 `Truncated`。
+## 4. 浏览数据与分页
 
-## 5. 单元格预览与复制
-
-```
-点表格行/列 → previewRow/PreviewColumn = 选中单元格
-预览区显示 selectedPreviewCell()（NULL 显示 NullValue）
-[复制单元格] → SetClipboardText(value)
-   ├─ SetClipboardText==nil -> CellCopyFailed toast
-   ├─ err -> CellCopyFailed(err) toast
-   └─ ok -> CellCopied toast
+```text
+选择表 → browseMySQLData(true)
+  ├─ 取消可替换的旧浏览请求
+  ├─ browseSerial++
+  ├─ SELECT COUNT(*) ... [WHERE]
+  ├─ clamp 页码
+  └─ SELECT * ... [WHERE] [ORDER] LIMIT pageSize+1 OFFSET ...
+       → 校验序号 → 更新原始结果 → 挂载列视角 → 重绘
 ```
 
-## 6. SQL 页
+- 分页：25/50/100/200 行；总数变化后自动 clamp。
+- 运行中：显示 Running，不显示误导性的选表提示。
+- 取消：递增序号并取消上下文，旧结果不落地。
+- COUNT 失败不执行 SELECT；SELECT 失败不显示旧数据为新结果。
 
-```
-输入命令 → [运行]
-   ├─ 破坏性语句(DELETE/UPDATE/DROP/INSERT/ALTER...) → confirmQuery=true
-   │      → declareDestructiveDialog → [Run anyway] 才执行
-   └─ 普通语句 -> executeWith(runDatabaseCommand)
-结果: 列存在 -> 结果表; 否则受影响行数/Notice
-历史: recordDatabaseHistory；[清空历史 hitDatabaseWindowHistoryClear]
-收藏: [收藏 hitDatabaseWindowFavorite] -> 命名 -> FavSave
-```
+## 5. 条件、排序与列视角（P1c）
 
-- Redis 命令在 SQL 页同样可跑（`SCAN/SET/GET/...`）。
+### 5.1 逐列条件
 
-## 7. 结构页
-
-```
-[显示建表语句]（需已选表）→ showBrowserStructure
-   → showMySQLStructure(db, table)
-   SHOW CREATE TABLE <db>.<table>
-   结果第 2 列 -> structureText；失败 -> structureError
+```text
+点击条件 → 选择逐列模式 → 添加条件
+  → 字段 + 操作符 + 值 + AND/OR + 启用
+  → 应用 → 校验 → 清空快速筛选 → 第 1 页 → COUNT/SELECT
 ```
 
-## 8. 会话页
+- 最多 20 条；支持 `=、!=、>、>=、<、<=、contains、not contains、starts with、ends with、IS NULL、IS NOT NULL`。
+- 第一条不显示 AND/OR；后续条件显示连接符。
+- NULL 判断隐藏值输入；其他操作符允许空字符串作为显式值，但数值比较拒绝非法数值。
+- 禁用条件保留在面板但不进入 WHERE。
+- 未应用的条件与已应用条件分开显示；运行中不允许修改已执行请求的快照。
+- 应用失败显示条件错误，不发起半成品查询。
+- 清除条件回到无条件，不改变列视角和每页行数。
+- 快速筛选与逐列条件互斥；切换模式需明确应用后才替换旧条件。
 
+### 5.2 组合排序
+
+- 排序面板最多三条；每条选择已知字段和 ASC/DESC。
+- 点击列头：新列追加 ASC；已存在列按 ASC → DESC → 移除。
+- 点击 Shift＋列头可直接追加，不覆盖其他列。
+- 满三条时拒绝新增并提示；重复列自动聚焦已有项。
+- 排序列消失后自动移除，不把错误列名发给数据库。
+
+### 5.3 列视角
+
+- 点击“列”打开面板，按当前显示顺序列出字段。
+- 每行可切换显隐、上移/下移、自动宽度；隐藏全部列时阻止最后一个隐藏动作。
+- 拖拽或键盘调整列宽，范围 80–360；双击列头分隔线自适应当前页内容。
+- 可冻结首列或指定可见列前缀；隐藏/移动后重新计算冻结数量。
+- 数字与日期格式提供“原值”和增强显示选项；只影响显示。
+- 更改立即应用到当前表格；视角按连接＋库＋表保存。
+- “重置视角”恢复数据库原始列序、全部可见、自动宽度和原值格式。
+- 不同表互不串视角；旧配置缺失视角时使用默认值。
+
+### 5.4 复制与投影
+
+- 行 TSV 与结果集 TSV 使用当前可见列和显示顺序。
+- 复制 INSERT 使用全部原始列，避免隐藏/重排导致语义变化。
+- 单元格预览和编辑通过显示列映射回原始列。
+
+## 6. 结果操作与单元格预览
+
+当前已实现：
+
+- 选择单元格 → 下方预览显示原文或 NULL。
+- 复制单元格 / 复制行 / 复制结果集 / 复制 INSERT → 宿主剪贴板；失败显示 toast。
+- 双击结果行或点击编辑 → 表单修改 → 二次确认 → 参数化 UPDATE。
+- 新增行 → 空表也可打开字段表单 → 默认值/显式值/NULL 三态 → 参数化 INSERT。
+- 删除行 → 二次确认 → 参数化 DELETE；WHERE 使用全部原列 `<=> ?`。
+- 导入 CSV/TSV/JSON/JSONL → 解析与上限校验 → 列映射和 5 行预览 → 二次确认 → 参数化批量 INSERT。
+- 导出当前结果 → CSV/JSON 文件。
+- 写成功后保持筛选、排序、页码和视角，只刷新当前上下文，不记录自动刷新 SQL。
+- P4 导入显示批次进度与部分失败；Append 逐批提交时，取消只停止后续批次，不宣称回滚已提交数据。
+
+复制规则：
+
+- 行 TSV 不含表头；结果集含表头且仅覆盖当前已加载行。
+- TSV 不输出末尾换行；NULL 为空字段；TAB、CR、LF 替换为空格；阻断公式前缀。
+- 复制 INSERT 使用原生结果值；文本和二进制使用安全十六进制表达式。
+- 截断、缺失原值、重复列名、空列名和不支持类型拒绝复制 INSERT，不修改剪贴板。
+
+P1d 起增加多选删除、批量改值和本页替换；P3 增加 JSON/UPDATE 复制。
+
+## 7. 结构化表结构（已实现）
+
+```text
+选择表 → 结构页 / 显示建表语句
+  ├─ 清空旧字段、索引、DDL 和各视图错误
+  ├─ commandSerial++，running=true
+  └─ 同一上下文顺序执行：
+       SHOW FULL COLUMNS FROM <db>.<table>
+       SHOW INDEX FROM <db>.<table>
+       SHOW CREATE TABLE <db>.<table>
+       → 序号校验 → 分别落地字段、索引、DDL → 重绘
 ```
-展示 profile 各字段 + 连接状态
-[重新连接] = reconnect   [关闭] = close 标签
+
+- 默认字段视图：字段、类型、允许 NULL、键、默认值、额外信息、注释。
+- 索引视图：名称、唯一、列、类型、注释；复合列按返回顺序合并。
+- DDL 视图：原始文本，可滚动和选择。
+- 三个视图通过结构页内标签切换；切换表或重连清空旧结构；切换视图不重新查询。
+- 字段失败只影响字段页；索引失败只影响索引页；DDL 失败只影响 DDL 页。
+- 结构加载不覆盖数据页结果、条件、排序、分页、视角、选择或预览。
+
+## 8. SQL / Redis 命令页
+
+```text
+输入 SQL 或 Redis 命令 → 运行 / Ctrl+Enter
+  ├─ 只读连接写入 → 执行层拒绝 → 显示原因，不进入确认
+  ├─ 其他可识别写入 → 显示语句与影响确认 → 确认后再次门禁 → 执行
+  └─ 普通读取 → executeWith()
+       → 有列：结果表格
+       → 无列：受影响行数 / Notice
 ```
+
+- 运行中显示 Cancel；取消递增 `commandSerial`。
+- 历史和收藏按连接与数据库类型隔离。
+- 收藏添加使用命名对话框；删除需要选中收藏。
+- P3 增加格式化、补全、保存、多结果和历史/收藏管理面板；P3c 格式化与补全已实现，具体输入路径见第 8.1 节。
+- P3a 的“保存查询”使用独立对话框编辑名称、文件夹和 SQL；资料管理面板提供历史/已保存查询搜索、载入、复制、重命名、移动和删除。历史“复制”写入剪贴板，已保存查询“复制”创建独立记录；历史不提供重命名或移动。
+- 管理操作只修改本地资料，不执行 SQL、不新增历史；运行中禁用载入编辑器。删除文件夹把查询移回根目录，不删除查询。
+- P3b 多语句使用选区优先、批次进度和统一取消；默认遇错停止，部分结果明确标记。
+- MySQL 运行前完成词法拆分；未闭合引号或注释时显示错误且不执行任何语句，空批次静默结束。
+- 结果区显示 `current/total` 和已执行语句选择器；切换语句恢复独立结果、错误和耗时，不重新查询。
+- 每个写语句分别打开确认框，初始焦点为取消；取消确认取消整个未完成批次，不执行该句及后续语句。
+- 批次失败或取消后保留已完成结果；状态行同时显示失败/取消原因和“后续已跳过”，不把选中失败结果误显示为整批成功。
+- 运行中 Cancel 与 Escape 取消同一批次；重连或关闭标签后旧响应不得恢复结果或进度。
+- 结构页查询不会污染 SQL 编辑器中的用户命令。
+
+### 8.1 P3c SQL 格式化与补全
+
+```text
+SQL 编辑器聚焦
+  ├─ Ctrl+Space → 从已加载 schema 同步生成候选 → 最多 50 条 / 显示 8 行
+  │    ├─ ↑↓ 移动一项；PageUp/PageDown 移动一屏；Home/End 到首尾
+  │    ├─ Enter/Tab → 校验版本快照 → 替换当前 rune 前缀 → 关闭浮层
+  │    ├─ 点击候选 → After 事件中执行同一校验 → 不接受旧快照
+  │    └─ Escape → 关闭并暂时抑制重开；不取消运行、不关闭标签
+  ├─ Ctrl+Shift+F / 格式化 SQL → 仅格式化全文 → 成功提示 / 失败保留原文
+  └─ Ctrl+Enter → 原有运行入口
+
+输入法组合中 → 以上快捷键与运行均不触发
+```
+
+- 浮层位于 TextArea 下方，宽 420px，底部对齐编辑器左侧；候选显示名称和种类，选中项使用强调色，不接管 TextArea 焦点。
+- 补全不使用数据库在线检索；未加载的表列不会候选。当前浏览表列、已加载数据库/表、其他已缓存表限定列和固定关键字按上下文出现。
+- 用户继续输入、移动 caret、建立选区、切换标签、开始运行、断连或 schema generation 改变后，旧候选失效；手动 Ctrl+Space 可重新计算。
+- Escape 只关闭最上层补全；浮层关闭后再次 Escape 才沿用取消运行/关闭标签规则。空候选浮层按相同层级处理。
+- 格式化不运行 SQL、不新增历史、不改变当前结果。未闭合输入、超过 64 KiB 或非 MySQL 保持原文并显示原因。
+- 原生 900×620 无头测试覆盖浮层布局、候选点击与格式化按钮；该结果不包含真实 MySQL、Xvfb 或硬件 GPU 验证。
+
+### 8.2 P4a 当前结果安全导出
+
+```text
+数据结果 → 选择 CSV / JSON / JSONL / SQL → 导出
+  ├─ 无结果 / 运行中 → 禁用
+  ├─ ValueTruncated 或行宽非法 → 显示错误，不打开保存框
+  ├─ SQL 但非 MySQL / 无当前表 → 不提供该格式
+  ├─ 序列化失败 → 保留当前结果，显示错误
+  ├─ 取消保存框 → 不报告成功
+  └─ 原子私密写入成功 → 显示路径；CSV 额外提示 NULL 与空串不可区分
+```
+
+- 导出只读取当前结果快照，不查询整表、不运行生成的 SQL、不新增历史、不改变筛选/排序/分页。
+- JSON 的 `nulls` 与 `columns/rows` 同维度；JSONL 每行独立包含 `columns` 与 `row`，NULL 为 JSON `null`。
+- SQL 仅使用当前 MySQL 库表和安全字面量；文件第一行提示执行前审阅，界面不得把自动提交写成可回滚事务。
+- 本切片不包含列映射、upsert、逐批导入、流式全表或对象管理。
+
+### 8.3 P4b 安全导入
+
+```text
+数据结果 → 导入
+  ├─ 运行中 / 非 MySQL / 无当前表或字段 → 禁用
+  ├─ 只读未解锁 → 本地拒绝，不打开文件选择器
+  ├─ 选择 CSV / TSV / JSON / JSONL
+  │    ├─ 4 MiB / 1000 行 / 64 列 / 单字段 64 KiB 超限 → 整体失败
+  │    └─ 成功 → 打开“列映射与预览”对话框
+  ├─ 每个源列选择当前表字段或“跳过”
+  │    ├─ 默认同名映射；未知源列默认跳过
+  │    ├─ 至少映射一列；重复目标列 → 面板内错误
+  │    └─ 预览前 5 行；NULL 明确显示，长值仅展示截断
+  ├─ 下一步 → 复核 generation / 库 / 表 / 原始列快照
+  │    └─ 失效 → 关闭旧预览并提示，不创建确认
+  └─ 写确认 → 再次复核 → 一条参数化 INSERT → 成功后刷新当前页
+```
+
+- CSV/TSV 空字段与 JSON/JSONL `null`、对象缺失字段均为 SQL NULL；本切片不提供空字段字符串模式。
+- JSONL 每行可为普通对象或自描述 `columns/row`；普通对象按首次出现顺序收集列并排序，与现有 JSON 数组导入一致。
+- 取消文件选择器、映射或写确认均不发送写入；打开预览、修改映射不查询数据库、不新增历史。
+- 映射快照在切换表、新查询、重连或关闭标签时清理；旧快照即使被程序调用也不能通过执行前复核。
+- 一次导入是一条批量 INSERT，不显示逐批进度，不承诺跨引擎事务或失败回滚。
 
 ## 9. Redis 浏览
 
-```
-打开Redis → 侧栏 Keyspace 展开
-refreshBrowserSchema(Redis) -> setQuery("SCAN 0 COUNT 200"); executeWith
-   → redisCursor 记录游标；键列表渲染到结果表
-[下一页]（redisCursor!="0"）-> SCAN <cursor> COUNT 200
-[查看键] -> InspectKey 载入值/成员/分数到预览
-键编辑/新增/删除 -> databaseRedisEditor(hitDatabaseWindowRedis*)
-```
+### 9.1 当前路径（P2b）
 
-## 10. 关闭与资源
-
-```
-closeDatabaseTab:
-   先算 active/相邻 tab，再标记 closed
-   释放 ctx.cancel / 连接 / goroutine（幂等）
-   数据页从顶栏移除；当前 section 落到相邻标签或回工作区
+```text
+打开 Redis → Keyspace
+  ├─ 刷新 / 应用 MATCH → SCAN 0 [MATCH pattern] COUNT 200（最多 20 批 / 200 行 / 5 秒）
+  ├─ 下一页 → SCAN <cursor> [MATCH pattern] COUNT 200
+  ├─ 上一页 → 从历史进入游标重新扫描
+  ├─ 游标跳转 → 对非负整数游标直接发起 SCAN，不是页码跳转
+  ├─ 查看键 → TYPE/TTL + 按类型加载值
+  ├─ 新增 → SET NX [EX seconds]
+  ├─ 重命名 → RENAMENX
+  └─ TTL → EXPIRE / PERSIST
 ```
 
-## 11. 键键盘路由
+- 结果列保持 Key/Type/TTL/Value；类型决定编辑器。键空间逻辑页本身返回 Cursor/Key，键树跨页保存去重结果。
+- 字符串编辑保留剩余 TTL；Hash/Set/List/ZSet 使用类型化编辑器和分页。
+- 写操作统一确认；删除报告实际 affected 数量。
+- 扫描期间提示 SCAN 非快照，可能重复或遗漏；达到扫描或键树上限时显示部分结果提示。上一页是重新扫描，不是恢复旧快照。
 
-- 顶栏 tab 切换：现有 `window_tabs` / `vertical_tabs` 快捷键。
-- 树内上下选择、左右展开：`schemaTree` + `splitKey`（`SplitterState.Key`）。
-- 二级标签（数据/SQL/结构/会话）：`Tabs` 内置键盘。
+### 9.2 匹配、导航与键树
 
-## 12. 边界状态清单（验证必覆盖）
+```text
+输入 MATCH → 应用
+  └─ 清空旧键缓存与历史 → 从游标 0 开始
+       └─ 20 批内未满 200 行且游标归零：完成
+       └─ 满 200 行或达到 20 批：标记部分结果，保留可继续游标
 
-| 状态 | 预期呈现 |
+上一页 ↔ 下一页
+  └─ 保存每页进入游标；回到旧页后可前进；新分支截断旧前进记录
+
+游标输入框 → 应用
+  └─ 仅接受非负整数；负数、空值和非数字显示错误，不发起请求
+```
+
+- MATCH 和键名按 Redis 参数规则编码；不提供 `KEYS` 作为普通浏览入口。
+- 键树当前显示 Keyspace → 完整键名，按名称排序并跨页去重，最多 2000 键；树搜索只过滤已缓存键，不额外访问服务器。
+- 达到树上限后停止扩充并显示部分结果；清空 MATCH 或刷新会重新从 0 建立缓存。
+- 扫描中刷新会取消旧扫描并启动新扫描；其他命令运行期间不启动第二次扫描。
+- COUNT 是 hint；稀疏匹配由批次数和 5 秒超时共同限制。取消、旧代次和旧序号结果均丢弃。
+- Stream 先只读；Pub/Sub、MONITOR 等流式能力在 P6 独立处理。
+
+### 9.3 键管理表单
+
+```text
+新增
+  ├─ 键名（允许首尾空白，不允许空串）
+  ├─ 字符串值
+  ├─ TTL 秒数（默认 0；0 表示不过期）
+  └─ 保存 → 审阅 SET NX 语句 → 确认 / 取消
+
+重命名
+  ├─ 当前键（只读语义）
+  ├─ 新键名
+  └─ 保存 → 审阅 RENAMENX → 确认 / 取消
+
+TTL
+  ├─ 当前键（只读语义）
+  ├─ 新 TTL 秒数（0 表示清除过期）
+  └─ 保存 → 审阅 EXPIRE / PERSIST → 确认 / 取消
+```
+
+- 只读连接在执行层拒绝；生产保护每次写入都要求确认；临时解锁不跳过生产确认。
+- SET NX / RENAMENX / EXPIRE 返回 affected=0 时显示冲突或键消失错误。PERSIST 返回 0 按成功无操作处理；当前不区分“已持久化”和“键不存在”，成功后刷新会显示实际键树。
+- Escape、取消按钮和遮罩关闭表单，不产生写入。
+- 仅成功后从游标 0 刷新；失败保留原错误和键树，便于重试。
+
+## 10. 只读会话与状态（P2a）
+
+### 10.1 进入与刷新
+
+```text
+数据 / SQL / 结构 → 会话
+  → 已连接：立即刷新一次
+  → 未连接：显示连接资料和“尚未刷新”，不启动查询
+  → 刷新中：手动按钮禁用，空表显示 Running
+  → 成功：提交完整快照，显示“上次成功 HH:MM:SS”
+  → 失败：保留上一轮成功快照，显示错误，保留原成功时间
+```
+
+- 固定查询 MySQL：`SHOW FULL PROCESSLIST` → `SHOW GLOBAL STATUS`；Redis：`CLIENT LIST`。
+- MySQL 两条查询必须全部成功才替换两份表格；第二条失败不能提交第一条部分结果。
+- Redis 空列表是合法成功；非空损坏记录导致刷新失败。
+- 刷新不修改数据页结果、条件、排序、分页、预览、编辑器，也不写 SQL 历史。
+- 每次刷新最多保留 1000 行；MySQL 任一结果或 Redis 客户端列表被截断时显示统一提示。
+
+### 10.2 手动与自动刷新
+
+```text
+点击“刷新”
+  └─ 无在途请求 → 启动刷新；有在途请求 → 忽略
+
+开启“自动刷新”（默认关闭）
+  └─ 立即刷新 + 每 10 秒检查一次
+       └─ 慢请求超过 10 秒：跳过本次，等待当前请求完成
+
+关闭“自动刷新” / 离开会话页
+  └─ 清除定时器 → 使旧序号失效 → 取消在途请求 → 清除运行态
+```
+
+- 手动与自动刷新共用 single-flight，不为慢请求建立队列。
+- 自动刷新开关使用原生 Switch；控件写入目标值后，回调按该值显式启动或停止。
+- 失败后自动刷新继续按下一轮尝试；成功前不清空上一轮快照。
+- 进入会话页只触发一次即时刷新；重复绘制不触发查询。
+
+### 10.3 生命周期与旧响应
+
+| 事件 | 状态变化 |
 | --- | --- |
-| 连接中 | 工具栏 Connecting、侧栏 正在连接 |
-| 连接失败 | ConnectFailed + 空态红字 + 可重连 |
-| 库枚举失败 | schemaError 提示；不丢表结果 |
-| 库枚举成功但 `SHOW TABLES` 失败 | 库仍显示；表区给错误 |
-| 空表 / 无结果 | EmptyResult + SelectTableHint |
-| 筛选无匹配 | 状态 0 行，表格空 |
+| 离开会话页 | 关闭自动刷新、停止定时器、取消在途请求、保留已展示快照 |
+| 再次进入会话页 | 默认关闭自动刷新，立即发起一次新的手动快照 |
+| 关闭自动刷新 | 停止后续轮询，不保留开关状态 |
+| 显式重连 / 新客户端建立 | 清空快照、错误、成功时间、定时器和在途状态 |
+| SSH 失败或关闭 | 同上，旧连接响应不得落地 |
+| 关闭数据库标签 | 同上，清理幂等，已投递回调直接丢弃 |
+
+所有响应在宿主事件循环内提交，同时检查连接代次和刷新序号；取消后的成功或错误都不能覆盖新状态。
+
+### 10.4 权限、截断与安全边界
+
+- 权限不足显示数据库账号权限错误，不伪装为空客户端列表；普通网络/查询错误保留上次快照。
+- 会话页只提供只读表格、刷新、连接资料、临时解锁、重连和关闭。
+- 不存在 MySQL `KILL`、Redis `CLIENT KILL`、按钮、菜单或快捷路径。
+- 不展示密码、令牌或完整连接凭据；客户端列表可能包含地址、库名、命令名和用户名。
+- 临时解锁只影响写入门禁，不会新增会话终止能力；数据库账号权限仍是最终边界。
+- 900×620 下连接资料区域滚动，表格独立纵横向滚动，刷新与自动开关保持可命中。
+
+## 11. 只读与生产保护（P1e，已实现）
+
+### 11.1 连接配置
+
+```text
+连接编辑
+  ├─ SSH / TLS / 认证等现有字段
+  ├─ [ ] 只读
+  └─ [ ] 生产保护
+```
+
+- 两个开关均默认关闭；旧配置缺少字段时也按关闭处理，不改变已有连接行为。
+- 保存安全字段后重新打开连接；同一连接已有标签聚焦，不新建连接。
+- 修改已保存连接的安全字段会使旧标签失效并按新配置重连，旧标签的临时解锁不继承。
+- 900×620 最小窗口下表单正文可滚动；两个开关使用原生 Switch，支持鼠标和键盘命中。
+
+### 11.2 只读写入
+
+```text
+写入动作 → 语句/计划分类 → rejectReadOnlyWrite()
+  ├─ 未解锁 → 本地只读提示；不创建确认、不选择文件、不启动 goroutine
+  └─ 已解锁 → 正常确认/执行；实际启动前再次检查期限
+```
+
+- 普通 SQL、参数化单行写入、普通内部 pending write、导入、批量计划和 Redis 类型化编辑器全部覆盖。
+- 隐藏按钮或禁用控件不是唯一防线；内部写入摘要即使不含 INSERT/UPDATE 等关键词，也显式进入写保护入口。
+- MySQL 未知或不可靠语句、Redis 非读 allowlist 命令按写入处理。
+- 数据库返回权限不足时显示账号权限错误，与本地只读拒绝分开。
+
+### 11.3 临时解锁
+
+```text
+点击“解锁写入” → 460px 对话框
+  ├─ 选择 [1 分钟 | 5 分钟]（默认 1 分钟）
+  ├─ 取消 / Esc → 保持锁定
+  └─ 解锁 → readOnlyUntil = now + duration → 关闭对话框
+```
+
+- 仅当前数据库标签有效，不写入配置或共享状态；另一个标签仍保持锁定。
+- 工具栏显示“已解锁写入 · 剩余秒数”和“重新锁定”；秒数在重绘时计算，授权以执行时检查为准。
+- 手动重新锁定立即清零。
+- 显式重连、自动重建客户端、SSH 失败/关闭和关闭标签立即清零；关闭路径幂等。
+- 解锁在确认前到期时，点击确认仍会被执行入口拒绝。
+- 解锁有效时已经启动的写入继续执行，不追溯取消。
+- 驱动在物理连接失效后的透明重连不清除窗口解锁，但绝不延长原期限。
+
+### 11.4 生产保护
+
+- 生产保护可与只读同时开启；只读门禁先执行，未解锁时不会出现生产确认。
+- 每个写确认使用“确认生产写入”标题，并附加“每次写入都需要再次确认”。
+- 确认只对当前待执行快照有效；下一次写入重新确认。
+- 没有永久跳过、按表豁免或会话级信任开关。
+
+### 11.5 失败与边界
+
+| 状态 | 交互 |
+| --- | --- |
+| 只读未解锁 | 显示本地只读原因和临时解锁入口，不进入写确认 |
+| 解锁对话框运行中 | 不允许打开或修改解锁 |
+| 解锁到期 | 新写入和到期后才确认的写入被拒绝 |
+| 重连/SSH 中断/关闭 | 清空解锁和对话框，不继承期限 |
+| 数据库账号无权限 | 显示权限错误，不伪装空数据或成功 |
+| 生产保护写入 | 每次确认，不提供永久跳过 |
+| 间接副作用 | 客户端分类不是 SQL 沙箱；账号权限仍是最终边界 |
+
+MCP/CLI 等外部入口不得借用本地临时解锁窗口；本基线不实现这些入口。
+
+## 12. 键盘路由
+
+| 上下文 | 按键 | 行为 |
+| --- | --- | --- |
+| SQL/命令 | Ctrl+Enter | 运行当前命令 |
+| 全局 | Esc | 取消运行、关闭面板/编辑器/确认框 |
+| 解锁对话框 | Tab / 方向键 / Enter / Esc | 选择时长、解锁或取消 |
+| 树 | 上下 / 左右 | 选择 / 展开收起 |
+| 主标签 | 内置 Tabs 路由 | 数据 / SQL / 结构 / 会话 |
+| 结果行 | 单击 / 双击 | 选择 / 绘制结束后打开编辑器 |
+| 列头 | 单击 / Shift＋单击 | 循环单列排序 / 追加组合排序 |
+| 条件面板 | Tab / Enter | 切换字段；Enter 应用可用条件 |
+| 列面板 | 上下 / Space | 移动焦点 / 切换显隐 |
+| 分页 | 有效数字 + Enter | 跳到指定页 |
+
+所有新增快捷键必须避免占用输入法组合键和现有全局快捷键。
+
+## 13. 边界状态
+
+| 状态 | 预期 |
+| --- | --- |
+| 连接中 | Connecting + 重连状态 |
+| 连接失败 | 错误详情 + 重连 |
+| schema 部分失败 | 保留成功部分 |
+| 数据运行中 | Running，不显示选表提示 |
+| 空表/无结果 | 明确空态，不混淆错误 |
+| 条件无匹配 | 0 行与总数 0，可清除条件 |
+| 条件不完整/非法 | 面板内错误，不发起查询 |
+| 排序已满 | 拒绝第四条并说明 |
+| 全部列隐藏 | 阻止操作，至少保留一列 |
 | 页越界 | clamp 到有效页 |
-| 结果被截断 | Truncated + 重置会话提示 |
-| 窄窗口 | 侧栏/预览分隔条 clamp 到 Mins；内容可滚动 |
-| 深色主题 | 树行/chevron/预览可见（对比度回归） |
+| 结果截断 | 截断提示，不伪装完整结果 |
+| 结构某视图失败 | 仅该视图显示错误 |
+| 窄窗口 | 面板可滚动，分隔条 clamp，表格可横向滚动 |
+| 只读写入 | 执行层拒绝并解释，不进入确认 |
+| 临时解锁到期 | 新写入和到期后才确认的写入被拒绝 |
+| 生产保护写入 | 每次重新确认，不提供永久跳过 |
+| 权限不足 | 显示账号权限错误，不伪装空结果 |
+| 关闭/重连 | 旧回调不落地；临时解锁清零 |
