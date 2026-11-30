@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -199,8 +200,8 @@ func TestLocalTerminalOffersTheMonitorButNoRemoteOnlyTools(t *testing.T) {
 	}
 	// The local connection refuses every command, so a local monitor must run
 	// its own and never ask the connection to.
-	if _, ok := monitorRunnerFor(session).(remotestats.Local); !ok {
-		t.Fatalf("a local terminal is monitored through %T", monitorRunnerFor(session))
+	if _, ok := commandRunnerFor(session).(remotestats.Local); !ok {
+		t.Fatalf("a local terminal is monitored through %T", commandRunnerFor(session))
 	}
 	var canvas gfx.Canvas
 	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
@@ -257,6 +258,49 @@ func TestLocalTerminalBrowsesThisComputersFilesAndTypesPathsIntoTheShell(t *test
 	state.Click(contextID(hitSFTPClose))
 	if session.files != nil {
 		t.Fatal("closing the panel kept the list")
+	}
+}
+
+func TestLocalFilePanelRefreshesAfterPageSwitch(t *testing.T) {
+	dir := localFixture(t)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	state, session := openLocal(t)
+	state.Wake()
+	state.Click(hitSFTPOpen)
+	view := session.files
+	state.Click(hitHosts)
+	if err := os.WriteFile(filepath.Join(dir, "arrived.txt"), []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	workspaceID := state.deck.ActiveWorkspace()
+	paneID := state.deck.ActivePane(workspaceID)
+	if !state.activatePane(workspaceID, paneID) {
+		t.Fatal("the local tab did not come back")
+	}
+	if session.files != view || !slices.ContainsFunc(view.lfolder.rows, func(row sftpRow) bool { return row.entry.Name == "arrived.txt" }) {
+		t.Fatalf("the retained local panel did not refresh its listing: same view=%t rows=%v", session.files == view, view.lfolder.rows)
+	}
+}
+
+// Painting must never read the folder again: the deck is checked on every
+// paint, and a listing from there read the disk on every frame and threw away
+// what the panel was showing.
+func TestPaintingDoesNotListTheLocalFolderAgain(t *testing.T) {
+	dir := localFixture(t)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	state, session := openLocal(t)
+	state.Wake()
+	state.Click(hitSFTPOpen)
+	view := session.files
+	listed := view.localSeq
+	for range 3 {
+		state.Paint(new(gfx.Canvas), gfx.Size{Width: 1400, Height: 900})
+	}
+	if view.localSeq != listed {
+		t.Fatalf("painting listed the local folder %d more times", view.localSeq-listed)
 	}
 }
 

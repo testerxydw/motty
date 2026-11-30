@@ -280,6 +280,35 @@ func TestDatabaseTabRemainsReachableInVerticalTabs(t *testing.T) {
 	}
 }
 
+func TestDatabaseAndFileTabsShareVerticalTabCycling(t *testing.T) {
+	state, _, file, _, _ := openSFTPTabFixture(t)
+	openEmptyTab(state)
+	window := databaseTabFixture(t, state, 702, "Local", "")
+	state.setTabOrientation(tabsVertical)
+	state.setVerticalTabsGrouping(true)
+	state.activateDatabaseTab(window.id)
+
+	workspaceCount := len(state.visualWorkspaceTabs())
+	if got, want := state.topTabCount(), workspaceCount+2; got != want {
+		t.Fatalf("vertical tab count = %d, want %d", got, want)
+	}
+	if !state.activateTopTab(workspaceCount) || state.activeDatabaseWindow() != window {
+		t.Fatal("database tab was not reachable by its vertical tab index")
+	}
+	if !state.cycleWindowTabs(1) || state.activeSFTPWindow() != file {
+		t.Fatal("cycling forward from the database did not select the file tab")
+	}
+	if !state.cycleWindowTabs(1) || state.activeSection != sectionTerminal {
+		t.Fatal("cycling forward from the file tab did not select a workspace")
+	}
+	if !state.activateTopTab(workspaceCount - 1) {
+		t.Fatal("last workspace was not reachable by its vertical tab index")
+	}
+	if !state.cycleWindowTabs(1) || state.activeDatabaseWindow() != window {
+		t.Fatal("cycling forward from the workspace did not select the database")
+	}
+}
+
 func TestClosingSFTPTabSelectsNeighboringDatabaseTab(t *testing.T) {
 	state, _, file, _, _ := openSFTPTabFixture(t)
 	window := databaseTabFixture(t, state, 801, "Local", "")

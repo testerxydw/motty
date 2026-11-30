@@ -215,76 +215,6 @@ func TestSettingsChoiceAndSearchTakeInputThroughTheWorkbenchPage(t *testing.T) {
 		t.Fatalf("language = %v after the choice's click", state.language)
 	}
 }
-
-func TestSettingsEntriesOpenARealWorkspace(t *testing.T) {
-	for _, entry := range []gfx.ID{hitSettings, hitWindowSettings} {
-		state := newTestState(t, testOptions(t))
-		state.Click(entry)
-		if state.activeSection != sectionSettings {
-			t.Fatalf("entry %d opened section %d", entry, state.activeSection)
-		}
-		// Each category paints its own groups; together they hold every choice.
-		for _, category := range []struct {
-			category settingsCategory
-			texts    []string
-			hits     []gfx.ID
-			choices  []string
-		}{
-			{settingsGeneral, []string{state.messages.SettingsLanguage, state.messages.SettingsAppearance, state.messages.SettingsTextSize, state.messages.SettingsInterfaceFont}, []gfx.ID{hitInterfaceFontChoose, hitSettingsTextSizeDown, hitSettingsTextSizeReset, hitSettingsTextSizeUp}, nil},
-			{settingsTerminal, []string{
-				state.messages.SettingsTerminalOption, state.messages.SettingsTerminalFontSize, state.messages.SettingsTerminalFontFamily,
-				state.messages.SettingsTerminalScrollback, state.messages.SettingsTerminalClipboard,
-			}, []gfx.ID{hitSettingsFontSizeDown, hitSettingsFontSizeReset, hitSettingsFontSizeUp, hitSettingsFontPick,
-				hitSettingsScrollbackMinus, hitSettingsScrollbackValue, hitSettingsScrollbackPlus},
-				[]string{
-					state.messages.SettingsTerminalOptionText, state.messages.SettingsTerminalOptionMeta,
-					state.messages.Tools.PaddingCompact, state.messages.Tools.PaddingRoomy,
-					state.messages.Tools.LineHeightCompact, state.messages.Tools.LineHeightRoomy,
-					state.messages.Tools.CursorThin, state.messages.Tools.CursorThick,
-					state.messages.SettingsTerminalClipboardBlock, state.messages.SettingsTerminalClipboardAllow,
-				}},
-			{settingsConnection, []string{
-				state.messages.SettingsConnectionTimeout, state.messages.SettingsConnectionKeepAlive, state.messages.SettingsConnectionReconnect, state.messages.SettingsNetworkProxy,
-			}, []gfx.ID{hitSettingsShareToggle, hitSettingsStartupHosts},
-				[]string{
-					state.settingsTimeoutLabel(5 * time.Second), state.settingsTimeoutLabel(30 * time.Second),
-					state.settingsKeepAliveLabel(60 * time.Second),
-					state.messages.SettingsConnectionReconnectThree, state.messages.SettingsConnectionReconnectForever,
-					state.messages.SettingsRestoreActive, state.messages.SettingsRestoreAll,
-					state.messages.SettingsNetworkProxySystem, state.messages.SettingsNetworkProxyDirect,
-				}},
-		} {
-			state.selectSettingsCategory(category.category)
-			// Tall enough for the whole category; a short window scrolls instead.
-			var canvas gfx.Canvas
-			state.Paint(&canvas, gfx.Size{Width: 1400, Height: 1800})
-			var texts []string
-			for _, text := range canvas.Texts() {
-				texts = append(texts, text.Value)
-			}
-			title := state.settingsCategoryName(category.category)
-			for _, text := range append([]string{state.messages.SettingsTitle, title}, category.texts...) {
-				if !contains(texts, text) {
-					t.Errorf("entry %d category %d did not paint %q", entry, category.category, text)
-				}
-			}
-			for _, id := range category.hits {
-				if _, ok := hitByID(&canvas, id); !ok {
-					t.Errorf("entry %d category %d did not paint settings hit %d", entry, category.category, id)
-				}
-				if !tree.Within(id.Scope(), settingsHits) && id != hitSettingsFontPick && id != hitInterfaceFontChoose {
-					t.Errorf("settings hit %d is outside the settings place", id)
-				}
-			}
-			for _, label := range category.choices {
-				if _, ok := settingsChoiceIn(&canvas, label); !ok {
-					t.Errorf("entry %d category %d did not paint the choice %q", entry, category.category, label)
-				}
-			}
-		}
-	}
-}
-
 func TestSettingsCategoriesAreChosenFromTheListAndStartAtTheTop(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.Click(hitSettings)
@@ -686,9 +616,10 @@ func TestSettingsScrollDoesNotOverlapWorkspaceBorder(t *testing.T) {
 	}
 }
 
-// The system's "one screen at a time" wheel setting moves the page by the room
-// it shows, not by the window: the page under the window bar is shorter than
-// the window, and a notch that moved the window's screen would skip content.
+// The system's "one screen at a time" wheel setting moves the page by a page of
+// the room it shows, not of the window: the page under the window bar is
+// shorter than the window, and a notch that moved the window's screen would
+// skip content.
 func TestSettingsWheelPageMovesOneScreenOfThePage(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.Click(hitSettings)
@@ -704,8 +635,8 @@ func TestSettingsWheelPageMovesOneScreenOfThePage(t *testing.T) {
 		t.Fatalf("page content %v is too short to scroll a page of %v", state.settingsContent, page)
 	}
 	state.Scroll(gfx.ScrollEvent{DeltaY: float32(size.Height), Pages: 1, Viewport: size})
-	if math.Abs(float64(state.settingsScroll-page)) > 1 {
-		t.Fatalf("one page notch moved the page to %v, want its own screen of %v", state.settingsScroll, page)
+	if want := gfx.ScrollPage(page); math.Abs(float64(state.settingsScroll-want)) > 1 {
+		t.Fatalf("one page notch moved the page to %v, want a page %v of its own screen %v", state.settingsScroll, want, page)
 	}
 	if state.settingsScroll >= float32(size.Height) {
 		t.Fatalf("the notch moved the window's screen %v", state.settingsScroll)

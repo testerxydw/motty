@@ -87,6 +87,12 @@ func (state *State) monitorPointer(e gfx.PointerEvent) (gfx.EventResult, bool) {
 	if state.modal != modalNone || state.activeSection != sectionTerminal || !state.monitorShown(state.deck.ActiveWorkspace()) {
 		return gfx.EventResult{}, false
 	}
+	// A secondary press on a process row opens that process's actions, as the
+	// tools tab's table did.
+	if e.Kind == gfx.PointerDown && e.Button == gfx.PointerButtonSecondary &&
+		state.openMonitorProcessMenu(e.Target, gfx.Point{X: e.X, Y: e.Y}) {
+		return gfx.EventResult{Handled: true, Repaint: true}, true
+	}
 	if e.Kind == gfx.PointerDown && e.Target == hitMonitorDivider && e.Button == gfx.PointerButtonPrimary {
 		state.monitorResizing = true
 		state.monitorResizeWorkspace = state.deck.ActiveWorkspace()
@@ -98,7 +104,7 @@ func (state *State) monitorPointer(e gfx.PointerEvent) (gfx.EventResult, bool) {
 		switch e.Kind {
 		case gfx.PointerMove, gfx.PointerUp:
 			width := state.monitorRect.X + state.monitorRect.Width - 1 - e.X + state.monitorResizeGrab
-			if c, _ := state.deck.Context(state.deck.ActiveWorkspace()); c.MonitorLeft {
+			if state.panelOnLeft(sidePanelMonitor) {
 				width = e.X - state.monitorResizeGrab - state.monitorRect.X
 			}
 			state.resizeMonitor(width)
@@ -135,7 +141,7 @@ func (state *State) monitorKey(e gfx.KeyEvent) (gfx.EventResult, bool) {
 			width = monitorWidth
 		}
 		step := float32(16)
-		if context.MonitorLeft {
+		if state.panelOnLeft(sidePanelMonitor) {
 			step = -step
 		}
 		switch e.Key {
@@ -159,7 +165,7 @@ func (state *State) monitorKey(e gfx.KeyEvent) (gfx.EventResult, bool) {
 		state.monitorMenuSession = state.activeSessionID
 		return gfx.EventResult{Handled: true, Repaint: true, Focus: hitMonitorEvery1, FocusVisible: true}, true
 	}
-	if e.Target == hitMonitorOverview || e.Target == hitMonitorDiskPage || e.Target == hitMonitorNetworkPage {
+	if e.Target == hitMonitorOverview || e.Target == hitMonitorDiskPage || e.Target == hitMonitorNetworkPage || e.Target == hitMonitorProcessPage {
 		opts := state.monitorPageOptions()
 		next, ok := components.TabsKeyDown(e.Target, opts[:], components.TabsHorizontal, components.DirectionLTR, e.Key)
 		if ok {
@@ -186,7 +192,7 @@ func (state *State) monitorKey(e gfx.KeyEvent) (gfx.EventResult, bool) {
 }
 
 func (state *State) monitorDividerX() float32 {
-	if c, _ := state.deck.Context(state.deck.ActiveWorkspace()); c.MonitorLeft {
+	if state.panelOnLeft(sidePanelMonitor) {
 		return state.monitorRect.X + state.monitorRect.Width
 	}
 	return state.monitorRect.X - 1

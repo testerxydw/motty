@@ -133,7 +133,7 @@ func (state *State) openSFTPLinkDialog(view *sftpView) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogError = ""
 	if entry, ok := state.selectedSFTPEntry(view); ok {
-		view.dialogEditor2.Insert(entry.Name) // a link to what is selected is the usual wish
+		view.dialogEditor2.Insert(view.displayFilename(entry.Name)) // a link to what is selected is the usual wish
 	}
 	view.dialog = sftpDialogSymlink
 }
@@ -153,8 +153,18 @@ func (state *State) submitSFTPLink(view *sftpView) bool {
 		view.dialogError = m.LinkErrorTarget
 		return false
 	}
-	linkPath := sftpRemotePath(view.path, name)
-	if !view.worker.Symlink(linkPath, target) {
+	remoteName, err := view.remoteFilename(name)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, name)
+		return false
+	}
+	remoteTarget, err := view.remoteFilename(target)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, target)
+		return false
+	}
+	linkPath := sftpRemotePath(view.path, remoteName)
+	if !view.worker.Symlink(linkPath, remoteTarget) {
 		view.dialogError = state.messages.SFTPUnavailable
 		return false
 	}
@@ -254,7 +264,7 @@ func (state *State) openSFTPExtractDialog(view *sftpView) {
 	view.dialogEntry = entry
 	view.archiveDirectory = view.path
 	view.dialogError = ""
-	view.dialogEditor.Insert(archiveFolderName(entry.Name))
+	view.dialogEditor.Insert(archiveFolderName(view.displayFilename(entry.Name)))
 	view.dialog = sftpDialogExtract
 }
 
@@ -275,11 +285,16 @@ func (state *State) submitSFTPExtract(view *sftpView) bool {
 	if directory == "" {
 		directory = view.path
 	}
-	command := extractCommand(kind, path.Join(directory, entry.Name), path.Join(directory, folder))
+	remoteFolder, err := view.remoteFilename(folder)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, folder)
+		return false
+	}
+	command := extractCommand(kind, path.Join(directory, entry.Name), path.Join(directory, remoteFolder))
 	if command == "" {
 		return false
 	}
-	state.startSFTPArchive(session, view, directory, entry.Name, folder, command, false)
+	state.startSFTPArchive(session, view, directory, entry.Name, remoteFolder, command, false)
 	return true
 }
 
@@ -326,11 +341,10 @@ const followSetupCommand = `if [ -n "$ZSH_VERSION" ]; then precmd() { printf '\e
 // The values behind the Files page's choices; the ...Options functions above
 // name them for the widths.
 var (
-	settingsParallelChoices          = [...]int{1, 2, 4}
-	settingsPathChoices              = [...]bool{false, true} // breadcrumbs, then the input
-	settingsSFTPPanelPositionChoices = [...]layoutcore.ContextSide{layoutcore.ContextLeft, layoutcore.ContextRight}
-	settingsSFTPWindowOrderChoices   = [...]sftpWindowOrder{sftpLocalLeft, sftpRemoteLeft}
-	settingsSFTPOpenModeChoices      = [...]sftpOpenMode{sftpOpenWindow, sftpOpenTab}
+	settingsParallelChoices        = [...]int{1, 2, 4}
+	settingsPathChoices            = [...]bool{false, true} // breadcrumbs, then the input
+	settingsSFTPWindowOrderChoices = [...]sftpWindowOrder{sftpLocalLeft, sftpRemoteLeft}
+	settingsSFTPOpenModeChoices    = [...]sftpOpenMode{sftpOpenWindow, sftpOpenTab}
 )
 
 func (state *State) settingsParallelLabel(count int) string { return strconv.Itoa(count) }
@@ -378,13 +392,6 @@ func (state *State) settingsPathLabel(input bool) string {
 	return state.messages.Tools.FilesPathBreadcrumbs
 }
 
-func (state *State) settingsSFTPPanelPositionLabel(side layoutcore.ContextSide) string {
-	if side == layoutcore.ContextRight {
-		return state.messages.Tools.FilesPanelRight
-	}
-	return state.messages.Tools.FilesPanelLeft
-}
-
 func (state *State) settingsSFTPWindowOrderLabel(order sftpWindowOrder) string {
 	if order == sftpRemoteLeft {
 		return state.messages.Tools.FilesWindowRemoteLeft
@@ -404,10 +411,8 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 	downloadDescription, downloadActions := state.sftpFilesDownloadSetting()
 	page.groups(func() {
 		page.group(m.FilesPanelGroup, func() {
-			page.toggleRow(m.FilesPanelAutoOpen, m.FilesPanelAutoOpenDescription, state.sftpPanelAutoOpen, hitSettingsPanelAutoOpen)
-			settingsChoiceRow(page, m.FilesPanelPosition, m.FilesPanelPositionDescription, &state.sftpPanelSide, settingsSFTPPanelPositionChoices[:], state.settingsSFTPPanelPositionLabel,
-				func() { state.save() }, nil)
-			page.toggleRow(m.FilesTransferAutoOpen, m.FilesTransferAutoOpenDescription, !state.sftpTransferAutoOpenOff, hitSettingsTransferAutoOpen)
+			page.toggleRow(m.FilesPanelAutoOpen, "", state.sftpPanelAutoOpen, hitSettingsPanelAutoOpen)
+			page.toggleRow(m.FilesTransferAutoOpen, "", !state.sftpTransferAutoOpenOff, hitSettingsTransferAutoOpen)
 			page.toggleRow(m.FilesClearUploads, m.FilesClearUploadsDescription, state.sftpClearUploads, hitSettingsClearUploads)
 			page.toggleRow(m.FilesFollow, m.FilesFollowDescription, !state.sftpFollowOff, hitSettingsFollowToggle)
 			page.toggleRow(m.FilesTerminalFollow, m.FilesTerminalFollowDescription, state.sftpTerminalFollow, hitSettingsTerminalFollowToggle)
@@ -419,7 +424,7 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 				func() { state.invalidateSFTPWindows(); state.save() }, nil)
 			settingsChoiceRow(page, m.FilesOpenMode, m.FilesOpenModeDescription, &state.sftpOpenMode, settingsSFTPOpenModeChoices[:], state.settingsSFTPOpenModeLabel,
 				func() { state.save() }, nil)
-			page.toggleRow(m.FilesDirectoryTree, m.FilesDirectoryTreeDescription, state.sftpDirectoryTree, hitSettingsDirectoryTree)
+			page.toggleRow(m.FilesDirectoryTree, "", state.sftpDirectoryTree, hitSettingsDirectoryTree)
 		})
 		page.group(m.FilesCommonGroup, func() {
 			settingsChoiceRow(page, m.FilesPathStyle, m.FilesPathDescription, &state.sftpPathInput, settingsPathChoices[:], state.settingsPathLabel,
@@ -643,6 +648,8 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	state.sftpClearUploads = saved.SFTPClearUploads
 	state.sftpTransferAutoOpenOff = saved.SFTPTransferAutoOpenOff
 	state.sftpDirectoryTree = saved.SFTPDirectoryTree
+	state.sftpShowHidden = !saved.SFTPHiddenOff
+	state.sftpLocalShowHidden = saved.SFTPLocalShowHidden
 	if saved.SFTPPanelWidth >= layoutcore.MinContextWidth && saved.SFTPPanelWidth <= layoutcore.MaxContextWidth {
 		state.sftpPanelWidth = saved.SFTPPanelWidth
 	}
@@ -650,10 +657,6 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	state.sftpDownloadDirectory = restoreSFTPDownloadDirectory(saved.SFTPDownloadDirectory)
 	if saved.SFTPTransferFilter >= transferFilterAll && saved.SFTPTransferFilter < transferFilterCount {
 		state.transfers.filter = saved.SFTPTransferFilter
-	}
-	state.sftpPanelSide = layoutcore.ContextLeft
-	if saved.SFTPPanelSide == "right" {
-		state.sftpPanelSide = layoutcore.ContextRight
 	}
 	state.sftpWindowOrder = sftpWindowOrderFromString(saved.SFTPWindowOrder)
 	state.sftpOpenMode = sftpOpenModeFromString(saved.SFTPOpenMode)

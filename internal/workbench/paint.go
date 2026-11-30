@@ -136,6 +136,12 @@ const (
 	iconSFTPNewFile
 	iconSFTPNewDirectory
 	iconDatabase
+	// The window bar's switch into and out of the local-terminal-only interface.
+	iconSquareTerminal
+	// The file rows' cut, beside copy and paste.
+	iconScissors
+	// iconShield marks what runs with an administrator's rights.
+	iconShield
 )
 
 // terminalPage reports whether the window shows the panes of a workspace rather
@@ -149,7 +155,7 @@ func (state *State) terminalPage() bool {
 // hosts page: no other section card, no terminal pane and no file-manager tab
 // takes the workspace.
 func (state *State) paintsHostsPage() bool {
-	if state.terminalPage() || state.activeSFTPWindow() != nil || state.activeDatabaseWindow() != nil {
+	if state.terminalOnly || state.terminalPage() || state.activeSFTPWindow() != nil || state.activeDatabaseWindow() != nil {
 		return false
 	}
 	switch state.activeSection {
@@ -182,6 +188,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	if id, ok := canvas.ClickTarget(); ok {
 		canvas.AfterPaint(func() { state.Click(id) })
 	}
+	defer state.claimDesktopFocus(canvas)
 	state.refreshOutputAlerts(canvas)
 	state.syncVisible()
 	state.syncSFTPTabs()
@@ -246,6 +253,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	// was painted with so a resize can work out the rows and columns.
 	state.viewport = size
 	state.measureTerminalCell(canvas)
+	state.measureCommandRows(canvas)
 	state.requestPasteFrames(canvas)
 	if session := state.fullscreenDesktop(); session != nil {
 		state.beginMenus()
@@ -286,19 +294,25 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 		}
 	}
 	// The section and assistant are sibling cards, separated by the same margin
-	// the cards keep from the window's right and bottom edges.
-	cardRight := sectionCardMargin
+	// the cards keep from the window's edges. The assistant stands on the side
+	// its tool is on (panel_side.go).
+	cardRight, cardAssistant := sectionCardMargin, float32(0)
 	if reserve := state.aiSectionReserve(size); reserve > 0 {
-		cardRight = reserve
+		if state.panelOnLeft(sidePanelAssistant) {
+			cardAssistant = reserve - sectionCardMargin
+		} else {
+			cardRight = reserve
+		}
 	}
 	cardRight += state.toolbarDockSideReserveFor(false, false)
-	chrome.workspaceSlot = ui.Box{}
+	chrome.workspaceSlot, chrome.lockup = ui.Box{}, ui.Box{}
 	chrome.shellBackdrop = picture || (terminal && state.desktopTransparency() > 0)
 	chrome.shellHeight = size.Height
 	chrome.shellGeometry = geometry
 	chrome.shellScroll = scroll
 	chrome.shellFullPage = fullPage
 	chrome.shellCardRight = cardRight
+	chrome.shellCardAssistant = cardAssistant
 	// The files panel is declared in the page and asks for its More menu as it
 	// paints, so the menu lifecycle starts before the page. The embedded file
 	// header also paints a popup: starting before workspace content keeps its
@@ -312,7 +326,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	workspaceSlot := chrome.workspaceSlot
 	state.paintWindowBarParts(canvas, geometry.area)
 	state.paintWindowBarScrollbar(canvas)
-	if !fullPage {
+	if !fullPage && chrome.lockup != (ui.Box{}) {
 		state.paintLockup(canvas, chrome.lockup.Rect())
 	}
 
@@ -392,12 +406,16 @@ func (state *State) windowRect() gfx.Rect {
 // longer paints underneath controls that must receive input.
 func (state *State) fileManagerPixelBounds(size gfx.Size) gfx.Rect {
 	left := float32(0)
-	if state.tabOrientation == tabsVertical && len(state.workspaceTabs) > 0 {
+	if state.verticalTabsInRail() {
 		left = state.verticalTabsReserve(size)
 	}
 	right := sectionCardMargin
 	if reserve := state.aiSectionReserve(size); reserve > 0 {
-		right = reserve
+		if state.panelOnLeft(sidePanelAssistant) {
+			left += reserve - sectionCardMargin
+		} else {
+			right = reserve
+		}
 	}
 	left += state.toolbarDockSideReserveFor(true, false)
 	right += state.toolbarDockSideReserveFor(false, false)
@@ -723,8 +741,13 @@ func (state *State) declareShell(c ui.C) {
 		}
 		ui.Row(c).Grow(1).Shrink(1).MarginSides(0, 0, state.toolbarDockBottomReserve(false), 0).Children(func() {
 			ui.Slot(c).Width(state.toolbarDockSideReserveFor(true, false)).Shrink(0)
-			state.declareNavigation(c)
-			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, sectionCardMargin, 0).
+			cardLeft := float32(0)
+			if state.navigationRailShown() {
+				state.declareNavigation(c)
+			} else {
+				cardLeft = chrome.shellCardRight
+			}
+			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, sectionCardMargin, cardLeft+chrome.shellCardAssistant).
 				Radius(radius.surface).Border(workspaceBorder, pal.windowStroke).Background(pal.workspace)
 			// The hosts page is part of this page like the panes: its header is a
 			// slot the window paints, and its Tree names, scrolls and routes its
@@ -885,7 +908,11 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 		row.Background(state.windowFrameColor())
 	}
 	row.Children(func() {
-		state.barButton(c, probe, hitHome, iconHome, m.NavHosts).MarginSides(0, barGap+2, 0, 0)
+		// The terminal-only window has no hosts page to go home to.
+		if !state.terminalOnly {
+			state.barButton(c, probe, hitHome, iconHome, m.NavHosts).MarginSides(0, barGap+2, 0, 0)
+		}
+		state.declareElevatedBadge(c)
 		if state.tabOrientation == tabsVertical {
 			if probe {
 				ui.Spacer(c)
@@ -1014,9 +1041,8 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 							color := fileTab.session.host.Color
 							entry.tint = color
 							entry.base = fill
-							fill = tabFill(pal, fill, color, active, hovered)
+							fill = tabFill(pal, fill, color, active)
 							edge := tabBorderColor(pal, color, active)
-							foreground = tabInk(pal, color, foreground)
 							if dropped {
 								// A file drag from another window would land in this
 								// tab's server folder.
@@ -1036,7 +1062,7 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 								if state.tabNumbers && entry.number != "" {
 									// File tabs follow the session tabs in the number row,
 									// as they do for the number shortcuts.
-									ui.Text(c, entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tabNumberInk(foreground, fileTab.session.host.Color)).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
+									ui.Text(c, entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tabNumberInk(foreground, color, active)).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
 								}
 								ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).LineHeight(20).Ellipsis()
 								entry.light = ui.Slot(c).Size(9, 20).MarginSides(0, 0, 0, 7)
@@ -1069,6 +1095,11 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 					}
 				})
 				state.barButton(c, probe, hitNewTab, iconPlus, m.LabelNewTab)
+				if state.terminalOnly && !probe {
+					// The button starts the default shell; a secondary press picks
+					// another, as on the sidebar's Local Terminal row.
+					state.openLocalShellPickerOn(c.Canvas(), hitNewTab, false)
+				}
 			})
 			if !probe {
 				// Over the tab row, as the stack's later child: the arrows take no
@@ -1107,9 +1138,8 @@ func (state *State) declareWorkspaceTab(c ui.C, workspace layoutcore.WorkspaceIn
 	color := state.tabColor(workspace)
 	entry.tint = color
 	entry.base = fill
-	fill = tabFill(pal, fill, color, active, hovered)
+	fill = tabFill(pal, fill, color, active)
 	edge := tabBorderColor(pal, color, active)
-	foreground = tabInk(pal, color, foreground)
 	entry.background = fill
 	entry.foreground = foreground
 	label := state.tabLabel(workspace)
@@ -1122,24 +1152,7 @@ func (state *State) declareWorkspaceTab(c ui.C, workspace layoutcore.WorkspaceIn
 	// The shared hover tooltip paints Hit, so naming it here is all it takes.
 	if !editing {
 		// A tooltip must not cover the field the name is being typed in.
-		tabOptions.Hint = label
-		if workspace.Locked {
-			tabOptions.Hint = m.TabLockedHint
-		}
-		if directory := state.tabDirectory(workspace); directory != "" {
-			if tabOptions.Hint != "" && workspace.Locked {
-				tabOptions.Hint += "\n" + directory
-			} else {
-				tabOptions.Hint = directory
-			}
-		}
-		// A desktop keeps its size and protection in the status line under the
-		// picture, which the host may have hidden: the tab says it on hover instead.
-		if session := state.tabSession(workspace); session != nil && session.desk != nil {
-			if hint := state.desktopStripLeft(session.desk, session); hint != "" {
-				tabOptions.Hint = hint
-			}
-		}
+		tabOptions.Hint = state.workspaceTabHint(workspace, label)
 	}
 	if editing {
 		// The tab under the field is not a second focusable control: the field
@@ -1173,7 +1186,7 @@ func (state *State) declareWorkspaceTab(c ui.C, workspace layoutcore.WorkspaceIn
 		entry.badge = ui.Slot(c).Size(20, 20).MarginSides(0, 7, 0, 0)
 		if state.tabNumbers && entry.number != "" {
 			// The number names the name beside it, so it carries less ink.
-			ui.Text(c, entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tabNumberInk(foreground, color)).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
+			ui.Text(c, entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tabNumberInk(foreground, color, active)).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
 		}
 		if editing {
 			// The title is the field itself, and the room the lock, the light
@@ -1225,6 +1238,39 @@ func (state *State) declareWorkspaceTab(c ui.C, workspace layoutcore.WorkspaceIn
 	})
 	entry.compact = compact
 	return entry
+}
+
+// workspaceTabHint returns the hover tooltip and accessibility hint for a
+// workspace tab, combining lock status, directory path or desktop status
+// without dropping the tab's full name.
+func (state *State) workspaceTabHint(workspace layoutcore.WorkspaceInfo, label string) string {
+	hint := label
+	if workspace.Locked {
+		hint = state.messages.TabLockedHint
+	}
+	if directory := state.tabDirectory(workspace); directory != "" {
+		if hint != "" && workspace.Locked {
+			hint += "\n" + directory
+		} else {
+			hint = directory
+		}
+	}
+	// A desktop keeps its size and protection in the status line under the
+	// picture, which the host may have hidden: the tab says it on hover instead,
+	// below the tab's full name.
+	if session := state.tabSession(workspace); session != nil && session.desk != nil {
+		if strip := state.desktopStripLeft(session.desk, session); strip != "" {
+			switch {
+			case workspace.Locked && label != "" && hint != "":
+				hint += "\n" + label + "\n" + strip
+			case hint != "":
+				hint += "\n" + strip
+			default:
+				hint = strip
+			}
+		}
+	}
+	return hint
 }
 
 // barButton declares a square icon button of the window bar. These buttons do not
@@ -1375,9 +1421,12 @@ type chromeLayout struct {
 	shellScroll    float32
 	shellFullPage  bool
 	shellCardRight float32
-	probePage      *ui.Page
-	probeView      func(ui.C)
-	probeInput     barGeometry
+	// shellCardAssistant is the room left of the section card that the
+	// assistant's card takes when it docks at the left.
+	shellCardAssistant float32
+	probePage          *ui.Page
+	probeView          func(ui.C)
+	probeInput         barGeometry
 	// tabDragDropDraw, tabDragGhostDraw, tabDragHintDraw and tabDragEdgeDraw
 	// paint the hitless elements of a tab drag. They are made once, so a warm
 	// repaint declares the overlays without allocating a method value.
@@ -1491,19 +1540,19 @@ type hostToggleBoxes struct {
 
 // declareNavigation declares the sidebar: the name of the application over the
 // pages, and the way to a shell on this computer and to the settings at the bottom.
-// A page the user hid from Settings keeps everything but its row here.
+// A page the user hid from Settings keeps everything but its row here. With the
+// tabs down the sidebar, the page rows are part of the session list below them,
+// which declares them itself: the two scroll together, so a window too short for
+// both shows less of the list and never none of the sessions.
 func (state *State) declareNavigation(c ui.C) {
 	m := state.messages
 	ui.Column(c).Width(navigationWidth).Shrink(0).Children(func() {
 		// The logo with the name beside it, painted into this slot after layout.
 		state.chrome.lockup = ui.Slot(c).Size(lockupWidth, lockupHeight).MarginSides(15, 0, 20, 0).Self(ui.Center)
-		for _, item := range sidebarPages {
-			if state.hiddenNav.has(item.page) {
-				continue
-			}
-			state.navigationItem(c, item.id, item.icon, state.navPageLabel(item.page), state.activeSection == item.section, 4)
+		if !state.verticalTabsInRail() {
+			state.declareNavigationPages(c)
 		}
-		if state.tabOrientation == tabsVertical && len(state.workspaceTabs) > 0 {
+		if state.verticalTabsInRail() {
 			state.declareVerticalTabsNav(c)
 		} else {
 			ui.Spacer(c)
@@ -1521,6 +1570,61 @@ func (state *State) declareNavigation(c ui.C) {
 	})
 }
 
+// navigationItemHeight is a sidebar row's height, and navigationItemGap the air
+// under one page row; the two give the lead the page rows take in the session
+// list (navigationLead), so a page row must keep them.
+const (
+	navigationItemHeight = float32(36)
+	navigationItemGap    = float32(4)
+)
+
+// verticalTabsInRail reports whether the session list is declared in the
+// navigation rail, under the page rows: the tabs are down the sidebar and there
+// is a session to list.
+func (state *State) verticalTabsInRail() bool {
+	return state.tabOrientation == tabsVertical && len(state.workspaceTabs) > 0
+}
+
+// declareNavigationPages declares the sidebar's page rows in order. In the
+// navigation rail's session list they scroll with the session rows, so a row the
+// keyboard has moved onto is brought into view there.
+func (state *State) declareNavigationPages(c ui.C) {
+	pitch := navigationItemHeight + navigationItemGap
+	row := 0
+	for _, item := range sidebarPages {
+		if !state.navPageShown(item.page) {
+			continue
+		}
+		state.navigationItem(c, item.id, item.icon, state.navPageLabel(item.page), state.activeSection == item.section, navigationItemGap)
+		if canvas := c.Canvas(); canvas != nil && canvas.FocusVisible() == item.id && state.revealNavigationRow(float32(row)*pitch, navigationItemHeight) {
+			// The rows' place was fixed when the list was declared; the next paint shows them moved.
+			canvas.RequestFrame()
+		}
+		row++
+	}
+}
+
+// revealNavigationRow scrolls the session list so the page row at content start,
+// which lies ahead of the tabs, is whole in view, and reports whether that moved
+// the list.
+func (state *State) revealNavigationRow(start, height float32) bool {
+	strip := &state.tabStrip
+	if strip.lead <= 0 {
+		return false
+	}
+	// The rows scroll ahead of the tabs: the tabs' offset counts from the pages'
+	// top, so the row's place in it is negative.
+	top := start - strip.lead
+	before := strip.offset
+	switch {
+	case top < strip.offset:
+		strip.offset = strip.clamp(top)
+	case top+height > strip.offset+strip.area.Height:
+		strip.offset = strip.clamp(top + height - strip.area.Height)
+	}
+	return strip.offset != before
+}
+
 // navigationItem declares one row of the sidebar: an icon and a name, filled while
 // it is the page on show or the pointer is on it.
 func (state *State) navigationItem(c ui.C, id gfx.ID, icon uint8, label string, active bool, below float32) {
@@ -1531,7 +1635,7 @@ func (state *State) navigationItem(c ui.C, id gfx.ID, icon uint8, label string, 
 	} else if c.Canvas().Hovered() == id {
 		fill = pal.surfaceSoft
 	}
-	ui.Row(c).Height(36).MarginSides(0, 9, below, 9).PadSides(0, 9, 0, 15).Gap(12).Items(ui.Center).Radius(radius.control).Background(fill).
+	ui.Row(c).Height(navigationItemHeight).MarginSides(0, 9, below, 9).PadSides(0, 9, 0, 15).Gap(12).Items(ui.Center).Radius(radius.control).Background(fill).
 		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleMenuItem, Selected: active}).Children(func() {
 		ui.Icon(c, lucideIcons[icon]).IconTransform(state.iconMotion(c.Canvas(), id, icon)).Color(pal.text)
 		ui.Text(c, label).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.text)
@@ -1608,11 +1712,11 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 		toolbarMargin      = float32(18)  // the toolbar row's own margin inside the section card
 		buttonGap          = float32(10)  // the air between the search box and the buttons
 		searchLeast        = float32(140) // the narrowest the search box stays a search box at
-		toggleWidth        = float32(82)
 		rowPad             = float32(18)
 		actionGap          = float32(4)
 		groupControlsWidth = float32(56)
 	)
+	viewControlsWidth := float32(82 + 6 + 26 + 6 + 26)
 	var plan hostsHeaderPlan
 	// A section squeezed by the assistant panel has no room for the labels: the
 	// buttons keep only their icons, whose tooltips name them, and the search box
@@ -1625,8 +1729,6 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 	plan.importWidth, plan.importIcon = toolbarButtonLayout(canvas, m.ImportMenu, iconDownload, iconDownload, plan.condensed)
 	plan.newHostWidth, plan.newHostIcon = toolbarButtonLayout(canvas, m.NewHost, iconPlus, iconPlus, plan.condensed)
 	plan.anySelected = layout.anySelected
-	// While something is checked the first label lines up with the list's left
-	// edge, so the button's padding hangs outside it (a negative margin).
 	const quietPadding = float32(12)
 	plan.actions = [...]hostsHeaderAction{
 		{hitExportHosts, m.ExportHosts, iconFileDown, len(state.hosts) > 0, false},
@@ -1654,11 +1756,18 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 				plan.actions[i].enabled = state.dashboardCanAddHosts()
 			}
 		}
-		used := canvas.TextWidthWeight(state.hostSelectionText, metrics.FontSizeS, gfx.WeightMedium) + 2*hostHeaderRowGap
+		// The actions take the chips' place in the header, beside the select-all
+		// box and the view controls, so the list below keeps its position.
+		checkWidth, _ := components.CheckboxHitExtent(state.Theme())
+		room := layout.main.Width - rowPad - hostCheckLead
+		if !layout.compact {
+			room -= checkWidth + 12 + viewControlsWidth + 2 + 2*hostHeaderRowGap
+		}
+		used := canvas.TextWidthWeight(state.hostSelectionText, metrics.FontSizeS, gfx.WeightMedium) + hostHeaderRowGap
 		for _, action := range plan.actions {
 			used += canvas.TextWidthWeight(action.label, metrics.FontSizeS, gfx.WeightSemibold) + 4 + 2*quietPadding + actionGap
 		}
-		plan.actionsCondensed = used > layout.main.Width-2*rowPad
+		plan.actionsCondensed = used > room
 		for index, action := range plan.actions {
 			plan.actionWidths[index] = canvas.TextWidthWeight(action.label, metrics.FontSizeS, gfx.WeightSemibold) + 4 + 2*quietPadding
 		}
@@ -1671,10 +1780,9 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 	// The tree takes the group filter's place while it is shown; in a window
 	// too narrow for both panes the chips come back over the list.
 	plan.sideVisible = layout.sideVisible
-	plan.showChips = state.hasHostFilter() && !layout.sideVisible
+	plan.showChips = state.hasHostFilter() && !layout.sideVisible && !plan.anySelected
 	plan.showGroupControls = plan.showChips && !state.hostFilterOn
 	plan.compactHostControls = layout.compact
-	viewControlsWidth := toggleWidth + 6 + 26 + 6 + 26
 	if plan.showChips {
 		// A short window keeps the chips on a row of their own, above the
 		// select-all box and the controls.
@@ -1757,26 +1865,29 @@ func hostsDangerButtonRecipe(t gfx.Theme, variant components.ButtonVariant, stat
 // window too narrow for one row puts the chips above them, so neither has to
 // give way.
 func (state *State) declareHostsRightHeader(c ui.C, layout hostsLayout, plan hostsHeaderPlan) {
-	pal := state.pal
 	chrome := &state.chrome
 	b := &chrome.headerBoxes
 	const (
 		rowPad    = float32(18)
 		actionGap = float32(4)
-		leftPad   = float32(12)
+		leftPad   = hostCheckLead // the select-all box centres over the rows' checkboxes
 	)
-	quietPadding := float32(12)
+	checkWidth, _ := components.CheckboxHitExtent(state.Theme())
 	ui.Column(c).Absolute().Left(layout.rightHeader.X).Top(layout.rightHeader.Y).
 		Width(layout.rightHeader.Width).Height(layout.rightHeader.Height).Children(func() {
 		if plan.compactHostControls {
 			ui.Row(c).Height(hostHeaderRowHeight).PadSides(0, rowPad, 0, leftPad).Gap(12).Items(ui.Center).Children(func() {
-				if plan.showChips {
-					state.declareHostChips(c)
+				if plan.anySelected {
+					state.declareHostBatchBar(c, plan)
+				} else {
+					if plan.showChips {
+						state.declareHostChips(c)
+					}
+					ui.Spacer(c)
 				}
-				ui.Spacer(c)
 			})
 			ui.Row(c).Height(hostHeaderRowHeight).MarginSides(hostHeaderRowGap, 0, 0, 0).PadSides(0, rowPad, 0, leftPad).Gap(12).Items(ui.Center).Children(func() {
-				b.selectAll = ui.Slot(c).Size(40, hostHeaderRowHeight).Shrink(0)
+				b.selectAll = ui.Slot(c).Size(checkWidth, hostHeaderRowHeight).Shrink(0)
 				state.declareHostScopeCheck(c, b.selectAll, hitHostSelectAll, state.hostScopeSelection.all.label, state.hostScopeSelection.all, state.hostScopeSelection.all.total == 0 || state.hostSort.enabled)
 				state.declareHostGroupControls(c, plan)
 				ui.Spacer(c)
@@ -1784,32 +1895,34 @@ func (state *State) declareHostsRightHeader(c ui.C, layout hostsLayout, plan hos
 			})
 		} else {
 			ui.Row(c).Height(hostHeaderRowHeight).PadSides(0, rowPad, 0, leftPad).Gap(12).Items(ui.Center).Children(func() {
-				b.selectAll = ui.Slot(c).Size(40, hostHeaderRowHeight).Shrink(0)
+				b.selectAll = ui.Slot(c).Size(checkWidth, hostHeaderRowHeight).Shrink(0)
 				state.declareHostScopeCheck(c, b.selectAll, hitHostSelectAll, state.hostScopeSelection.all.label, state.hostScopeSelection.all, state.hostScopeSelection.all.total == 0 || state.hostSort.enabled)
-				if plan.showChips {
-					state.declareHostChips(c)
+				if plan.anySelected {
+					state.declareHostBatchBar(c, plan)
+				} else {
+					if plan.showChips {
+						state.declareHostChips(c)
+					}
+					ui.Spacer(c)
+					state.declareHostGroupControls(c, plan)
 				}
-				ui.Spacer(c)
-				state.declareHostGroupControls(c, plan)
 				state.declareHostViewControls(c)
 			})
 		}
-		if plan.anySelected {
-			ui.Row(c).Height(hostHeaderRowHeight).MarginSides(hostHeaderRowGap, 0, 0, 0).PadSides(0, rowPad, 0, leftPad).Gap(hostHeaderRowGap).Items(ui.Center).Children(func() {
-				actionsLeft := -quietPadding
-				if plan.actionsCondensed {
-					actionsLeft = 0
-				}
-				ui.Row(c).Gap(actionGap).MarginSides(0, 0, 0, actionsLeft).Children(func() {
-					for index, action := range plan.actions {
-						b.buttons[index] = state.declareHostBatchAction(c, action, plan.actionWidths[index], plan.actionsCondensed)
-					}
-				})
-				ui.Spacer(c)
-				ui.Text(c, state.hostSelectionText).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).Ellipsis().Shrink(1)
-			})
+	})
+}
+
+// declareHostBatchBar declares the batch actions over the checked hosts and
+// their count, in the place the group chips take while nothing is checked.
+func (state *State) declareHostBatchBar(c ui.C, plan hostsHeaderPlan) {
+	const actionGap = float32(4)
+	ui.Row(c).Gap(actionGap).Children(func() {
+		for index, action := range plan.actions {
+			state.chrome.headerBoxes.buttons[index] = state.declareHostBatchAction(c, action, plan.actionWidths[index], plan.actionsCondensed)
 		}
 	})
+	ui.Spacer(c)
+	ui.Text(c, state.hostSelectionText).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.muted).Ellipsis().Shrink(1)
 }
 
 // declareHostChips declares the group chips that stand in for the tree in the
@@ -2513,19 +2626,19 @@ func (state *State) declareHostTreeRow(c ui.C, d *hostRowDrawer, rowWidth, left 
 					// Flex measures a checkbox by its full desktop interaction
 					// region, not by the 16px square it paints. Reserve that exact
 					// box for the grip so every following column stays pixel-stable.
-					d.grip = ui.Slot(c).Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, 10)
+					d.grip = ui.Slot(c).Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
 				} else {
-					d.check = ui.Slot(c).Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, 10)
+					d.check = ui.Slot(c).Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
 					state.declareHostRowCheck(c, d.check, hitHostCheckList.At(int(host.ID)), state.hostPrivacySemanticLabel(host), state.hostSelected(host.ID))
 				}
-				d.avatar = ui.Slot(c).Size(36, 36).MarginSides(0, 10, 0, 0)
-				ui.Column(c).Width(nameWidth).Shrink(0).Gap(2).Children(func() {
+				d.avatar = ui.Slot(c).Size(hostAvatarSize, hostAvatarSize).MarginSides(0, 12, 0, 3)
+				ui.Column(c).Width(nameWidth).Shrink(0).Children(func() {
 					if state.hostPrivacy.enabled {
-						d.name = ui.Slot(c).Height(22)
-						d.subtitle = ui.Slot(c).Height(19)
+						d.name = ui.Slot(c).Height(hostNameLeading)
+						d.subtitle = ui.Slot(c).Height(hostSubtitleLeading)
 					} else {
-						ui.Text(c, host.Label).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(22).Ellipsis()
-						ui.Text(c, state.hostSubtitle(host)).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(19).Ellipsis()
+						ui.Text(c, host.Label).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
+						ui.Text(c, state.hostSubtitle(host)).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
 					}
 				})
 			})
@@ -2543,13 +2656,13 @@ func (state *State) declareHostTreeRow(c ui.C, d *hostRowDrawer, rowWidth, left 
 				ui.Row(c).Width(tagsRoom).Shrink(0).Gap(5).Items(ui.Center).Children(func() {
 					if showProtocol {
 						color := hostProtocolTagColor(pal, host.Protocol)
-						ui.Badge(c, protocolLabel).Height(24).PadX(7).PadY(0).Items(ui.Center).Radius(12).
+						ui.Badge(c, protocolLabel).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
 							Background(withAlpha(color, 0.14)).Children(func() {
 							ui.Text(c, protocolLabel).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(color)
 						})
 					}
 					for _, tag := range tagList[:tagCount] {
-						ui.Badge(c, tag).Height(24).PadX(7).PadY(0).Items(ui.Center).Radius(12).
+						ui.Badge(c, tag).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
 							Background(pal.surface).Children(func() {
 							ui.Text(c, tag).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted)
 						})
@@ -2591,6 +2704,9 @@ func (state *State) paintHostListRow(ctx *ui.DrawContext, d *hostRowDrawer) {
 	case hostTreeHost:
 		host := state.hosts[entry.HostIndex]
 		list := &state.hostList
+		if tip := state.hostNotesTooltip(host); tip != "" {
+			canvas.HintSince(gfx.Mark{}, list.tree.RowID(i), tip)
+		}
 		hovered := canvas.Hovered() == list.tree.RowID(i) || canvas.Hovered() == list.tree.DisclosureID(i)
 		background := state.paintHostTreeRow(canvas, row, content, host, hovered)
 		state.paintHostTreeRowControls(canvas, row, host, d, background)
@@ -2610,10 +2726,19 @@ func (state *State) paintHostGroupTreeRow(canvas *gfx.Canvas, row, content gfx.R
 }
 
 const (
-	hostGroupRowHeight = 42
-	hostRowHeight      = 64
+	hostGroupRowHeight = 34
+	hostRowHeight      = 48
+	// A list row's avatar and its two lines of text: the name above, the
+	// account below.
+	hostAvatarSize      = 30
+	hostNameLeading     = 20
+	hostSubtitleLeading = 18
 	// The header's rows, shared by its paint and by the page that gives it
 	// room: the filter line and, while hosts are checked, the batch actions.
+	// hostCheckLead is the air left of a host row's checkbox; the select-all box
+	// over the list starts at the same distance so the two line up.
+	hostCheckLead = 10
+
 	hostHeaderRowHeight = 28
 	hostHeaderRowGap    = 12
 )
@@ -2733,13 +2858,13 @@ func (state *State) paintHostTreeRowControls(canvas *gfx.Canvas, row gfx.Rect, h
 		if state.hostPrivacy.nameHidden() {
 			state.paintHostPrivacyMask(canvas, name, host.Label, gfx.TextStyle{Size: metrics.FontSizeM, Weight: gfx.WeightSemibold, Color: state.pal.text})
 		} else {
-			paintHostGridLine(canvas, host.Label, name, 22, gfx.TextStyle{Size: metrics.FontSizeM, Weight: gfx.WeightSemibold, Color: state.pal.text})
+			paintHostGridLine(canvas, host.Label, name, hostNameLeading, gfx.TextStyle{Size: metrics.FontSizeM, Weight: gfx.WeightSemibold, Color: state.pal.text})
 		}
 		subtitle := d.subtitle.Rect()
 		if state.hostPrivacy.userHidden() && state.hostPrivacySubtitleIsUser(host) {
 			state.paintHostPrivacyMask(canvas, subtitle, state.hostSubtitle(host), gfx.TextStyle{Size: metrics.FontSizeS, Color: state.pal.muted})
 		} else {
-			paintHostGridLine(canvas, state.hostSubtitle(host), subtitle, 19, gfx.TextStyle{Size: metrics.FontSizeS, Color: state.pal.muted})
+			paintHostGridLine(canvas, state.hostSubtitle(host), subtitle, hostSubtitleLeading, gfx.TextStyle{Size: metrics.FontSizeS, Color: state.pal.muted})
 		}
 		if d.address.Valid() {
 			state.paintHostPrivacyTarget(canvas, d.address.Rect(), host, 22, gfx.TextStyle{Size: metrics.FontSizeS, Weight: gfx.WeightMedium, Color: state.pal.text})
@@ -2836,24 +2961,26 @@ func (state *State) paintNoMatches(canvas *gfx.Canvas) {
 // lucideIcons maps the internal icon kinds to compiled Lucide icons
 // generated by `viva icons` from the SVG sources in icons/.
 var lucideIcons = [...]gfx.Icon{
-	iconHosts:    icons.Server,
-	iconDesktop:  icons.Monitor,
-	iconHelp:     icons.CircleHelp,
-	iconKey:      icons.Key,
-	iconGlobe:    icons.Globe,
-	iconForward:  icons.ArrowRightLeft,
-	iconKnown:    icons.BookOpen,
-	iconSettings: icons.Settings,
-	iconSearch:   icons.Search,
-	iconTerminal: icons.Terminal,
-	iconSerial:   icons.Serial,
-	iconPlus:     icons.Plus,
-	iconSun:      icons.Sun,
-	iconMoon:     icons.Moon,
-	iconClose:    icons.X,
-	iconHome:     icons.Grid2x2,
-	iconCheck:    icons.Check,
-	iconPause:    icons.Pause,
+	iconHosts:          icons.Server,
+	iconDesktop:        icons.Monitor,
+	iconHelp:           icons.CircleHelp,
+	iconKey:            icons.Key,
+	iconGlobe:          icons.Globe,
+	iconForward:        icons.ArrowRightLeft,
+	iconKnown:          icons.BookOpen,
+	iconSettings:       icons.Settings,
+	iconSearch:         icons.Search,
+	iconTerminal:       icons.Terminal,
+	iconSquareTerminal: icons.SquareTerminal,
+	iconScissors:       icons.Scissors,
+	iconSerial:         icons.Serial,
+	iconPlus:           icons.Plus,
+	iconSun:            icons.Sun,
+	iconMoon:           icons.Moon,
+	iconClose:          icons.X,
+	iconHome:           icons.Grid2x2,
+	iconCheck:          icons.Check,
+	iconPause:          icons.Pause,
 
 	iconFile:            icons.File,
 	iconLink:            icons.Link,
@@ -2864,6 +2991,7 @@ var lucideIcons = [...]gfx.Icon{
 	iconPencil:          icons.Pencil,
 	iconTrash:           icons.Trash2,
 	iconLock:            icons.Lock,
+	iconShield:          icons.Shield,
 	iconRefresh:         icons.RotateCw,
 	iconArrowUp:         icons.ArrowUp,
 	iconFolderOpen:      icons.FolderOpen,
@@ -2914,7 +3042,7 @@ var lucideIcons = [...]gfx.Icon{
 	iconEyeOff:              icons.EyeOff,
 	iconEllipsis:            icons.Ellipsis,
 	iconWrench:              icons.Wrench,
-	iconProcess:             icons.Process,
+	iconProcess:             icons.LinuxDocker,
 	iconDirectoryTree:       icons.PanelLeft,
 	iconListTree:            icons.ListTree,
 	iconArrowUpDown:         icons.ArrowUpDown,
@@ -3076,6 +3204,8 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareMoveHostGroupDialog(c)
 	case modalHostKey:
 		state.declareHostKeyDialog(c)
+	case modalHostKeyDeploy:
+		state.declareHostKeyDeployment(c)
 	case modalPassword:
 		state.declarePasswordDialog(c)
 	case modalCloseTabs:
@@ -3124,6 +3254,8 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareSnippetDeleteDialog(c)
 	case modalSnippetGroups:
 		state.declareSnippetGroupsDialog(c)
+	case modalSnippetMoveGroup:
+		state.declareSnippetMoveGroupDialog(c)
 	case modalSnippetGroupRename:
 		state.declareSnippetGroupRenameDialog(c)
 	case modalSnippetGroupDelete:
@@ -3321,6 +3453,8 @@ func (state *State) declareHostFormBody(c ui.C, title string) {
 						state.declareHostEncodingPicker(c, b.encoding, rowHeight)
 					}
 				})
+				b.notes = ui.Slot(c).Height(hostNotesAreaHeight)
+				state.declareHostTextAreaField(c, b.notes, &form.fieldNotes, hitDialogNotes, &editor.notes, state.messages.FieldHostNotes, state.messages.FieldHostNotesPlaceholder, hostNotesAreaHeight)
 				if networkHost {
 					// The proxy is its own row: sharing the icon row clipped both the
 					// icon value and the proxy summary on VNC, RDP and Telnet.
@@ -3736,6 +3870,7 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemDarwin, "macOS"},
 	{sshconn.SystemManjaro, "Manjaro"},
 	{sshconn.SystemNixOS, "NixOS"},
+	{sshconn.SystemOpenEuler, "openEuler"},
 	{sshconn.SystemOpenMediaVault, "OpenMediaVault"},
 	{sshconn.SystemOpenSUSE, "openSUSE"},
 	{sshconn.SystemOpenWrt, "OpenWrt"},

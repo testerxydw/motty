@@ -368,7 +368,7 @@ func (state *State) firstLiveWorkspaceSession() *Session {
 // directly; a tool this does not know yet counts as offered rather than
 // vanishing from the rail (see terminalToolbarOffers).
 func (state *State) terminalToolbarShowsOnSide(session *Session, left bool) bool {
-	if session == nil {
+	if session == nil || state.terminalOnly {
 		return false
 	}
 	managed := state.workspaceManaged(state.deck.ActiveWorkspace())
@@ -933,7 +933,7 @@ func (state *State) toolbarDockPointer(event gfx.PointerEvent) gfx.EventResult {
 		drop := state.toolbarDockDropAt(gfx.Point{X: event.X, Y: event.Y})
 		dock.drag = toolbarDockDrag{}
 		if drop.valid {
-			state.moveToolbarDockTool(finished.tool.id, drop.zone, drop.before)
+			state.moveToolbarDockTool(finished.tool.id, drop.zone, drop.before, true)
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}

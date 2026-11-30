@@ -62,6 +62,7 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		"tab_double_click":        true,
 		"tab_numbers":             true,
 		"vertical_tabs_grouping":  true,
+		"vertical_tabs_width":     true,
 		"workspace_layouts":       true,
 		"sftp_local_bookmarks":    true,
 		"sftp_download_directory": true, "default_editor": true, "custom_editor_path": true,
@@ -81,7 +82,7 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		// and how it orders them are this computer's own layout, not a
 		// preference to sync.
 		"commands_shown": true, "commands_side": true, "commands_sort": true, "commands_hidden_groups": true, "commands_collapsed_groups": true, "commands_width": true,
-		"commands_sidebar_left": true,
+		"commands_rows": true, "commands_sidebar_left": true,
 		// The shells a computer hides from its pickers name this machine's own
 		// programs and distributions; another device hides its own.
 		"hidden_shells": true,
@@ -97,11 +98,17 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		// holds that one computer's selection never reaches another.
 		"hidden_nav": true, "sync_excluded": true,
 		// SQL text, favorites and table projections belong to this computer, not the shared profiles.
-		"database_history": true, "database_favorites": true, "database_column_views": true,
+		"database_history": true, "database_favorites": true, "database_query_folders": true, "database_column_views": true,
 		// The multi-line paste confirmation belongs to this computer. Its
 		// absence in a saved state means on, which a shared setting could not
 		// express when another device turns it back on.
 		"terminal_paste_confirm_off": true,
+		// The local-terminal-only interface is how this computer's window is
+		// laid out; another device keeps its own host management.
+		"terminal_only": true,
+		// Ligatures depend on the font this computer has installed, which is
+		// its own choice, like the font itself.
+		"terminal_ligatures_off": true,
 	}
 	entity := map[string]bool{}
 	for _, field := range entityFields {
@@ -185,7 +192,7 @@ func TestAStateComesBackFromItsRecordsAsItWas(t *testing.T) {
 	}
 }
 
-func TestDatabaseProfilesAreRecordsKeyedByIDAndFormat29BlocksOlderWriters(t *testing.T) {
+func TestDatabaseProfilesAreRecordsKeyedByIDAndFormat30BlocksOlderWriters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.db")
 	want := richState()
 	if err := saveState(path, want); err != nil {
@@ -215,8 +222,8 @@ func TestDatabaseProfilesAreRecordsKeyedByIDAndFormat29BlocksOlderWriters(t *tes
 			t.Errorf("database profile record %q is missing; records: %v", profile.ID, found)
 		}
 	}
-	if _, _, err := configstore.ReadOnly(path, 28); !errors.Is(err, configstore.ErrTooNew) {
-		t.Fatalf("a format-28 build could overwrite database profiles: %v", err)
+	if _, _, err := configstore.ReadOnly(path, 29); !errors.Is(err, configstore.ErrTooNew) {
+		t.Fatalf("a format-29 build could overwrite database profiles or highlight rules: %v", err)
 	}
 	got, report, err := loadState(path)
 	if err != nil || report.outcome != loadOK || !reflect.DeepEqual(got.DatabaseProfiles, want.DatabaseProfiles) {

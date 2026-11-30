@@ -339,8 +339,25 @@ func (state *State) ensureContextSFTP() {
 	if !ok || !context.Open || context.Kind != layoutcore.ContextSFTP {
 		return
 	}
-	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files == nil {
-		state.openSFTP(session) // a session that is not connected is left alone
+	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
+		if view := session.files; view == nil || !view.local && view.worker == nil {
+			state.openSFTP(session) // a session that is not connected is left alone
+		}
+	}
+}
+
+// refreshReturnedLocalFiles reads the folder of a local files panel again as
+// the workspace comes back from another page. Nothing watches that folder, so
+// what changed on disk while the panel was hidden shows up here once, on the
+// way back, the way the remote side reads its folder again when it reattaches
+// its worker. It must not run from syncActiveSession: that runs on every paint.
+func (state *State) refreshReturnedLocalFiles() {
+	context, ok := state.deck.Context(state.deck.ActiveWorkspace())
+	if !ok || !context.Open || context.Kind != layoutcore.ContextSFTP {
+		return
+	}
+	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil && session.files.local {
+		_ = state.refreshLocalDirectory(session.files)
 	}
 }
 
@@ -348,7 +365,10 @@ func (state *State) ensureContextSFTP() {
 // has the files panel open. This allows background tabs with an open file panel
 // to load SFTP in the background upon connection instead of waiting for tab activation.
 func (state *State) ensureSessionContextSFTP(session *Session) {
-	if session == nil || session.files != nil {
+	if session == nil {
+		return
+	}
+	if view := session.files; view != nil && (view.local || view.worker != nil) {
 		return
 	}
 	if session.ID == state.activeSessionID {

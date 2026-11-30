@@ -23,6 +23,7 @@ type hostEditor struct {
 	label   text.Editor
 	address text.Editor
 	user    text.Editor
+	notes   text.Editor
 	// password is the value shown in this dialog: what was typed, or the saved one
 	// read back from the vault. It is never copied into Host; a successful submit
 	// stores it separately.
@@ -98,6 +99,9 @@ type hostEditor struct {
 	// interactiveOnly is the host's "Interactive session only" switch: it keeps
 	// the connection to the pty and shell a gateway permits.
 	interactiveOnly bool
+	// deviceConsole is the host's "Network device CLI" switch. It implies the
+	// interactive session only, whose switch then shows checked and inert.
+	deviceConsole bool
 	// agentAccess is the "Allow MCP agents to use this host" switch. It is not
 	// part of the host: it is kept for this computer (see savedState.AgentHosts).
 	agentAccess        bool
@@ -153,6 +157,8 @@ type hostEditor struct {
 	// resolutionCustom the size typed when the choice is a custom one.
 	resolution       desktopSize
 	resolutionCustom text.Editor
+	// desktopScale is the remote interface scale choice of an RDP host.
+	desktopScale desktopScale
 	// ports are the serial ports found when the picker was last opened.
 	ports []serial.Port
 }
@@ -175,6 +181,7 @@ const (
 	fieldIdleInterval
 	fieldIdleInputCustom
 	fieldResolution
+	fieldNotes
 	fieldCount
 )
 
@@ -209,6 +216,8 @@ func (editor *hostEditor) field(field hostField) *text.Editor {
 		return &editor.resolutionCustom
 	case fieldIdleInputCustom:
 		return &editor.idleInputCustom
+	case fieldNotes:
+		return &editor.notes
 	default:
 		return &editor.port
 	}
@@ -218,10 +227,14 @@ func (editor *hostEditor) field(field hostField) *text.Editor {
 // carry them.
 func (editor *hostEditor) value(field hostField) string {
 	raw := editor.field(field).String()
-	if field == fieldLoginCommand {
+	switch field {
+	case fieldLoginCommand:
 		return normalizeLoginCommand(raw)
+	case fieldNotes:
+		return normalizeHostNotes(raw)
+	default:
+		return strings.TrimSpace(raw)
 	}
-	return strings.TrimSpace(raw)
 }
 
 // moshTerminal reports whether the form describes a mosh session, whose
@@ -325,7 +338,7 @@ func (editor *hostEditor) validate(hosts []Host, ignoreID uint32, messages i18n.
 		editor.advancedOpen = true
 		return messages.Tools.ErrMoshForwarding
 	}
-	if editor.moshTerminal() && editor.interactiveOnly {
+	if editor.moshTerminal() && (editor.interactiveOnly || editor.deviceConsole) {
 		editor.advancedOpen = true
 		return messages.Tools.ErrMoshInteractive
 	}
@@ -349,6 +362,9 @@ func (editor *hostEditor) validate(hosts []Host, ignoreID uint32, messages i18n.
 	if _, ok := normalizeHostColor(editor.value(fieldColor)); !ok {
 		return messages.ErrHostColorInvalid
 	}
+	if !validHostNotes(editor.value(fieldNotes)) {
+		return messages.ErrHostNotesInvalid
+	}
 	candidate := editor.host(0)
 	for _, host := range hosts {
 		if host.ID != ignoreID && sameHost(host, candidate) && sameHostGroup(host, candidate) {
@@ -365,6 +381,8 @@ var serialPorts = serial.Ports
 func (editor *hostEditor) load(host Host) {
 	editor.agentAccessChanged = false
 	editor.form = hostFormScroll{}
+	editor.notes = text.Editor{}
+	editor.notes.Insert(host.Notes)
 	editor.color = text.Editor{}
 	editor.color.Insert(host.Color)
 	editor.label = text.Editor{}
@@ -394,11 +412,12 @@ func (editor *hostEditor) load(host Host) {
 	editor.forwardX11 = host.ForwardX11
 	editor.agentForward = host.AgentForward
 	editor.interactiveOnly = host.InteractiveOnly
+	editor.deviceConsole = host.DeviceConsole
 	editor.noHistory = host.NoHistory
 	editor.proxy, editor.proxyProfile, editor.proxyBypass = cloneOutboundProxy(host.Proxy), host.ProxyProfile, host.ProxyBypass
 	editor.proxyPassword = ""
 	editor.transfer = host.Transfer
-	editor.advancedOpen = host.isSSH() && (host.Algo != nil || host.ForwardX11 || host.AgentForward || host.InteractiveOnly || host.NoHistory || host.IdentitiesOnly || host.LoginCommand != "" || host.LoginCommandPolicy != loginFailureStop)
+	editor.advancedOpen = host.isSSH() && (host.Algo != nil || host.ForwardX11 || host.AgentForward || host.interactiveOnly() || host.NoHistory || host.IdentitiesOnly || host.LoginCommand != "" || host.LoginCommandPolicy != loginFailureStop)
 	if idleKeepAliveProtocol(host.Protocol) && (host.IdleKeepAlive > 0 || host.IdleInput != idleInputProtocolDefault) {
 		editor.advancedOpen = true
 	}
@@ -427,12 +446,12 @@ func (editor *hostEditor) load(host Host) {
 	editor.standardSecurity = host.Protocol == protocolRDP && host.StandardSecurity
 	editor.legacyTLS = host.Protocol == protocolRDP && host.LegacyTLS
 	editor.colorDepth, editor.desktopEncoding, editor.effects = 0, desktop.EncodingAuto, desktop.DefaultEffects()
-	editor.resolution, editor.resolutionCustom = desktopSize{}, text.Editor{}
+	editor.resolution, editor.resolutionCustom, editor.desktopScale = desktopSize{}, text.Editor{}, desktopScaleDefault
 	switch host.Protocol {
 	case protocolVNC:
 		editor.colorDepth, editor.desktopEncoding = host.ColorDepth, host.PreferredEncoding
 	case protocolRDP:
-		editor.colorDepth, editor.effects = host.ColorDepth, host.desktopEffects()
+		editor.colorDepth, editor.effects, editor.desktopScale = host.ColorDepth, host.desktopEffects(), host.DesktopScale
 		if size, fixed := host.fixedDesktopSize(); fixed {
 			editor.resolution = desktopSizeChoice(size)
 			if editor.resolution == customDesktopSize {
@@ -470,6 +489,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		ID:       id,
 		Label:    editor.value(fieldLabel),
 		Group:    editor.value(fieldGroup),
+		Notes:    editor.value(fieldNotes),
 		Icon:     editor.icon,
 		Address:  editor.value(fieldAddress),
 		User:     editor.value(fieldUser),
@@ -504,6 +524,9 @@ func (editor *hostEditor) host(id uint32) Host {
 		if size, ok := editor.resolutionSize(); ok {
 			host.DesktopWidth, host.DesktopHeight = savedDesktopSize(size.width, size.height)
 		}
+		// A fixed resolution is at 100% whatever the choice; it is kept for
+		// when the host follows its pane again.
+		host.DesktopScale = editor.desktopScale
 		if editor.effects != desktop.DefaultEffects() {
 			effects := editor.effects
 			host.Effects = &effects
@@ -523,6 +546,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		host.ForwardX11 = editor.forwardX11
 		host.AgentForward = editor.agentForward
 		host.InteractiveOnly = editor.interactiveOnly
+		host.DeviceConsole = editor.deviceConsole
 		host.NoHistory = editor.noHistory
 		host.LoginCommand = editor.value(fieldLoginCommand)
 		host.LoginCommandPolicy = editor.loginFailurePolicy
@@ -561,6 +585,7 @@ func (editor *hostEditor) host(id uint32) Host {
 func (editor *hostEditor) reset() {
 	editor.loadWSL(Host{})
 	editor.form = hostFormScroll{}
+	editor.notes = text.Editor{}
 	editor.color = text.Editor{}
 	editor.label = text.Editor{}
 	editor.address = text.Editor{}
@@ -585,6 +610,7 @@ func (editor *hostEditor) reset() {
 	editor.identitiesOnly = false
 	editor.authOpen, editor.identityOpen, editor.credentialOpen = false, false, false
 	editor.forwardX11, editor.agentForward, editor.noHistory, editor.transfer = false, false, false, transferAuto
+	editor.interactiveOnly, editor.deviceConsole = false, false
 	editor.agentAccess = false
 	editor.agentAccessChanged = false
 	editor.proxy, editor.proxyPassword = nil, ""

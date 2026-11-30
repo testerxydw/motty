@@ -35,7 +35,7 @@ type hostFormScroll struct {
 	fieldLabel, fieldAddress, fieldUser, fieldPassphrase, fieldPort dialogField
 	fieldIdleInterval, fieldIdleCustomInput                         dialogField
 	fieldAlgoCustom, fieldLoginCommand, fieldOTP                    dialogField
-	fieldResolution                                                 dialogField
+	fieldResolution, fieldNotes                                     dialogField
 	wslUserField, wslDirectoryField, wslCommandField                dialogField
 	wslDistroField                                                  ui.FormFieldState
 	wslDistroBox                                                    ui.Box
@@ -113,6 +113,8 @@ type hostFormScroll struct {
 	qualityBody hostQualityBody
 	// resolutionBody is the resolution rows of an RDP host.
 	resolutionBody hostResolutionBody
+	// scaleBody is the remote scale row of an RDP host.
+	scaleBody hostScaleBody
 	// idleLayout and idleInputLayout are the probe values this frame's rows were
 	// laid out for, before a click writes the values the next frame shows.
 	idleLayout      idleKeepAlivePreset
@@ -127,11 +129,11 @@ type hostFormChoiceIDs struct {
 // hostFormBody is where the host form's body put each control: the slots it
 // paints by hand and the Box each page Choice was declared in.
 type hostFormBody struct {
-	protocol, label, endpoint, group, tags, encoding       ui.Box
-	iconField, colorField, transfer, proxy, jump, advanced ui.Box
-	vncRows                                                ui.Box
-	flow, algo                                             ui.Box
-	backspace                                              ui.Box
+	protocol, label, endpoint, group, tags, notes, encoding ui.Box
+	iconField, colorField, transfer, proxy, jump, advanced  ui.Box
+	vncRows                                                 ui.Box
+	flow, algo                                              ui.Box
+	backspace                                               ui.Box
 	// proxyRow and jumpRow are the controls the proxy and jump fields place,
 	// and proxyAction and jumpAction the slots their buttons are painted in.
 	proxyRow, jumpRow       ui.Box
@@ -143,7 +145,7 @@ type hostFormBody struct {
 	advancedHeader, advancedHeaderIcon ui.Box
 	// fields are the page's text fields of this frame, for the tab ring: a control
 	// outside the clipped viewport is still reachable from the keyboard.
-	fields     [10]hostFormFieldRef
+	fields     [16]hostFormFieldRef
 	fieldCount int
 }
 
@@ -254,7 +256,7 @@ func (state *State) scrollHostForm(event gfx.ScrollEvent) gfx.EventResult {
 // its list open: the open list owns the wheel wherever the pointer is.
 func (state *State) hostFormPageListOpen() bool {
 	f := &state.editor.form
-	for _, box := range [...]ui.Box{f.iconBox, f.authBox, f.portsBox, f.idleIntervalBox, f.idleUnitBox, f.idleInputBox, f.qualityBody.depthBox, f.qualityBody.encodingBox, f.resolutionBody.box} {
+	for _, box := range [...]ui.Box{f.iconBox, f.authBox, f.portsBox, f.idleIntervalBox, f.idleUnitBox, f.idleInputBox, f.qualityBody.depthBox, f.qualityBody.encodingBox, f.resolutionBody.box, f.scaleBody.box} {
 		if !box.Valid() {
 			continue
 		}

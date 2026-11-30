@@ -249,6 +249,22 @@ type Options struct {
 	// StartAtLogin reads and changes starting the program at login. Nil hides
 	// the setting.
 	StartAtLogin *LoginStart
+	// StartElevated starts a copy of the program with administrator rights,
+	// given the arguments the copy is launched with (ElevatedTerminalArgs). Nil
+	// hides every way to ask for one: this system has none, or the program
+	// already runs with the rights.
+	StartElevated func(args []string) error
+	// Elevated makes this an elevated window: one of the copy that
+	// StartElevated started. It shows the user's own look and nothing else of the
+	// profile, and writes none of it; see elevated.go.
+	Elevated bool
+	// InstalledShells lists the shells this computer offers for a local terminal.
+	// Nil looks at the computer.
+	InstalledShells func() []localshell.Choice
+	// StartShell is the shell the first terminal of an elevated window runs: a
+	// program path, or "wsl:" and a distribution. A request the computer's own
+	// shells do not include starts the default one. Empty is the default.
+	StartShell string
 	// StatusArea reports whether the application has an icon in the status
 	// area, which is what makes "stay there on close" a choice. Nil, or false,
 	// hides the setting.
@@ -314,9 +330,10 @@ type Options struct {
 	// pixel size, as the file panel shows an application bundle with its own icon.
 	// Nil uses app.FileIcon.
 	FileIcon func(path string, pixels int) (gfx.Bitmap, error)
-	// EditPollInterval is how often a file open in the system's editor is looked
-	// at for a save. Zero means a second.
-	EditPollInterval time.Duration
+	// EditQuietPeriod is how long a file open in the system's editor must stay
+	// as the editor wrote it before it is sent back. Zero means
+	// defaultEditQuietPeriod.
+	EditQuietPeriod time.Duration
 	// PreferredLanguages is the system's language list, most preferred first. It
 	// decides the language of a user who has not chosen one. Nil uses
 	// app.PreferredLanguages.
@@ -460,8 +477,8 @@ func (options Options) withDefaults() Options {
 	if options.FileIcon == nil {
 		options.FileIcon = app.FileIcon
 	}
-	if options.EditPollInterval <= 0 {
-		options.EditPollInterval = defaultEditPollInterval
+	if options.EditQuietPeriod <= 0 {
+		options.EditQuietPeriod = defaultEditQuietPeriod
 	}
 	if options.OpenURL == nil {
 		options.OpenURL = app.OpenURL
@@ -483,7 +500,7 @@ func (options Options) withDefaults() Options {
 	}
 	if options.WatchNetworkChanges == nil {
 		options.WatchNetworkChanges = func(report func(linkwatch.Change)) func() {
-			return linkwatch.Watch(linkwatch.DefaultInterval, report)
+			return linkwatch.Watch(report)
 		}
 	}
 	if options.SetNativeAppearance == nil {
@@ -574,6 +591,7 @@ const (
 	modalRuleManager
 	modalSnippetDelete
 	modalSnippetGroups
+	modalSnippetMoveGroup
 	modalSnippetGroupRename
 	modalSnippetGroupDelete
 	modalSnippetVariables
@@ -615,6 +633,7 @@ const (
 	modalPasteReview
 	modalIconColorPicker
 	modalAgentHosts
+	modalHostKeyDeploy
 	modalAppLock
 	modalRecordingPlayback
 	modalDatabaseProfile
@@ -795,7 +814,7 @@ func (state *State) sshConfigFor(session *Session, host Host) (config sshconn.Co
 	// transport will: a later host edit, or another host at the same address,
 	// must not describe this dial after the fact.
 	session.authentication = config.Authentication[sshconn.Endpoint{Host: config.Host, Port: config.Port, User: config.User}]
-	session.interactiveOnly = config.InteractiveOnly
+	session.interactiveOnly, session.deviceConsole = config.InteractiveOnly, config.DeviceConsole
 	return config, valid
 }
 
@@ -853,7 +872,7 @@ func (state *State) shareFrom(session *Session, host Host) (Connection, *Session
 			other.dialedAlgoMode != session.dialedAlgoMode || other.dialedAlgoList != session.dialedAlgoList ||
 			other.dialedHostAuth != session.dialedHostAuth || other.dialedHostIdentity != session.dialedHostIdentity ||
 			other.dialedHostCredential != session.dialedHostCredential || other.dialedHostIdentitiesOnly != session.dialedHostIdentitiesOnly ||
-			other.interactiveOnly != session.interactiveOnly ||
+			other.interactiveOnly != session.interactiveOnly || other.deviceConsole != session.deviceConsole ||
 			!other.sshOptions.Equal(session.sshOptions) || !other.authentication.Equal(session.authentication) {
 			continue
 		}
@@ -958,6 +977,7 @@ func (state *State) Wake() {
 	state.applyLinkChange()
 	state.advanceReconnects()
 	state.pumpHostTest()
+	state.pollHostKeyDeployment()
 	state.probeLatency()
 	findNow := state.now()
 	for index := range state.sessions {
@@ -1014,9 +1034,7 @@ func (state *State) Wake() {
 	state.syncNoteWindows()
 	state.aiPumpCLILogin()
 	state.syncRemoteToolsWindows()
-	if len(state.edits.list) > 0 && !state.edits.watching {
-		state.watchExternalEdits()
-	}
+	state.pumpExternalEdits()
 	// Sessions were created, ended, or moved into a retry above: the network
 	// watcher follows the live ones, so idle windows poll nothing.
 	state.syncLinkWatch()
@@ -1059,6 +1077,7 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.method = status.Method
 	}
 	state.adoptSystem(session, status)
+	state.adoptProbesAnswered(session, status)
 	state.adoptProbeRefusal(session, status)
 	switch {
 	case status.EndpointRole == sshconn.EndpointProxyJump && status.Phase != sshconn.PhaseConnected:
@@ -1259,11 +1278,39 @@ func shouldAdoptSystem(known, reported sshconn.RemoteSystem, provisional bool) b
 // client's own probes to the interactive session, the only kind it permits. The
 // retry that follows, automatic or by Enter, then opens a shell instead of
 // asking the server the same question again.
+//
+// A server that has run one of the client's probes permits them, so a close
+// that follows a failed probe is the link's, not the server's: a poor network
+// ends connections in the middle of a probe just as a gateway does. Such a host
+// is never saved as interactive-only for it.
 func (state *State) adoptProbeRefusal(session *Session, status sshconn.Status) {
-	if !status.ProbeRefused || !session.host.isSSH() || session.host.InteractiveOnly {
+	if !status.ProbeRefused || session.host.ProbesAnswered || !session.host.isSSH() || session.host.interactiveOnly() {
 		return
 	}
 	state.setHostInteractiveOnly(session)
+}
+
+// adoptProbesAnswered records on the host that its server ran a command probe,
+// for this tab, the saved host and every other tab open on it.
+func (state *State) adoptProbesAnswered(session *Session, status sshconn.Status) {
+	if !status.ProbesAnswered || session.host.ProbesAnswered {
+		return
+	}
+	session.host.ProbesAnswered = true
+	if session.HostID != 0 {
+		for index := range state.hosts {
+			if state.hosts[index].ID == session.HostID {
+				state.hosts[index].ProbesAnswered = true
+				break
+			}
+		}
+		for index := range state.sessions {
+			if state.sessions[index].HostID == session.HostID {
+				state.sessions[index].host.ProbesAnswered = true
+			}
+		}
+	}
+	state.save()
 }
 
 func (state *State) setHostInteractiveOnly(session *Session) {
@@ -1367,7 +1414,7 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	default:
 		t.say(sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))
 	}
-	if status.ProbeRefused {
+	if status.ProbeRefused && session.host.interactiveOnly() {
 		t.say(sgrWarn, m.ConnProbeRefused)
 	}
 	if session.reconnectPending {
@@ -1513,6 +1560,9 @@ func (state *State) closeModal() {
 	}
 	if state.modal == modalSnippetGroups {
 		state.snippetGroups = snippetGroupsUI{}
+	}
+	if state.modal == modalSnippetMoveGroup {
+		state.snippets.moveModal = snippetMoveGroupModal{}
 	}
 	if state.modal == modalSnippetVariables {
 		state.snippetPrompt = snippetPromptState{}

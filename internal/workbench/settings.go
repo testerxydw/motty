@@ -485,6 +485,9 @@ func networkProxyModeFromString(value string) networkProxyMode {
 }
 
 func (state *State) openSettings() {
+	if state.elevated {
+		return // its changes would be kept nowhere: the user's window is where they are made
+	}
 	if localShellSettingVisible() && state.settingsCategory == settingsTerminal && !state.localShellMenu.loaded {
 		state.refreshLocalShells()
 	}
@@ -492,7 +495,7 @@ func (state *State) openSettings() {
 		state.refreshEditors()
 	}
 	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
-		state.releaseIdleSFTP(session)
+		state.suspendIdleSFTP(session)
 	}
 	// Returning to an already-open settings tab preserves where the user left
 	// the page (scroll offsets, drawer, and visit state). Only opening settings
@@ -720,6 +723,11 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = state.setVerticalTabsAutoHide(!state.verticalTabs.autoHide)
 	case hitSettingsVerticalTabsGrouping:
 		changed = state.setVerticalTabsGrouping(!state.verticalTabs.grouping)
+	case hitSettingsAppearanceFollowTerminal:
+		state.appearanceFollowTerminal = !state.appearanceFollowTerminal
+		state.rebuildTerminalLook()
+		state.invalidateRemoteToolsWindows()
+		changed = true
 	case hitSettingsTextSizeDown:
 		changed = state.setInterfaceTextSize(state.interfaceTextSize - interfaceTextSizeStep)
 	case hitSettingsTextSizeUp:
@@ -796,6 +804,7 @@ var (
 	settingsCornerChoices          = [...]cornerStyle{cornersRounded, cornersSquare}
 	settingsToolbarPositionChoices = [...]terminalToolbarPosition{terminalToolbarLeft, terminalToolbarRight}
 	settingsTabOrientationChoices  = [...]tabOrientation{tabsHorizontal, tabsVertical}
+	settingsInterfaceChoices       = [...]bool{false, true}
 	settingsTabDoubleClickChoices  = [...]tabDoubleClickAction{tabDoubleClickRename, tabDoubleClickDuplicate, tabDoubleClickClose, tabDoubleClickNone}
 	settingsCloseChoices           = [...]closeAction{closeToTray, closeQuits}
 	settingsKeepWindowsChoices     = [...]keepWindowsPolicy{keepWindowsAlways, keepWindowsNever, keepWindowsAsk}
@@ -843,6 +852,13 @@ func (state *State) settingsToolbarPositionLabel(position terminalToolbarPositio
 		return state.messages.SettingsToolbarPositionLeft
 	}
 	return state.messages.SettingsToolbarPositionRight
+}
+
+func (state *State) settingsInterfaceLabel(terminalOnly bool) string {
+	if terminalOnly {
+		return state.messages.SettingsInterfaceTerminalOnly
+	}
+	return state.messages.SettingsInterfaceFull
 }
 
 func (state *State) settingsTabOrientationLabel(orientation tabOrientation) string {
@@ -894,6 +910,7 @@ func (state *State) settingsRelaunchLabel(action relaunchAction) string {
 var (
 	settingsOptionChoices          = [...]terminalOptionMode{terminalOptionText, terminalOptionMeta}
 	settingsLineHeightChoices      = [...]lineHeight{lineHeightCompact, lineHeightNormal, lineHeightRoomy}
+	settingsScrollbarSizeChoices   = [...]scrollbarSize{scrollbarThin, scrollbarMedium, scrollbarWide}
 	settingsPaddingChoices         = [...]terminalPad{padCompact, padNormal, padRoomy}
 	settingsGutterChoices          = [...]terminalGutter{gutterOff, gutterNumbers, gutterTime, gutterBoth}
 	settingsIntenseChoices         = [...]terminalIntense{intenseBoth, intenseBright, intenseBold, intensePlain}
@@ -913,6 +930,17 @@ func (state *State) settingsOptionLabel(mode terminalOptionMode) string {
 		return state.messages.SettingsTerminalOptionMeta
 	}
 	return state.messages.SettingsTerminalOptionText
+}
+
+func (state *State) settingsScrollbarSizeLabel(size scrollbarSize) string {
+	switch size {
+	case scrollbarThin:
+		return state.messages.SettingsTerminalScrollbarThin
+	case scrollbarMedium:
+		return state.messages.SettingsTerminalScrollbarMedium
+	default:
+		return state.messages.SettingsTerminalScrollbarWide
+	}
 }
 
 func (state *State) settingsLineHeightLabel(mode lineHeight) string {

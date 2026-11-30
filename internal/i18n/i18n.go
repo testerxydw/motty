@@ -280,6 +280,11 @@ type Messages struct {
 	SettingsAppearanceSystem               string
 	SettingsAppearanceDark                 string
 	SettingsAppearanceLight                string
+	SettingsAppearanceFollowTerminal       string
+	SettingsTerminalScrollbarSize          string
+	SettingsTerminalScrollbarThin          string
+	SettingsTerminalScrollbarMedium        string
+	SettingsTerminalScrollbarWide          string
 	SettingsTransparency                   string
 	SettingsTransparencyDescription        string
 	SettingsCorners                        string
@@ -294,21 +299,17 @@ type Messages struct {
 	SettingsIconOrange                     string
 	SettingsIconGraphite                   string
 	SettingsTextSize                       string
-	SettingsTextSizeDescription            string
 	SettingsInterfaceFont                  string
 	SettingsInterfaceFontDefault           string
 	SettingsInterfaceFontUnsupportedFmt    string
 	SettingsOutputAlerts                   string
 	SettingsOutputAlertsDescription        string
 	SettingsTabOrientation                 string
-	SettingsTabOrientationDescription      string
 	SettingsTabDoubleClick                 string
-	SettingsTabDoubleClickDescription      string
 	SettingsTabDoubleClickNone             string
 	SettingsTabsHorizontal                 string
 	SettingsTabsVertical                   string
 	SettingsTabNumbers                     string
-	SettingsTabNumbersDescription          string
 	SettingsTabNumberKeys                  string
 	SettingsTabNumberKeysDescription       string
 	SettingsTabsAutoHide                   string
@@ -316,6 +317,14 @@ type Messages struct {
 	SettingsTabsGrouping                   string
 	SettingsTabsGroupingDescription        string
 	SettingsSidebar                        string
+	SettingsInterface                      string
+	SettingsInterfaceConfirmTitle          string
+	SettingsInterfaceConfirmBody           string
+	SettingsInterfaceConfirm               string
+	SettingsInterfaceFull                  string
+	SettingsInterfaceTerminalOnly          string
+	SettingsInterfaceTerminalOnlyOn        string
+	SettingsInterfaceTerminalOnlyOff       string
 	SettingsSidebarHint                    string
 	SettingsSidebarShownFmt                string
 	SettingsSidebarShowAll                 string
@@ -323,6 +332,7 @@ type Messages struct {
 	VerticalTabsPin                        string
 	VerticalTabsAutoHide                   string
 	VerticalTabsScrollbar                  string
+	VerticalTabsResize                     string
 	TabStripScrollbar                      string
 	TabStripScrollLeft                     string
 	TabStripScrollRight                    string
@@ -364,9 +374,14 @@ type Messages struct {
 	ShellEyeHide                           string
 	ShellEyeShow                           string
 	LocalShellChoose                       string
+	LocalShellElevated                     string
+	LocalTerminalElevated                  string
+	Administrator                          string
+	StatusElevatedFailedFmt                string
 	SettingsTerminalFontSize               string
-	SettingsTerminalFontSizeDescription    string
 	SettingsTerminalFontFamily             string
+	SettingsTerminalLigatures              string
+	SettingsTerminalLigaturesDescription   string
 	SettingsTerminalFontSystem             string
 	SettingsTerminalFontClassic            string
 	SettingsTerminalScrollback             string
@@ -374,7 +389,6 @@ type Messages struct {
 	SettingsConnectionTimeout              string
 	SettingsConnectionTimeoutDescription   string
 	SettingsConnectionKeepAlive            string
-	SettingsConnectionKeepAliveDescription string
 	SettingsConnectionKeepAliveOff         string
 	SettingsConnectionReconnect            string
 	SettingsConnectionReconnectDescription string
@@ -487,6 +501,7 @@ type Messages struct {
 	ShortcutFind                         string
 	ShortcutFilesPath                    string
 	ShortcutCopy                         string
+	ShortcutCut                          string
 	ShortcutPaste                        string
 	ShortcutNewTab                       string
 	ShortcutDuplicateTerminal            string
@@ -592,6 +607,8 @@ type Messages struct {
 	FieldPort                            string
 	FieldTags                            string
 	FieldTagsPlaceholder                 string
+	FieldHostNotes                       string
+	FieldHostNotesPlaceholder            string
 	HostTagsEmpty                        string
 	HostGroupsEmpty                      string
 	HostGroupCreatePrefix                string
@@ -634,6 +651,7 @@ type Messages struct {
 	HostGroupDeleteRepeatFmt             string
 	ErrPortInvalid                       string
 	ErrHostTagsInvalid                   string
+	ErrHostNotesInvalid                  string
 	Cancel                               string
 	AddHost                              string
 	SaveHost                             string
@@ -911,6 +929,7 @@ type Messages struct {
 	KeyDescription              string
 	KeyImport                   string
 	KeyRemove                   string
+	KeyMore                     string
 	KeyColumnName               string
 	KeyColumnType               string
 	KeyColumnProtection         string
@@ -969,6 +988,41 @@ type Messages struct {
 	KeyGenerate                 string
 	KeyCopyPublic               string
 	KeyExport                   string
+	KeyDeploy                   string
+	KeyDeployTitle              string
+	KeyDeployDescription        string
+	KeyDeployDescriptionFmt     string
+	KeyDeployDescriptionHint    string
+	KeyDeploySwitch             string
+	KeyDeploySwitchDescription  string
+	KeyDeploySubmit             string
+	KeyDeployClose              string
+	KeyDeployStop               string
+	KeyDeployWaiting            string
+	KeyDeployCanceled           string
+	KeyDeployInstalled          string
+	KeyDeploySwitched           string
+	KeyDeployHostUnsupported    string
+	KeyDeployRouteUnsupported   string
+	KeyDeployNotConfirmed       string
+	KeyDeployCertUnsupported    string
+	KeyDeployNotVerified        string
+	KeyDeployChanged            string
+	KeyDeployKeptCanceled       string
+	KeyDeploySaveFailed         string
+	KeyDeployVerifyHostKey      string
+	KeyDeployVerifyTimeout      string
+	KeyDeployVerifyFailed       string
+	KeyDeployRemoteUnsupported  string
+	KeyDeployNotRegular         string
+	KeyDeployUnwritable         string
+	KeyDeployHostKey            string
+	KeyDeployNoPassword         string
+	KeyDeployAuthFailed         string
+	KeyDeployTimeout            string
+	KeyDeployKeyUnavailable     string
+	KeyDeployNoHosts            string
+	KeyDeployFailed             string
 	KeyExportTitle              string
 	KeyExportedFmt              string
 	KeyExportReadFailed         string
@@ -1241,10 +1295,12 @@ type Messages struct {
 	SFTPErrDirectoryRequired    string
 	SFTPErrDirectoryExists      string
 	SFTPErrPermissionDenied     string
+	SFTPErrReadOnlyLocation     string
 	SFTPCreatingDirectoryFmt    string
 	SFTPDirectoryCreatedFmt     string
 	SFTPNewName                 string
 	SFTPErrRenameInvalid        string
+	SFTPErrNameEncodingFmt      string
 	SFTPRenamingFmt             string
 	SFTPRenamedFmt              string
 	SFTPMoveTitle               string

@@ -91,6 +91,9 @@ type oaToolCall struct {
 	ID       string     `json:"id"`
 	Type     string     `json:"type"`
 	Function oaToolFunc `json:"function"`
+	// ExtraContent is provider state that must go back with the call, such as
+	// Gemini's thought signature.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 // oaPart is one piece of a user message that carries pictures.
@@ -147,6 +150,10 @@ type oaRequest struct {
 	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
 }
 
+// toolImagesNote introduces the pictures tool calls returned, which Chat
+// Completions cannot put in the tool messages themselves.
+const toolImagesNote = "The pictures returned by the tool calls above, in the order of the calls."
+
 func (p *openAI) buildBody(req Request) ([]byte, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, err
@@ -168,7 +175,24 @@ func (p *openAI) buildBody(req Request) ([]byte, error) {
 	if req.System != "" {
 		out.Messages = append(out.Messages, oaMessage{Role: "system", Content: oaContent{text: str(req.System)}})
 	}
+	// A tool message takes only text, so the pictures a round of tool calls
+	// returned follow its tool messages as one user message.
+	var pictures []Image
+	flush := func() {
+		if len(pictures) == 0 {
+			return
+		}
+		parts := []oaPart{{Type: "text", Text: toolImagesNote}}
+		for _, image := range pictures {
+			parts = append(parts, oaPart{Type: "image_url", ImageURL: &oaImageURL{URL: image.dataURL()}})
+		}
+		out.Messages = append(out.Messages, oaMessage{Role: string(RoleUser), Content: oaContent{parts: parts}})
+		pictures = nil
+	}
 	for _, m := range req.Messages {
+		if m.Role != RoleTool {
+			flush()
+		}
 		om := oaMessage{Role: string(m.Role)}
 		switch m.Role {
 		case RoleSystem, RoleUser:
@@ -189,18 +213,20 @@ func (p *openAI) buildBody(req Request) ([]byte, error) {
 					return nil, fmt.Errorf("tool call %q: %w", tc.Name, err)
 				}
 				om.ToolCalls = append(om.ToolCalls, oaToolCall{ID: tc.ID, Type: "function",
-					Function: oaToolFunc{Name: tc.Name, Arguments: &args}})
+					Function: oaToolFunc{Name: tc.Name, Arguments: &args}, ExtraContent: tc.ExtraContent})
 			}
 		case RoleTool:
 			if m.ToolCallID == "" {
 				return nil, errors.New("llm: tool message without ToolCallID")
 			}
 			om.Content, om.ToolCallID = oaContent{text: str(m.Text)}, m.ToolCallID
+			pictures = append(pictures, m.Images...)
 		default:
 			return nil, fmt.Errorf("llm: unknown role %q", m.Role)
 		}
 		out.Messages = append(out.Messages, om)
 	}
+	flush()
 	for _, t := range req.Tools {
 		schema, err := validateSchema(t.Schema)
 		if err != nil {
@@ -276,6 +302,7 @@ type oaToolDelta struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content"`
 }
 
 type oaDelta struct {
@@ -321,6 +348,10 @@ type oaChunk struct {
 type oaPartial struct {
 	id, name string
 	args     strings.Builder
+	// extra is the provider state that came with the call. The provider sends
+	// it whole, usually with the id and name, so the latest value replaces an
+	// earlier one.
+	extra json.RawMessage
 }
 
 type oaHandler struct {
@@ -395,7 +426,7 @@ func (h *oaHandler) flushTools(em *emitter) error {
 		if id == "" {
 			id = "call_" + strconv.Itoa(i)
 		}
-		tc := &ToolCall{ID: id, Name: c.name, Arguments: args}
+		tc := &ToolCall{ID: id, Name: c.name, Arguments: args, ExtraContent: c.extra}
 		h.toolSent = true
 		if err := em.send(Event{Kind: EventToolCall, ToolCall: tc}); err != nil {
 			return err
@@ -573,6 +604,9 @@ func (h *oaHandler) event(ev sseEvent, em *emitter) (bool, error) {
 			s.name = d.Function.Name
 		}
 		s.args.WriteString(d.Function.Arguments)
+		if len(d.ExtraContent) > 0 {
+			s.extra = d.ExtraContent
+		}
 	}
 	if ch.FinishReason != nil && *ch.FinishReason != "" {
 		h.finished, h.stop = true, *ch.FinishReason

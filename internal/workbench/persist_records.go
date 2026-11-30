@@ -89,11 +89,14 @@ import (
 // writers would drop the new toolbar key and silently move it back.
 // Version 28 preserves the device-local interface text size as a pixel number:
 // an older full save would drop the field and reset the size.
-// Version 29 adds database profile records: an older writer would drop records
-// of a kind it does not know.
+// Version 29 was assigned independently to database profile records and to
+// named, reorderable highlight rules. Neither format-29 writer can preserve the
+// other's array records, so the merged build uses 30.
+// Version 30 preserves database profile records and highlight names, switches
+// and ordering; older writers would drop fields or reorder those arrays.
 // Toolbar preferences use optional setting records. Older clients preserve
 // unknown setting IDs, so promoting them from local state needs no new epoch.
-const configFormat = 29
+const configFormat = 30
 
 const (
 	kindSetting             = "setting"
@@ -211,6 +214,9 @@ var entityFields = []entityField{
 	{field: "snippets", kind: "snippet", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "name") }},
 	{field: "snippet_groups", kind: "snippet-group", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "name") }},
 	{field: "highlights", kind: "highlight", key: func(fields map[string]json.RawMessage) string {
+		if preset := fieldText(fields, "preset"); preset != "" {
+			return joinKey("preset", preset)
+		}
 		return joinKey(fieldText(fields, "pattern"), fieldText(fields, "regex"), fieldText(fields, "case_sensitive"))
 	}},
 	{field: "autofill_rules", kind: "autofill", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
@@ -249,6 +255,7 @@ var syncedSettings = map[string]bool{
 	"host_order":                   true,
 	"hidden_host_tags":             true,
 	"highlight_builtin":            true,
+	"highlight_off":                true,
 	"terminalOption":               true,
 	"terminal_scrollback":          true,
 	"connection_timeout_seconds":   true,
@@ -272,10 +279,12 @@ var syncedSettings = map[string]bool{
 	"terminal_scheme":              true,
 	"terminal_scheme_dark":         true,
 	"terminal_scheme_light":        true,
+	"appearance_follow_terminal":   true,
 	"terminal_padding":             true,
 	"terminal_gutter":              true,
 	"terminal_intense":             true,
 	"terminal_line_height":         true,
+	"terminal_scrollbar_size":      true,
 	"terminal_notifications":       true,
 	"terminal_paste_image":         true,
 	"terminal_password_hint":       true,
@@ -294,6 +303,8 @@ var syncedSettings = map[string]bool{
 	"sftp_window_order":            true,
 	"sftp_open_mode":               true,
 	"sftp_directory_tree":          true,
+	"sftp_hidden_off":              true,
+	"sftp_local_show_hidden":       true,
 	"sftp_columns":                 true,
 	"command_history":              true,
 	"command_completion_mode":      true,
