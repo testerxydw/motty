@@ -17,3 +17,6 @@ __pycache__/
 # website
 /website/node_modules/
 /.wrangler/
+
+# Qoder canvas viewer caches
+*.format-dot.canvas.data.json
