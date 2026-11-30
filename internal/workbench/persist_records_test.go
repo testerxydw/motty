@@ -235,16 +235,16 @@ func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
 	options := freshOptions(t)
 	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
 	state := newTestState(t, options)
-	state.databaseProfiles = []databaseProfile{
+	state.database.profiles = []databaseProfile{
 		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer", CredentialID: "credential_db", HostID: "host_b", TLS: true, ServerName: "db.example.com"},
 		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: "cache.example.com:6379", Database: "2"},
 	}
 	state.activeSection = sectionDatabases
 	statement := "SELECT  *\nFROM app.orders;"
-	state.databaseHistory = []databaseHistoryEntry{
+	state.database.history = []databaseHistoryEntry{
 		{ID: databaseHistoryID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Statement: statement, Succeeded: true, At: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)},
 	}
-	state.databaseFavorites = []databaseFavorite{
+	state.database.favorites = []databaseFavorite{
 		{ID: databaseFavoriteID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Name: "Orders", Statement: statement},
 	}
 	if got := state.workspaceName(); got != "databases" {
@@ -257,14 +257,14 @@ func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := newTestState(t, options)
-	if !reflect.DeepEqual(restarted.databaseProfiles, state.databaseProfiles) {
-		t.Fatalf("database profiles after restart: %+v, want %+v", restarted.databaseProfiles, state.databaseProfiles)
+	if !reflect.DeepEqual(restarted.database.profiles, state.database.profiles) {
+		t.Fatalf("database profiles after restart: %+v, want %+v", restarted.database.profiles, state.database.profiles)
 	}
-	if !reflect.DeepEqual(restarted.databaseHistory, state.databaseHistory) {
-		t.Fatalf("database history after restart: %+v, want %+v", restarted.databaseHistory, state.databaseHistory)
+	if !reflect.DeepEqual(restarted.database.history, state.database.history) {
+		t.Fatalf("database history after restart: %+v, want %+v", restarted.database.history, state.database.history)
 	}
-	if !reflect.DeepEqual(restarted.databaseFavorites, state.databaseFavorites) {
-		t.Fatalf("database favorites after restart: %+v, want %+v", restarted.databaseFavorites, state.databaseFavorites)
+	if !reflect.DeepEqual(restarted.database.favorites, state.database.favorites) {
+		t.Fatalf("database favorites after restart: %+v, want %+v", restarted.database.favorites, state.database.favorites)
 	}
 	if restarted.activeSection != sectionDatabases {
 		t.Fatalf("restored section = %d, want databases", restarted.activeSection)

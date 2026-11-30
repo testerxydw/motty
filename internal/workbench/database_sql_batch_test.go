@@ -98,8 +98,8 @@ func TestDatabaseSQLBatchSelectionUsesRunesAndSplitsStatements(t *testing.T) {
 	if !reflect.DeepEqual(client.queries, want) || !reflect.DeepEqual(sqlBatchStates(w.sqlBatch), []string{databaseSQLSucceeded}) {
 		t.Fatalf("selection batch = %v, states=%v", client.queries, sqlBatchStates(w.sqlBatch))
 	}
-	if len(w.owner.databaseHistory) != 1 || w.owner.databaseHistory[0].Statement != want[0] {
-		t.Fatalf("history = %+v", w.owner.databaseHistory)
+	if len(w.owner.database.history) != 1 || w.owner.database.history[0].Statement != want[0] {
+		t.Fatalf("history = %+v", w.owner.database.history)
 	}
 	if w.query.String() != "SELECT 'ignored'; SELECT '你;好', \"a;b\"; SELECT 3" {
 		t.Fatal("running a selection changed the editor")
@@ -126,8 +126,8 @@ func TestDatabaseSQLBatchConfirmsEachWriteAndStopsAfterFailure(t *testing.T) {
 	if !reflect.DeepEqual(sqlBatchStates(w.sqlBatch), wantStates) || !reflect.DeepEqual(client.execs, []string{"UPDATE t SET n=1"}) {
 		t.Fatalf("failed batch states=%v execs=%v", sqlBatchStates(w.sqlBatch), client.execs)
 	}
-	if len(w.owner.databaseHistory) != 3 {
-		t.Fatalf("history count = %d, want only executed statements", len(w.owner.databaseHistory))
+	if len(w.owner.database.history) != 3 {
+		t.Fatalf("history count = %d, want only executed statements", len(w.owner.database.history))
 	}
 	w.selectSQLBatchResult("0")
 	if len(w.result.Rows) != 1 || w.result.Rows[0][0] != "SELECT 1" {
@@ -174,8 +174,8 @@ func TestDatabaseSQLBatchReadOnlyRejectsWriteAtExecutionBoundary(t *testing.T) {
 	if !reflect.DeepEqual(sqlBatchStates(w.sqlBatch), want) || len(client.execs) != 0 || w.confirmQuery {
 		t.Fatalf("read-only batch states=%v execs=%v confirm=%v", sqlBatchStates(w.sqlBatch), client.execs, w.confirmQuery)
 	}
-	if w.sqlBatch.statements[1].err != w.owner.messages.Database.WriteBlocked || len(w.owner.databaseHistory) != 1 {
-		t.Fatalf("read-only failure=%q history=%+v", w.sqlBatch.statements[1].err, w.owner.databaseHistory)
+	if w.sqlBatch.statements[1].err != w.owner.messages.Database.WriteBlocked || len(w.owner.database.history) != 1 {
+		t.Fatalf("read-only failure=%q history=%+v", w.sqlBatch.statements[1].err, w.owner.database.history)
 	}
 }
 
@@ -215,8 +215,8 @@ func TestDatabaseSQLBatchCancellationPreservesCompletedResults(t *testing.T) {
 	drainDatabasePosts(t, posted, func() bool { return w.sqlBatch.finished })
 	drainDatabasePosts(t, posted, func() bool { return w.sqlBatch.finished })
 	want := []string{databaseSQLSucceeded, databaseSQLCanceled, databaseSQLSkipped}
-	if !reflect.DeepEqual(sqlBatchStates(w.sqlBatch), want) || len(client.queries) != 2 || len(w.owner.databaseHistory) != 1 {
-		t.Fatalf("canceled batch states=%v queries=%v history=%+v", sqlBatchStates(w.sqlBatch), client.queries, w.owner.databaseHistory)
+	if !reflect.DeepEqual(sqlBatchStates(w.sqlBatch), want) || len(client.queries) != 2 || len(w.owner.database.history) != 1 {
+		t.Fatalf("canceled batch states=%v queries=%v history=%+v", sqlBatchStates(w.sqlBatch), client.queries, w.owner.database.history)
 	}
 	w.selectSQLBatchResult("0")
 	if len(w.result.Rows) != 1 || w.result.Rows[0][0] != "SELECT 1" {
@@ -258,8 +258,8 @@ func TestDatabaseSQLBatchStaleCompletionCannotOverwriteNewBatch(t *testing.T) {
 	if w.sqlBatch != newBatch || w.sqlBatch.finished != true || len(w.result.Rows) != 1 || w.result.Rows[0][0] != "new" {
 		t.Fatalf("old completion replaced new batch: batch=%p result=%+v", w.sqlBatch, w.result)
 	}
-	if len(w.owner.databaseHistory) != 1 || w.owner.databaseHistory[0].Statement != "SELECT new" {
-		t.Fatalf("stale completion changed history: %+v", w.owner.databaseHistory)
+	if len(w.owner.database.history) != 1 || w.owner.database.history[0].Statement != "SELECT new" {
+		t.Fatalf("stale completion changed history: %+v", w.owner.database.history)
 	}
 }
 

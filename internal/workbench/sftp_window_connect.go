@@ -209,7 +209,7 @@ func (state *State) connectionSessions() func(func(*Session) bool) {
 				}
 			}
 		}
-		for _, window := range state.databaseWindows {
+		for _, window := range state.database.windows {
 			if window.connection != nil && !window.closed {
 				if !yield(&window.session) {
 					return

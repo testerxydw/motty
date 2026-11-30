@@ -65,16 +65,16 @@ func freshDatabaseProfileID(taken func(string) bool) string {
 }
 
 func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
-	index := slices.IndexFunc(state.databaseProfiles, func(entry databaseProfile) bool { return entry.ID == id })
+	index := slices.IndexFunc(state.database.profiles, func(entry databaseProfile) bool { return entry.ID == id })
 	if index < 0 {
 		return databaseProfile{}, false
 	}
-	return state.databaseProfiles[index], true
+	return state.database.profiles[index], true
 }
 
 func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {
 	var saved []savedDatabaseProfile
-	for _, entry := range state.databaseProfiles {
+	for _, entry := range state.database.profiles {
 		saved = append(saved, savedDatabaseProfile{
 			ID: entry.ID, Name: entry.Name, Kind: string(entry.Kind), Address: entry.Address,
 			Database: entry.Database, Username: entry.Username, CredentialID: entry.CredentialID,
@@ -123,17 +123,17 @@ func validDatabaseAddress(address string) bool {
 
 func (state *State) restoreDatabaseProfiles(saved savedState) {
 	profiles := decodeDatabaseProfiles(saved.DatabaseProfiles)
-	for index := len(state.databaseWindows) - 1; index >= 0; index-- {
-		window := state.databaseWindows[index]
+	for index := len(state.database.windows) - 1; index >= 0; index-- {
+		window := state.database.windows[index]
 		previous, hadPrevious := state.databaseProfileByID(window.profile.ID)
 		currentIndex := slices.IndexFunc(profiles, func(entry databaseProfile) bool { return entry.ID == window.profile.ID })
 		if !hadPrevious || currentIndex < 0 || previous != profiles[currentIndex] {
 			window.close()
 		}
 	}
-	state.databaseProfiles = profiles
+	state.database.profiles = profiles
 	state.restoreDatabaseColumnViews(saved.DatabaseColumnViews)
-	state.databaseLibrary.selected = ""
+	state.database.library.selected = ""
 }
 
 var databaseHits = tree.Feature("databases")
@@ -180,8 +180,42 @@ type databaseProfileForm struct {
 	passwordField, serverField     ui.Field
 }
 
+// editorFor names the field the profile dialog has focused, so the window's
+// EditorFor only forwards the hit.
+func (form *databaseProfileForm) editorFor(hit gfx.ID) *text.Editor {
+	switch hit {
+	case hitDatabaseName:
+		return &form.name
+	case hitDatabaseAddress:
+		return &form.address
+	case hitDatabaseNameField:
+		return &form.database
+	case hitDatabaseUsername:
+		return &form.username
+	case hitDatabasePassword:
+		return &form.password
+	case hitDatabaseServerName:
+		return &form.serverName
+	}
+	return nil
+}
+
+// databaseProfileSubmitsOn reports that Enter in one of the profile dialog's
+// fields, with no composition in progress, is the dialog's submit.
+func (state *State) databaseProfileSubmitsOn(event gfx.KeyEvent) bool {
+	if state.modal != modalDatabaseProfile || event.Key != gfx.KeyEnter || event.Repeat {
+		return false
+	}
+	editor := state.database.form.editorFor(event.Target)
+	if editor == nil {
+		return false
+	}
+	_, composing := editor.Composition()
+	return !composing
+}
+
 func (state *State) openDatabaseProfileDialog(id string) {
-	form, m := &state.databaseForm, state.messages.Database
+	form, m := &state.database.form, state.messages.Database
 	*form = databaseProfileForm{open: true, editing: id, kind: dbclient.MySQL}
 	if profile, ok := state.databaseProfileByID(id); ok {
 		form.kind, form.tls = profile.Kind, profile.TLS
@@ -232,7 +266,7 @@ func (state *State) databaseHostChoices() []string {
 			choices = append(choices, host.CatalogID)
 		}
 	}
-	if choice := state.databaseForm.hostChoice; choice != "" && !slices.Contains(choices, choice) {
+	if choice := state.database.form.hostChoice; choice != "" && !slices.Contains(choices, choice) {
 		choices = append(choices, choice)
 	}
 	return choices
@@ -300,7 +334,7 @@ func (state *State) databaseCredentialID(choice string) string {
 }
 
 func (state *State) databaseProfileFromForm() (databaseProfile, bool) {
-	form, m := &state.databaseForm, state.messages.Database
+	form, m := &state.database.form, state.messages.Database
 	address := strings.TrimSpace(form.address.String())
 	database := strings.TrimSpace(form.database.String())
 	username := strings.TrimSpace(form.username.String())
@@ -335,18 +369,18 @@ func (state *State) databaseProfileFromForm() (databaseProfile, bool) {
 }
 
 func (state *State) submitDatabaseProfile() {
-	form, m := &state.databaseForm, state.messages.Database
+	form, m := &state.database.form, state.messages.Database
 	name := cleanSnippetText(form.name.String(), maxDatabaseNameLength)
 	switch {
 	case name == "":
 		form.dialogError = m.ErrorName
 		return
-	case slices.ContainsFunc(state.databaseProfiles, func(entry databaseProfile) bool {
+	case slices.ContainsFunc(state.database.profiles, func(entry databaseProfile) bool {
 		return entry.ID != form.editing && strings.EqualFold(entry.Name, name)
 	}):
 		form.dialogError = m.ErrorNameTaken
 		return
-	case form.editing == "" && len(state.databaseProfiles) >= maxDatabaseProfiles:
+	case form.editing == "" && len(state.database.profiles) >= maxDatabaseProfiles:
 		form.dialogError = m.ErrorTooMany
 		return
 	}
@@ -382,12 +416,12 @@ func (state *State) submitDatabaseProfile() {
 			return
 		}
 	}
-	if index := slices.IndexFunc(state.databaseProfiles, func(entry databaseProfile) bool { return entry.ID == profile.ID }); index >= 0 {
-		state.databaseProfiles[index] = profile
+	if index := slices.IndexFunc(state.database.profiles, func(entry databaseProfile) bool { return entry.ID == profile.ID }); index >= 0 {
+		state.database.profiles[index] = profile
 	} else {
-		state.databaseProfiles = append(state.databaseProfiles, profile)
+		state.database.profiles = append(state.database.profiles, profile)
 	}
-	state.databaseLibrary.selected = profile.ID
+	state.database.library.selected = profile.ID
 	state.closeDatabaseWindowsForProfile(profile.ID)
 	state.closeModal()
 	state.save()
@@ -397,17 +431,17 @@ func (state *State) askDeleteDatabaseProfile(id string) {
 	if _, ok := state.databaseProfileByID(id); !ok {
 		return
 	}
-	state.databaseDelete = id
+	state.database.pendingDelete = id
 	state.modal = modalDeleteDatabase
 }
 
 func (state *State) deleteDatabaseProfile(id string) {
-	index := slices.IndexFunc(state.databaseProfiles, func(entry databaseProfile) bool { return entry.ID == id })
+	index := slices.IndexFunc(state.database.profiles, func(entry databaseProfile) bool { return entry.ID == id })
 	if index < 0 {
 		return
 	}
-	if state.databaseLibrary.selected == id {
-		state.databaseLibrary.selected = ""
+	if state.database.library.selected == id {
+		state.database.library.selected = ""
 	}
 	if state.secrets.vault != nil {
 		if err := state.secrets.vault.Delete(databaseSecretName(id)); err != nil {
@@ -415,20 +449,20 @@ func (state *State) deleteDatabaseProfile(id string) {
 			return
 		}
 	}
-	state.databaseProfiles = slices.Delete(state.databaseProfiles, index, index+1)
-	state.databaseFavorites = slices.DeleteFunc(state.databaseFavorites, func(entry databaseFavorite) bool { return entry.ProfileID == id })
-	state.databaseFolders = slices.DeleteFunc(state.databaseFolders, func(entry databaseQueryFolder) bool { return entry.ProfileID == id })
-	state.databaseColumnViews = slices.DeleteFunc(state.databaseColumnViews, func(entry savedDatabaseColumnView) bool { return entry.ProfileID == id })
+	state.database.profiles = slices.Delete(state.database.profiles, index, index+1)
+	state.database.favorites = slices.DeleteFunc(state.database.favorites, func(entry databaseFavorite) bool { return entry.ProfileID == id })
+	state.database.folders = slices.DeleteFunc(state.database.folders, func(entry databaseQueryFolder) bool { return entry.ProfileID == id })
+	state.database.columnViews = slices.DeleteFunc(state.database.columnViews, func(entry savedDatabaseColumnView) bool { return entry.ProfileID == id })
 	state.closeDatabaseWindowsForProfile(id)
-	state.databaseDelete = ""
+	state.database.pendingDelete = ""
 	state.closeModal()
 	state.save()
 }
 
 func (state *State) closeDatabaseWindowsForProfile(id string) {
-	for index := len(state.databaseWindows) - 1; index >= 0; index-- {
-		if state.databaseWindows[index].profile.ID == id {
-			state.databaseWindows[index].close()
+	for index := len(state.database.windows) - 1; index >= 0; index-- {
+		if state.database.windows[index].profile.ID == id {
+			state.database.windows[index].close()
 		}
 	}
 }
@@ -446,9 +480,9 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 	if state.modal == modalDeleteDatabase {
 		switch id {
 		case hitDatabaseDeleteAccept:
-			state.deleteDatabaseProfile(state.databaseDelete)
+			state.deleteDatabaseProfile(state.database.pendingDelete)
 		case hitDatabaseCancel, hitDatabaseClose:
-			state.databaseDelete = ""
+			state.database.pendingDelete = ""
 			state.closeModal()
 		}
 		return true
@@ -461,18 +495,18 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		state.openDatabaseProfileDialog("")
 	case id.Scope() == hitDatabaseOpenList:
 		index, ok := id.In(hitDatabaseOpenList)
-		if ok && index >= 0 && index < len(state.databaseProfiles) {
-			state.openDatabaseWindow(state.databaseProfiles[index])
+		if ok && index >= 0 && index < len(state.database.profiles) {
+			state.openDatabaseWindow(state.database.profiles[index])
 		}
 	case id.Scope() == hitDatabaseEditList:
 		index, ok := id.In(hitDatabaseEditList)
-		if ok && index >= 0 && index < len(state.databaseProfiles) {
-			state.openDatabaseProfileDialog(state.databaseProfiles[index].ID)
+		if ok && index >= 0 && index < len(state.database.profiles) {
+			state.openDatabaseProfileDialog(state.database.profiles[index].ID)
 		}
 	case id.Scope() == hitDatabaseDeleteList:
 		index, ok := id.In(hitDatabaseDeleteList)
-		if ok && index >= 0 && index < len(state.databaseProfiles) {
-			state.askDeleteDatabaseProfile(state.databaseProfiles[index].ID)
+		if ok && index >= 0 && index < len(state.database.profiles) {
+			state.askDeleteDatabaseProfile(state.database.profiles[index].ID)
 		}
 	default:
 		return false

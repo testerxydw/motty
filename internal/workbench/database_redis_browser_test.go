@@ -312,7 +312,7 @@ func TestDatabaseRedisNativeMinimumWindowAndKeyForm(t *testing.T) {
 		w.schemaSearchField.Bind(&w.schemaSearch)
 		w.pagination.Jumper().Bind(&w.pageJump)
 		w.rows.rows = &w.displayRows
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)

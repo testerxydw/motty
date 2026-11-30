@@ -211,7 +211,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.reconcileDragHosts()
 	state.devBeginPaint()
 	state.fileManagerRect = gfx.Rect{}
-	state.databaseTabRect = gfx.Rect{}
+	state.database.tabRect = gfx.Rect{}
 	if state.activeSection != sectionSettings || state.settingsCategory != settingsTerminal || state.settingsSearching() {
 		state.localShellMenu.open = false
 	}
@@ -770,9 +770,10 @@ func (state *State) declareShell(c ui.C) {
 			state.declareContextPanel(c)
 			state.declareHostsPanel(c)
 			state.declareNoteSidebar(c)
-		} else if state.activeSFTPWindow() != nil {
-			state.declareSFTPTab(c)
 		} else {
+			// The file-manager tab is part of the page like the panes, and so is
+			// the database tab when no file manager is in front.
+			state.declareSFTPTab(c)
 			state.declareDatabaseTab(c)
 		}
 		// The sidebar is an overlay over the full-page workspace: it paints on
@@ -987,7 +988,7 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 						}
 					}
 					visibleDatabaseIndex := 0
-					for _, databaseTab := range state.databaseWindows {
+					for _, databaseTab := range state.database.windows {
 						if databaseTab == nil || !databaseTab.embedded || databaseTab.closed {
 							continue
 						}

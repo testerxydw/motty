@@ -261,7 +261,7 @@ func TestDatabaseSQLAssistNativeControlsAndPopupAtWorkingSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Resize(900, 620); err != nil {

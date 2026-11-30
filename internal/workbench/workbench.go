@@ -494,25 +494,18 @@ type State struct {
 	settingsTab bool
 	// settingsTabAnchor is the tab the settings page follows on the bar; zero
 	// leaves it last. When that tab is gone the settings tab comes back last.
-	settingsTabAnchor   windowTab
-	fileTabOptions      []components.TabOption
-	windowTabOptions    []components.TabOption
-	fileTabStrip        tabStrip
-	fileManagerRect     gfx.Rect
-	databaseTabRect     gfx.Rect
-	remoteWindows       []*remoteToolsWindow
-	remoteWindow        *remoteToolsWindow // set only on a native tool window's isolated presenter
-	databaseProfiles    []databaseProfile
-	databaseHistory     []databaseHistoryEntry
-	databaseFavorites   []databaseFavorite
-	databaseFolders     []databaseQueryFolder
-	databaseColumnViews []savedDatabaseColumnView
-	databaseWindows     []*databaseWindow
-	activeDatabaseTab   uint32
-	databaseLibrary     databaseLibraryUI
-	databaseForm        databaseProfileForm
-	databaseDelete      string
-	closed              bool
+	settingsTabAnchor windowTab
+	fileTabOptions    []components.TabOption
+	windowTabOptions  []components.TabOption
+	fileTabStrip      tabStrip
+	fileManagerRect   gfx.Rect
+	// database holds everything the database browser keeps on this window, in
+	// one field: its own fields cannot re-align the tabs and windows above, and
+	// a database change is one line here.
+	database      databaseState
+	remoteWindows []*remoteToolsWindow
+	remoteWindow  *remoteToolsWindow // set only on a native tool window's isolated presenter
+	closed        bool
 	// saveBlocked is set when the state file came from a newer build: nothing is
 	// ever written over it. stateNotice is the dialog that tells the user why a
 	// state file was not loaded as it was.
@@ -1835,20 +1828,7 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.proxyProfileForm.testTarget
 		}
 	case modalDatabaseProfile:
-		switch hit {
-		case hitDatabaseName:
-			return &state.databaseForm.name
-		case hitDatabaseAddress:
-			return &state.databaseForm.address
-		case hitDatabaseNameField:
-			return &state.databaseForm.database
-		case hitDatabaseUsername:
-			return &state.databaseForm.username
-		case hitDatabasePassword:
-			return &state.databaseForm.password
-		case hitDatabaseServerName:
-			return &state.databaseForm.serverName
-		}
+		return state.database.form.editorFor(hit)
 	case modalAutofillRule:
 		switch hit {
 		case hitAutofillName:
@@ -3714,15 +3694,8 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		state.submitProxyProfile()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if state.modal == modalDatabaseProfile && event.Key == gfx.KeyEnter && !event.Repeat &&
-		(event.Target == hitDatabaseName || event.Target == hitDatabaseAddress || event.Target == hitDatabaseNameField ||
-			event.Target == hitDatabaseUsername || event.Target == hitDatabasePassword || event.Target == hitDatabaseServerName) {
-		if editor := state.EditorFor(event.Target); editor != nil {
-			_, composing := editor.Composition()
-			if !composing {
-				state.submitDatabaseProfile()
-			}
-		}
+	if state.databaseProfileSubmitsOn(event) {
+		state.submitDatabaseProfile()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if state.modal == modalHighlightRule && event.Key == gfx.KeyEnter && (event.Target == hitHighlightPattern || event.Target == hitHighlightName) && !event.Repeat {

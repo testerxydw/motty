@@ -516,7 +516,7 @@ func databaseColumnViewFromSaved(saved savedDatabaseColumnView) databaseColumnVi
 
 func (state *State) databaseColumnViewFor(profileID, database, table string) databaseColumnView {
 	key := databaseColumnViewKey{profileID: profileID, database: database, table: table}
-	for _, entry := range state.databaseColumnViews {
+	for _, entry := range state.database.columnViews {
 		if savedDatabaseColumnViewKey(entry) == key {
 			return databaseColumnViewFromSaved(entry)
 		}
@@ -537,10 +537,10 @@ func (state *State) saveDatabaseColumnView(profileID, database, table string, vi
 	view = databaseCloneColumnView(view)
 	view.numberFormat, view.dateFormat = numberFormat, dateFormat
 	entry := databaseColumnViewToSaved(key, view, updatedAt)
-	state.databaseColumnViews = slices.DeleteFunc(state.databaseColumnViews, func(have savedDatabaseColumnView) bool {
+	state.database.columnViews = slices.DeleteFunc(state.database.columnViews, func(have savedDatabaseColumnView) bool {
 		return savedDatabaseColumnViewKey(have) == key
 	})
-	state.databaseColumnViews = append(state.databaseColumnViews, entry)
+	state.database.columnViews = append(state.database.columnViews, entry)
 	state.trimDatabaseColumnViews(profileID)
 	state.save()
 	return true
@@ -548,7 +548,7 @@ func (state *State) saveDatabaseColumnView(profileID, database, table string, vi
 
 func (state *State) trimDatabaseColumnViews(profileID string) {
 	indexes := make([]int, 0, databaseColumnViewsLimit+1)
-	for index, entry := range state.databaseColumnViews {
+	for index, entry := range state.database.columnViews {
 		if entry.ProfileID == profileID {
 			indexes = append(indexes, index)
 		}
@@ -556,12 +556,12 @@ func (state *State) trimDatabaseColumnViews(profileID string) {
 	for len(indexes) > databaseColumnViewsLimit {
 		oldest := 0
 		for candidate := 1; candidate < len(indexes); candidate++ {
-			if state.databaseColumnViews[indexes[candidate]].UpdatedAt < state.databaseColumnViews[indexes[oldest]].UpdatedAt {
+			if state.database.columnViews[indexes[candidate]].UpdatedAt < state.database.columnViews[indexes[oldest]].UpdatedAt {
 				oldest = candidate
 			}
 		}
 		remove := indexes[oldest]
-		state.databaseColumnViews = slices.Delete(state.databaseColumnViews, remove, remove+1)
+		state.database.columnViews = slices.Delete(state.database.columnViews, remove, remove+1)
 		indexes = slices.Delete(indexes, oldest, oldest+1)
 		for index := range indexes {
 			if indexes[index] > remove {
@@ -572,7 +572,7 @@ func (state *State) trimDatabaseColumnViews(profileID string) {
 }
 
 func (state *State) restoreDatabaseColumnViews(saved []savedDatabaseColumnView) {
-	state.databaseColumnViews = nil
+	state.database.columnViews = nil
 	seen := make(map[databaseColumnViewKey]bool)
 	for _, entry := range saved {
 		key := savedDatabaseColumnViewKey(entry)
@@ -587,10 +587,10 @@ func (state *State) restoreDatabaseColumnViews(saved []savedDatabaseColumnView) 
 		view.numberFormat, _ = databaseValidateNumberFormat(view.numberFormat)
 		view.dateFormat, _ = databaseValidateDateFormat(view.dateFormat)
 		entry = databaseColumnViewToSaved(key, view, entry.UpdatedAt)
-		state.databaseColumnViews = append(state.databaseColumnViews, entry)
+		state.database.columnViews = append(state.database.columnViews, entry)
 		seen[key] = true
 	}
-	for _, profile := range state.databaseProfiles {
+	for _, profile := range state.database.profiles {
 		state.trimDatabaseColumnViews(profile.ID)
 	}
 }

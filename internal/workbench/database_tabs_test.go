@@ -35,7 +35,7 @@ func databaseTabFixture(t *testing.T, state *State, id uint32, name, database st
 	window.filterField.Bind(&window.filterText)
 	window.pagination.Jumper().Bind(&window.pageJump)
 	window.rows.rows = &window.displayRows
-	state.databaseWindows = append(state.databaseWindows, window)
+	state.database.windows = append(state.database.windows, window)
 	t.Cleanup(func() {
 		if !window.closed {
 			window.close()
@@ -128,10 +128,10 @@ func TestDatabaseOpensAsAnEmbeddedTabAndLoadsSchema(t *testing.T) {
 		t.Fatal("embedded database page did not paint its refresh button")
 	}
 	for _, hit := range []gfx.Hit{search, refresh} {
-		if hit.Bounds.X < state.databaseTabRect.X || hit.Bounds.Y < state.databaseTabRect.Y ||
-			hit.Bounds.X+hit.Bounds.Width > state.databaseTabRect.X+state.databaseTabRect.Width ||
-			hit.Bounds.Y+hit.Bounds.Height > state.databaseTabRect.Y+state.databaseTabRect.Height {
-			t.Fatalf("sidebar control is outside the visible database tab: hit=%+v tab=%+v", hit, state.databaseTabRect)
+		if hit.Bounds.X < state.database.tabRect.X || hit.Bounds.Y < state.database.tabRect.Y ||
+			hit.Bounds.X+hit.Bounds.Width > state.database.tabRect.X+state.database.tabRect.Width ||
+			hit.Bounds.Y+hit.Bounds.Height > state.database.tabRect.Y+state.database.tabRect.Height {
+			t.Fatalf("sidebar control is outside the visible database tab: hit=%+v tab=%+v", hit, state.database.tabRect)
 		}
 	}
 	texts := make(map[string]int)
@@ -269,8 +269,8 @@ func TestDatabaseTabRemainsReachableInVerticalTabs(t *testing.T) {
 	state.activateDatabaseTab(window.id)
 	var canvas gfx.Canvas
 	state.Paint(&canvas, gfx.Size{Width: 1000, Height: 700})
-	if state.verticalTabs.bounds.Width <= 0 || state.databaseTabRect.X < state.verticalTabs.bounds.X+state.verticalTabs.bounds.Width {
-		t.Fatalf("vertical tabs=%+v database=%+v", state.verticalTabs.bounds, state.databaseTabRect)
+	if state.verticalTabs.bounds.Width <= 0 || state.database.tabRect.X < state.verticalTabs.bounds.X+state.verticalTabs.bounds.Width {
+		t.Fatalf("vertical tabs=%+v database=%+v", state.verticalTabs.bounds, state.database.tabRect)
 	}
 	if !state.fileTabVerticalRailAt(state.verticalTabs.bounds.X+10, state.verticalTabs.bounds.Y+10) {
 		t.Fatal("database page did not reserve the vertical tab rail")

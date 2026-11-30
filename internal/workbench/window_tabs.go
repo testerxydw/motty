@@ -51,7 +51,7 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 		return windowTab{kind: windowTabWorkspace, id: uint32(state.workspaceTabs[index].ID)}, true
 	}
 	index -= len(state.workspaceTabs)
-	for _, tab := range state.databaseWindows {
+	for _, tab := range state.database.windows {
 		if tab == nil || !tab.embedded || tab.closed {
 			continue
 		}
@@ -84,7 +84,7 @@ func (state *State) baseTabIndex(tab windowTab) int {
 		}
 	case windowTabDatabase:
 		index := len(state.workspaceTabs)
-		for _, candidate := range state.databaseWindows {
+		for _, candidate := range state.database.windows {
 			if candidate == nil || !candidate.embedded || candidate.closed {
 				continue
 			}
@@ -180,8 +180,8 @@ func (state *State) activeWindowTab() (windowTab, bool) {
 			return windowTab{kind: windowTabFile, id: state.activeSFTPTab}, true
 		}
 	case sectionDatabaseView:
-		if state.databaseTabIndex(state.activeDatabaseTab) >= 0 {
-			return windowTab{kind: windowTabDatabase, id: state.activeDatabaseTab}, true
+		if state.databaseTabIndex(state.database.activeTab) >= 0 {
+			return windowTab{kind: windowTabDatabase, id: state.database.activeTab}, true
 		}
 	case sectionSettings:
 		if state.settingsTabShown() {

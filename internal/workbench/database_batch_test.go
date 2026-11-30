@@ -137,8 +137,8 @@ func TestDatabaseBatchPartialFailureRefreshesAndReportsFailures(t *testing.T) {
 	if len(client.written()) != 3 || !strings.Contains(window.batchResultError, "2 statements succeeded, 1 failed") || !strings.Contains(window.batchResultError, "row 2") {
 		t.Fatalf("partial result: writes=%d error=%q", len(client.written()), window.batchResultError)
 	}
-	if window.resultError != "" || len(window.result.Rows) != 2 || len(state.databaseHistory) != 0 {
-		t.Fatalf("partial refresh: rows=%v error=%q history=%v", window.result.Rows, window.resultError, state.databaseHistory)
+	if window.resultError != "" || len(window.result.Rows) != 2 || len(state.database.history) != 0 {
+		t.Fatalf("partial refresh: rows=%v error=%q history=%v", window.result.Rows, window.resultError, state.database.history)
 	}
 }
 
@@ -286,7 +286,7 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {

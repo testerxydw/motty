@@ -258,7 +258,7 @@ func TestDatabaseColumnViewsPersistAndDeleteWithProfile(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)
 	profile := databaseProfile{ID: "database_view_persist", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
-	state.databaseProfiles = []databaseProfile{profile}
+	state.database.profiles = []databaseProfile{profile}
 	view := databaseColumnView{
 		columns: []databaseViewColumn{
 			{name: "email", width: 220, frozen: true},
@@ -282,23 +282,23 @@ func TestDatabaseColumnViewsPersistAndDeleteWithProfile(t *testing.T) {
 	}
 	snapshot := restarted.snapshot()
 	snapshot.DatabaseColumnViews[0].Columns[0].Name = "snapshot-change"
-	if restarted.databaseColumnViews[0].Columns[0].Name != "email" {
+	if restarted.database.columnViews[0].Columns[0].Name != "email" {
 		t.Fatal("snapshot shared stored column view data")
 	}
 	restarted.deleteDatabaseProfile(profile.ID)
-	if len(restarted.databaseColumnViews) != 0 {
-		t.Fatalf("profile deletion left column views: %+v", restarted.databaseColumnViews)
+	if len(restarted.database.columnViews) != 0 {
+		t.Fatalf("profile deletion left column views: %+v", restarted.database.columnViews)
 	}
-	if restarted := newTestState(t, options); len(restarted.databaseColumnViews) != 0 {
-		t.Fatalf("deleted column views returned after restart: %+v", restarted.databaseColumnViews)
+	if restarted := newTestState(t, options); len(restarted.database.columnViews) != 0 {
+		t.Fatalf("deleted column views returned after restart: %+v", restarted.database.columnViews)
 	}
 }
 
 func TestRestoreDatabaseColumnViewsRejectsDamageAndKeepsNewestPerProfile(t *testing.T) {
-	state := &State{databaseProfiles: []databaseProfile{
+	state := &State{database: databaseState{profiles: []databaseProfile{
 		{ID: "database_view_mysql", Kind: dbclient.MySQL},
 		{ID: "database_view_redis", Kind: dbclient.Redis},
-	}}
+	}}}
 	var saved []savedDatabaseColumnView
 	for index := 0; index < databaseColumnViewsLimit+5; index++ {
 		saved = append(saved, savedDatabaseColumnView{
@@ -319,16 +319,16 @@ func TestRestoreDatabaseColumnViewsRejectsDamageAndKeepsNewestPerProfile(t *test
 		savedDatabaseColumnView{ProfileID: "database_view_mysql", Database: "app", Table: "bad_time", Columns: []savedDatabaseColumn{{Name: "id"}}},
 	)
 	state.restoreDatabaseColumnViews(saved)
-	if len(state.databaseColumnViews) != databaseColumnViewsLimit {
-		t.Fatalf("restored view count = %d, want %d", len(state.databaseColumnViews), databaseColumnViewsLimit)
+	if len(state.database.columnViews) != databaseColumnViewsLimit {
+		t.Fatalf("restored view count = %d, want %d", len(state.database.columnViews), databaseColumnViewsLimit)
 	}
-	for _, entry := range state.databaseColumnViews {
+	for _, entry := range state.database.columnViews {
 		if entry.ProfileID != "database_view_mysql" || entry.UpdatedAt <= 5 {
 			t.Fatalf("invalid or evicted view survived: %+v", entry)
 		}
 	}
 	seen := make(map[databaseColumnViewKey]bool)
-	for _, entry := range state.databaseColumnViews {
+	for _, entry := range state.database.columnViews {
 		key := savedDatabaseColumnViewKey(entry)
 		if seen[key] {
 			t.Fatalf("duplicate view survived: %+v", entry)

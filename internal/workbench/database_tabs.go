@@ -10,7 +10,7 @@ import (
 
 func (state *State) databaseTabCount() int {
 	count := 0
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if window != nil && window.embedded && !window.closed {
 			count++
 		}
@@ -20,7 +20,7 @@ func (state *State) databaseTabCount() int {
 
 func (state *State) databaseTabIndex(id uint32) int {
 	index := 0
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if window == nil || !window.embedded || window.closed {
 			continue
 		}
@@ -32,8 +32,39 @@ func (state *State) databaseTabIndex(id uint32) int {
 	return -1
 }
 
+// activateDatabaseTabAt selects the database tab at index among the tabs that
+// follow the workspace tabs; ok is false when that index names no database tab.
+func (state *State) activateDatabaseTabAt(index int) (handled, ok bool) {
+	if index < 0 || index >= state.databaseTabCount() {
+		return false, false
+	}
+	for _, window := range state.database.windows {
+		if window == nil || !window.embedded || window.closed {
+			continue
+		}
+		if index == 0 {
+			return state.activateDatabaseTab(window.id), true
+		}
+		index--
+	}
+	return false, true
+}
+
+// revealTabAtBar brings the tab now standing at index on the bar to the front,
+// or the one before it when that index fell off the end. The neighbour can be a
+// database tab, which is why closing a file tab is not the next file session.
+func (state *State) revealTabAtBar(index int) bool {
+	if next, ok := state.windowTabAt(index); ok && state.activateWindowTab(next) {
+		return true
+	}
+	if previous, ok := state.windowTabAt(index - 1); ok && state.activateWindowTab(previous) {
+		return true
+	}
+	return false
+}
+
 func (state *State) databaseWindowByID(id uint32) *databaseWindow {
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if window != nil && window.embedded && !window.closed && window.id == id {
 			return window
 		}
@@ -45,14 +76,14 @@ func (state *State) activeDatabaseWindow() *databaseWindow {
 	if state.activeSection != sectionDatabaseView {
 		return nil
 	}
-	return state.databaseWindowByID(state.activeDatabaseTab)
+	return state.databaseWindowByID(state.database.activeTab)
 }
 
 func (state *State) openDatabaseTab(window *databaseWindow) {
 	if window == nil || window.closed {
 		return
 	}
-	state.databaseWindows = append(state.databaseWindows, window)
+	state.database.windows = append(state.database.windows, window)
 	state.activateDatabaseTab(window.id)
 	window.connect()
 }
@@ -62,7 +93,7 @@ func (state *State) activateDatabaseTab(id uint32) bool {
 	if window == nil {
 		return false
 	}
-	state.activeDatabaseTab = id
+	state.database.activeTab = id
 	state.setActiveSection(sectionDatabaseView)
 	if invalidate := state.options.Invalidate; invalidate != nil {
 		invalidate()
@@ -84,7 +115,7 @@ func (state *State) afterDatabaseTabClosed(window *databaseWindow, index int, wa
 	if !wasActive {
 		return
 	}
-	state.activeDatabaseTab = 0
+	state.database.activeTab = 0
 	if next, ok := state.windowTabAt(min(index, state.windowTabCount()-1)); ok {
 		if state.activateWindowTab(next) {
 			return
@@ -113,7 +144,7 @@ func (state *State) declareDatabaseTab(c ui.C) {
 	if bounds.Width <= 0 || bounds.Height <= 0 {
 		return
 	}
-	state.databaseTabRect = bounds
+	state.database.tabRect = bounds
 	c.Part(databaseTabPart)
 	ui.Column(c).Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.Width).Height(bounds.Height).
 		Clip().Background(state.Theme().Background).Children(func() {
@@ -200,7 +231,7 @@ func (state *State) databaseTabPointer(event gfx.PointerEvent) (gfx.EventResult,
 	}
 	scope := tree.Sub(tree.Feature(shellPageRoot), tree.Name(databaseTabPart))
 	owns := tree.Within(event.Target.Scope(), databaseWindowHits) || tree.Within(event.Target.Scope(), scope)
-	if !owns && !pointInRect(event.X, event.Y, state.databaseTabRect) {
+	if !owns && !pointInRect(event.X, event.Y, state.database.tabRect) {
 		return gfx.EventResult{}, false
 	}
 	return window.pointer(event), true
@@ -229,7 +260,7 @@ func (state *State) databaseTabShortcut(event gfx.KeyEvent) (gfx.EventResult, bo
 
 func (state *State) databaseTabScroll(event gfx.ScrollEvent) (gfx.EventResult, bool) {
 	window := state.activeDatabaseWindow()
-	if window == nil || !window.embedded || state.modal != modalNone || !pointInRect(event.X, event.Y, state.databaseTabRect) {
+	if window == nil || !window.embedded || state.modal != modalNone || !pointInRect(event.X, event.Y, state.database.tabRect) {
 		return gfx.EventResult{}, false
 	}
 	return window.scroll(event), true

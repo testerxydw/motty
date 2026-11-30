@@ -479,7 +479,7 @@ func TestDatabaseNativeWindowEditsRedisCompositeTypes(t *testing.T) {
 					t.Fatal(err)
 				}
 				w.window = window
-				state.databaseWindows = append(state.databaseWindows, w)
+				state.database.windows = append(state.database.windows, w)
 				defer w.close()
 				config := host.windows[0].config
 				driver := nativeWindowDriver(t, config)
@@ -570,7 +570,7 @@ func TestDatabaseNativeWindowRedisScanPaginationAndMutationHistory(t *testing.T)
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Paint(); err != nil {
@@ -691,7 +691,7 @@ func TestDatabaseNativeWindowRedisDeleteLastFieldClosesEditor(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Paint(); err != nil {
@@ -760,7 +760,7 @@ func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -800,8 +800,8 @@ func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 		if !reflect.DeepEqual(client.execs, []string{want}) {
 			t.Fatalf("Redis hash edit calls = %#v; want %#v", client.execs, []string{want})
 		}
-		if databaseResultCell(w.result, 0, 3) != "field\nnew" || len(state.databaseHistory) != 0 {
-			t.Fatalf("Redis hash refresh = %+v, history = %+v", w.result, state.databaseHistory)
+		if databaseResultCell(w.result, 0, 3) != "field\nnew" || len(state.database.history) != 0 {
+			t.Fatalf("Redis hash refresh = %+v, history = %+v", w.result, state.database.history)
 		}
 		failRefresh = true
 		w.redisEditor.table.Select(0)

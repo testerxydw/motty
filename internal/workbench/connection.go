@@ -1606,10 +1606,10 @@ func (state *State) closeModal() {
 		state.proxyProfileForm = proxyProfileUI{testRun: state.proxyProfileForm.testRun}
 	}
 	if state.modal == modalDatabaseProfile {
-		state.databaseForm = databaseProfileForm{}
+		state.database.form = databaseProfileForm{}
 	}
 	if state.modal == modalDeleteDatabase {
-		state.databaseDelete = ""
+		state.database.pendingDelete = ""
 	}
 	if state.modal == modalWorkspaceDraft {
 		state.workspaceDraft.reset()

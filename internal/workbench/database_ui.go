@@ -33,7 +33,7 @@ func (state *State) declareDatabaseLibrary(c ui.C) {
 				button.Size(150, toolbarHeight)
 			}
 		})
-		if len(state.databaseProfiles) == 0 {
+		if len(state.database.profiles) == 0 {
 			state.sectionBodies.databaseLibrary.emptyDraw = func(d *ui.DrawContext) { state.drawReservedEmptyPage(d.Canvas, ui.Box{}, iconDatabase) }
 			state.reserveEmptyPage(c, bounds, m.Empty, m.EmptySub, "", gfx.ID{}, iconDatabase, true).DrawOver(state.sectionBodies.databaseLibrary.emptyDraw)
 		} else {
@@ -48,7 +48,7 @@ func (state *State) declareDatabaseRows(c ui.C) {
 	scroll := ui.Scroll(c).Grow(1).Shrink(1).MarginSides(0, 0, 14, 0)
 	scroll.Children(func() {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			for index, profile := range state.databaseProfiles {
+			for index, profile := range state.database.profiles {
 				ui.Container(c).FillWidth().Pad(14).Background(c.Theme().Background).
 					Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
 					ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
@@ -80,7 +80,7 @@ func (state *State) declareDatabaseRows(c ui.C) {
 }
 
 func (state *State) declareDatabaseProfileDialog(c ui.C) {
-	form, m := &state.databaseForm, state.messages.Database
+	form, m := &state.database.form, state.messages.Database
 	title := m.DialogAddTitle
 	if form.editing != "" {
 		title = m.DialogEditTitle
@@ -161,7 +161,7 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 }
 
 func (state *State) databaseProfileField(c ui.C, id gfx.ID, field *ui.Field, title, placeholder string, secret, enabled bool) {
-	form, theme := &state.databaseForm, c.Theme()
+	form, theme := &state.database.form, c.Theme()
 	metrics := theme.Metrics
 	field.Secure = secret && !form.passwordShown
 	field.Disabled = !enabled
@@ -185,7 +185,7 @@ func (state *State) databaseProfileField(c ui.C, id gfx.ID, field *ui.Field, tit
 
 func (state *State) declareDatabaseDeleteDialog(c ui.C) {
 	m := state.messages.Database
-	profile, ok := state.databaseProfileByID(state.databaseDelete)
+	profile, ok := state.databaseProfileByID(state.database.pendingDelete)
 	if !ok {
 		state.closeModal()
 		return

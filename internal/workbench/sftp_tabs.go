@@ -121,7 +121,7 @@ func (state *State) cycleWindowTabs(delta int) bool {
 	current := -1
 	switch {
 	case state.activeSection == sectionDatabaseView:
-		if index := state.databaseTabIndex(state.activeDatabaseTab); index >= 0 {
+		if index := state.databaseTabIndex(state.database.activeTab); index >= 0 {
 			current = len(tabs) + index
 		}
 	case state.activeSection == sectionSFTP:
@@ -151,26 +151,17 @@ func (state *State) activateVerticalTabAt(tabs []layoutcore.WorkspaceInfo, index
 		return state.activateTab(index)
 	}
 	runtimeIndex := index - len(tabs)
-	if runtimeIndex < state.databaseTabCount() {
-		for _, window := range state.databaseWindows {
-			if window == nil || !window.embedded || window.closed {
-				continue
-			}
-			if runtimeIndex == 0 {
-				return state.activateDatabaseTab(window.id)
-			}
-			runtimeIndex--
+	if handled, ok := state.activateDatabaseTabAt(runtimeIndex); ok {
+		return handled
+	}
+	index -= state.databaseTabCount()
+	if file := index - len(tabs); file >= len(state.sftpTabs) {
+		if state.settingsTabShown() {
+			return state.activateSettingsTab()
 		}
 		return false
 	}
-	runtimeIndex -= state.databaseTabCount()
-	if runtimeIndex < len(state.sftpTabs) {
-		return state.activateSFTPTabAt(runtimeIndex)
-	}
-	if runtimeIndex == len(state.sftpTabs) && state.settingsTabShown() {
-		return state.activateSettingsTab()
-	}
-	return false
+	return state.activateSFTPTabAt(index - len(tabs))
 }
 
 // topTabCount is how many tabs the number shortcuts can reach: the tabs of the
@@ -222,23 +213,27 @@ func (state *State) removeSFTPTab(w *sftpWindow) {
 	state.sftpTabs[len(state.sftpTabs)-1] = nil
 	state.sftpTabs = state.sftpTabs[:len(state.sftpTabs)-1]
 	if wasActive {
-		state.activeSFTPTab = 0
-		if next, ok := state.windowTabAt(barIndex); ok && state.activateWindowTab(next) {
+		// The tab that slid into the closed one, then the one before it: a
+		// database tab can be either, and the plain file case below stays as
+		// upstream wrote it when neither exists.
+		if state.revealTabAtBar(barIndex) {
 			state.rebuildFileTabOptions()
 			w.onClosed()
 			state.options.Invalidate()
 			return
 		}
-		if previous, ok := state.windowTabAt(barIndex - 1); ok && state.activateWindowTab(previous) {
-			state.rebuildFileTabOptions()
-			w.onClosed()
-			state.options.Invalidate()
-			return
-		}
-		if state.deck.ActiveWorkspace() != 0 {
-			state.setActiveSection(sectionTerminal)
-		} else {
-			state.setActiveSection(sectionHosts)
+		switch {
+		case len(state.sftpTabs) == 0:
+			state.activeSFTPTab = 0
+			if state.deck.ActiveWorkspace() != 0 {
+				state.setActiveSection(sectionTerminal)
+			} else {
+				state.setActiveSection(sectionHosts)
+			}
+		case index < len(state.sftpTabs):
+			state.activeSFTPTab = state.sftpTabs[index].session.ID
+		default:
+			state.activeSFTPTab = state.sftpTabs[len(state.sftpTabs)-1].session.ID
 		}
 	}
 	state.rebuildFileTabOptions()

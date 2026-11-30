@@ -97,7 +97,7 @@ func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		w.browseMySQLData(true)
 		host.until(t, func() bool { return !w.running && len(w.result.Rows) > 0 })
@@ -154,7 +154,7 @@ func TestDatabaseBrowserStructureKeepsDataAndReportsOwnErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		w.showMySQLStructure("app", "users")
 		host.until(t, func() bool { return !w.running && w.structureCompleted })
@@ -173,8 +173,8 @@ func TestDatabaseBrowserStructureKeepsDataAndReportsOwnErrors(t *testing.T) {
 		if w.filterApplied != "keep" || len(w.appliedSorts) != 1 || !w.appliedSorts[0].descending || w.pagination.Page != 2 || w.table.Selected() != 0 || w.previewRow != 0 || w.elapsed != 3*time.Millisecond {
 			t.Fatalf("structure query changed browse state: %+v", w)
 		}
-		if w.query.String() != "SELECT 42" || len(state.databaseHistory) != 0 {
-			t.Fatalf("structure query polluted user library: query=%q history=%+v", w.query.String(), state.databaseHistory)
+		if w.query.String() != "SELECT 42" || len(state.database.history) != 0 {
+			t.Fatalf("structure query polluted user library: query=%q history=%+v", w.query.String(), state.database.history)
 		}
 		wantQueries := []string{"SHOW FULL COLUMNS FROM `app`.`users`", "SHOW INDEX FROM `app`.`users`", "SHOW CREATE TABLE `app`.`users`"}
 		if !reflect.DeepEqual(client.queries, wantQueries) {
@@ -253,7 +253,7 @@ func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		w.showMySQLStructure("app", "users")
 		host.until(t, func() bool {
@@ -314,7 +314,7 @@ func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
@@ -404,7 +404,7 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -480,7 +480,7 @@ func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) 
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -1304,8 +1304,8 @@ func TestDatabaseBrowserWriteRefreshesWithBrowseContext(t *testing.T) {
 	if window.pagination.Page != 2 || window.filterApplied != "keep" || len(window.appliedSorts) != 1 || !window.appliedSorts[0].descending || window.result.Rows[0][0] != "99" || window.resultError != "" {
 		t.Fatalf("refreshed state: page=%d filter=%q sort=%v rows=%v error=%q", window.pagination.Page, window.filterApplied, window.appliedSorts, window.result.Rows, window.resultError)
 	}
-	if len(state.databaseHistory) != 0 {
-		t.Fatalf("write refresh polluted SQL history: %#v", state.databaseHistory)
+	if len(state.database.history) != 0 {
+		t.Fatalf("write refresh polluted SQL history: %#v", state.database.history)
 	}
 }
 

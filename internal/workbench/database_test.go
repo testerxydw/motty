@@ -31,9 +31,9 @@ func addDatabaseProfile(t *testing.T, state *State, name, password string) datab
 	typeInto(state, hitDatabasePassword, password)
 	state.Click(hitDatabaseSubmit)
 	if state.modal != modalNone {
-		t.Fatalf("database dialog stayed open: %q", state.databaseForm.dialogError)
+		t.Fatalf("database dialog stayed open: %q", state.database.form.dialogError)
 	}
-	profile, ok := state.databaseProfileByID(state.databaseLibrary.selected)
+	profile, ok := state.databaseProfileByID(state.database.library.selected)
 	if !ok || profile.Name != name {
 		t.Fatalf("database profile = %+v, %v", profile, ok)
 	}
@@ -52,7 +52,7 @@ func TestDatabaseProfileDialogEnablesEditableFields(t *testing.T) {
 			t.Fatalf("editable database field %v is missing or disabled: %+v", id, hit)
 		}
 	}
-	if !state.databaseForm.serverField.Disabled {
+	if !state.database.form.serverField.Disabled {
 		t.Fatal("TLS server name should stay disabled until TLS is enabled")
 	}
 }
@@ -107,12 +107,12 @@ func TestEditingDatabaseProfileWithoutPasswordKeepsTheVaultEntry(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	profile := addDatabaseProfile(t, state, "Production", "database-secret")
 	state.Click(hitDatabaseEditList.At(0))
-	state.databaseForm.password = text.Editor{}
-	state.databaseForm.address = text.Editor{}
+	state.database.form.password = text.Editor{}
+	state.database.form.address = text.Editor{}
 	typeInto(state, hitDatabaseAddress, "db.example.com:3306")
 	state.Click(hitDatabaseSubmit)
 	if state.modal != modalNone {
-		t.Fatalf("edit stayed open: %q", state.databaseForm.dialogError)
+		t.Fatalf("edit stayed open: %q", state.database.form.dialogError)
 	}
 	updated, _ := state.databaseProfileByID(profile.ID)
 	if updated.Address != "db.example.com:3306" {
@@ -129,10 +129,10 @@ func TestSwitchingDatabaseToSharedCredentialRemovesItsOwnPassword(t *testing.T) 
 	credential := addCredential(t, state, "Shared", "shared-secret")
 	state.activeSection = sectionDatabases
 	state.Click(hitDatabaseEditList.At(0))
-	state.databaseForm.credentialChoice = state.databaseCredentialChoice(credential.ID)
+	state.database.form.credentialChoice = state.databaseCredentialChoice(credential.ID)
 	state.Click(hitDatabaseSubmit)
 	if state.modal != modalNone {
-		t.Fatalf("edit stayed open: %q", state.databaseForm.dialogError)
+		t.Fatalf("edit stayed open: %q", state.database.form.dialogError)
 	}
 	if _, found := vaultValue(t, state, databaseSecretName(profile.ID)); found {
 		t.Fatal("profile password remained after switching to a shared credential")
@@ -242,7 +242,7 @@ func TestDatabaseWindowClosesPendingConnectResultWhenWindowCloses(t *testing.T) 
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		result := &databaseConnectResult{}
 		result.set(client)
 		w.connectDiscard = result.discard
@@ -268,7 +268,7 @@ func TestDatabaseWindowClosesPendingConnectResultWhenCallbacksClose(t *testing.T
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		result := &databaseConnectResult{}
 		result.set(client)
@@ -295,7 +295,7 @@ func TestDatabaseWindowRejectedConnectResultClosesClientExactlyOnce(t *testing.T
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 
 		started, release := make(chan struct{}), make(chan struct{})
 		originalConnect := connectDatabaseClient
@@ -346,7 +346,7 @@ func TestDatabaseWindowInvalidatedConnectResultClosesClientExactlyOnce(t *testin
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 
 		started, release := make(chan struct{}), make(chan struct{})
@@ -392,7 +392,7 @@ func TestDatabaseWindowCompletedConnectResultTransfersOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 
 		originalConnect := connectDatabaseClient
 		connectDatabaseClient = func(context.Context, dbclient.Config) (databaseClient, error) { return client, nil }
@@ -449,7 +449,7 @@ func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		config := host.windows[0].config
 		if config.OnWake == nil || config.TextInput == nil {
 			t.Fatal("database window is missing wake or text-input routing")
@@ -515,7 +515,7 @@ func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 			t.Fatalf("truncated result did not paint its reset notice: %q", painted)
 		}
 		w.close()
-		if !client.closed || len(state.databaseWindows) != 0 {
+		if !client.closed || len(state.database.windows) != 0 {
 			t.Fatal("closing the native database window did not release its client")
 		}
 	})
@@ -706,11 +706,11 @@ func TestEditingDatabaseProfileClosesItsQueryWindow(t *testing.T) {
 	profile := addDatabaseProfile(t, state, "Production", "database-secret")
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{owner: state, profile: profile, ctx: ctx, cancel: cancel}
-	state.databaseWindows = append(state.databaseWindows, w)
+	state.database.windows = append(state.database.windows, w)
 	state.Click(hitDatabaseEditList.At(0))
-	state.databaseForm.name = *text.NewEditor("Renamed")
+	state.database.form.name = *text.NewEditor("Renamed")
 	state.Click(hitDatabaseSubmit)
-	if !w.closed || len(state.databaseWindows) != 0 {
+	if !w.closed || len(state.database.windows) != 0 {
 		t.Fatal("editing a profile left a query window with stale configuration")
 	}
 }
@@ -747,11 +747,11 @@ func TestDirectDatabaseWindowDoesNotDismissTheOwnersDialog(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.activeSection = sectionDatabases
 	state.Click(hitDatabaseAdd)
-	state.databaseForm.name.Insert("unsaved")
+	state.database.form.name.Insert("unsaved")
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{owner: state, ctx: ctx, cancel: cancel}
 	w.dispose()
-	if state.modal != modalDatabaseProfile || state.databaseForm.name.String() != "unsaved" {
+	if state.modal != modalDatabaseProfile || state.database.form.name.String() != "unsaved" {
 		t.Fatal("closing a direct database window dismissed the owner's unsaved form")
 	}
 }
@@ -761,9 +761,9 @@ func TestDatabaseFormEnterWaitsForComposition(t *testing.T) {
 	state.activeSection = sectionDatabases
 	state.Click(hitDatabaseAdd)
 	typeInto(state, hitDatabaseName, "Production")
-	state.databaseForm.name.SetMarkedText("输入", text.Range{Start: 0, End: 2})
+	state.database.form.name.SetMarkedText("输入", text.Range{Start: 0, End: 2})
 	state.Key(gfx.KeyEvent{Target: hitDatabaseName, Key: gfx.KeyEnter})
-	if state.modal != modalDatabaseProfile || len(state.databaseProfiles) != 0 {
+	if state.modal != modalDatabaseProfile || len(state.database.profiles) != 0 {
 		t.Fatal("confirming an IME candidate submitted the database form")
 	}
 }
@@ -774,7 +774,7 @@ func TestDatabaseSharedCredentialMustExist(t *testing.T) {
 	credential := addCredential(t, state, "Shared", "shared-secret")
 	state.activeSection = sectionDatabases
 	state.Click(hitDatabaseEditList.At(0))
-	state.databaseForm.credentialChoice = credential.ID
+	state.database.form.credentialChoice = credential.ID
 	state.Click(hitDatabaseSubmit)
 	profile, _ = state.databaseProfileByID(profile.ID)
 	if profile.CredentialID != credential.ID {
@@ -813,12 +813,12 @@ func TestDatabaseReloadClosesOnlyStaleQueryWindows(t *testing.T) {
 		{ID: "database_changed", Name: "Changed", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"},
 		{ID: "database_deleted", Name: "Deleted", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"},
 	}
-	state.databaseProfiles = slices.Clone(profiles)
+	state.database.profiles = slices.Clone(profiles)
 	var windows []*databaseWindow
 	for _, profile := range profiles {
 		ctx, cancel := context.WithCancel(context.Background())
 		window := &databaseWindow{owner: state, profile: profile, ctx: ctx, cancel: cancel}
-		state.databaseWindows = append(state.databaseWindows, window)
+		state.database.windows = append(state.database.windows, window)
 		windows = append(windows, window)
 	}
 	changed := profiles[1]
@@ -827,7 +827,7 @@ func TestDatabaseReloadClosesOnlyStaleQueryWindows(t *testing.T) {
 		{ID: profiles[0].ID, Name: profiles[0].Name, Kind: "mysql", Address: profiles[0].Address},
 		{ID: changed.ID, Name: changed.Name, Kind: "mysql", Address: changed.Address},
 	}})
-	if windows[0].closed || !windows[1].closed || !windows[2].closed || len(state.databaseWindows) != 1 {
-		t.Fatalf("stale windows after reload: same=%v changed=%v deleted=%v open=%d", windows[0].closed, windows[1].closed, windows[2].closed, len(state.databaseWindows))
+	if windows[0].closed || !windows[1].closed || !windows[2].closed || len(state.database.windows) != 1 {
+		t.Fatalf("stale windows after reload: same=%v changed=%v deleted=%v open=%d", windows[0].closed, windows[1].closed, windows[2].closed, len(state.database.windows))
 	}
 }

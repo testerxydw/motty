@@ -284,7 +284,7 @@ func TestDatabaseRedisDeleteReportsActualAffectedCount(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -298,8 +298,8 @@ func TestDatabaseRedisDeleteReportsActualAffectedCount(t *testing.T) {
 		if !reflect.DeepEqual(client.execs, []string{`DEL ""`}) {
 			t.Fatalf("Redis delete calls = %#v", client.execs)
 		}
-		if w.result.Affected != 0 || w.resultError != "" || len(state.databaseHistory) != 0 {
-			t.Fatalf("Redis delete result = %+v, error %q, history %+v", w.result, w.resultError, state.databaseHistory)
+		if w.result.Affected != 0 || w.resultError != "" || len(state.database.history) != 0 {
+			t.Fatalf("Redis delete result = %+v, error %q, history %+v", w.result, w.resultError, state.database.history)
 		}
 	})
 }
@@ -323,7 +323,7 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Paint(); err != nil {
@@ -351,8 +351,8 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 			t.Errorf("double-click editor layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowCancel))
-		if w.editDialog || w.editFields != nil || len(client.execs) != 0 || len(state.databaseHistory) != 0 {
-			t.Fatalf("cancelled edit left state: dialog=%v fields=%v writes=%v history=%v", w.editDialog, w.editFields, client.execs, state.databaseHistory)
+		if w.editDialog || w.editFields != nil || len(client.execs) != 0 || len(state.database.history) != 0 {
+			t.Fatalf("cancelled edit left state: dialog=%v fields=%v writes=%v history=%v", w.editDialog, w.editFields, client.execs, state.database.history)
 		}
 	})
 }
@@ -376,7 +376,7 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Paint(); err != nil {
@@ -434,8 +434,8 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 		if !reflect.DeepEqual(client.execs, []string{wantStatement}) || !reflect.DeepEqual(client.params, [][]any{wantArgs}) {
 			t.Fatalf("native import calls = %q, %#v", client.execs, client.params)
 		}
-		if len(state.databaseHistory) != 0 {
-			t.Fatalf("native import leaked into history: %+v", state.databaseHistory)
+		if len(state.database.history) != 0 {
+			t.Fatalf("native import leaked into history: %+v", state.database.history)
 		}
 	})
 }
@@ -538,7 +538,7 @@ func TestDatabaseNativeWindowEditsRedisStringAndRefreshesInspection(t *testing.T
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -567,8 +567,8 @@ func TestDatabaseNativeWindowEditsRedisStringAndRefreshesInspection(t *testing.T
 			t.Fatalf("Redis edit calls = %#v; want %#v", client.execs, []string{wantStatement})
 		}
 		wantQueries := []string{`TYPE "key with space"`, `TTL "key with space"`, `GET "key with space"`}
-		if !reflect.DeepEqual(client.queries, wantQueries) || len(state.databaseHistory) != 0 {
-			t.Fatalf("Redis edit refresh = %#v, history = %+v", client.queries, state.databaseHistory)
+		if !reflect.DeepEqual(client.queries, wantQueries) || len(state.database.history) != 0 {
+			t.Fatalf("Redis edit refresh = %#v, history = %+v", client.queries, state.database.history)
 		}
 		if got := databaseResultCell(w.result, 0, 3); got != "new" {
 			t.Fatalf("refreshed Redis value = %q; want new", got)
@@ -597,7 +597,7 @@ func TestDatabaseNativeWindowEditsResultThroughRealInputPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -625,8 +625,8 @@ func TestDatabaseNativeWindowEditsResultThroughRealInputPath(t *testing.T) {
 		if len(client.params) != 1 || !reflect.DeepEqual(client.params[0], wantArgs) {
 			t.Fatalf("native edit args = %#v", client.params)
 		}
-		if !reflect.DeepEqual(client.queries, []string{"SELECT COUNT(*) FROM `app`.`users`", "SELECT * FROM `app`.`users` ORDER BY `id` ASC LIMIT 11 OFFSET 0"}) || len(state.databaseHistory) != 0 {
-			t.Fatalf("native edit refresh=%#v history=%+v", client.queries, state.databaseHistory)
+		if !reflect.DeepEqual(client.queries, []string{"SELECT COUNT(*) FROM `app`.`users`", "SELECT * FROM `app`.`users` ORDER BY `id` ASC LIMIT 11 OFFSET 0"}) || len(state.database.history) != 0 {
+			t.Fatalf("native edit refresh=%#v history=%+v", client.queries, state.database.history)
 		}
 	})
 }

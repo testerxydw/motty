@@ -69,7 +69,7 @@ func TestDatabaseSessionsMySQLRefreshIsReadOnlyAndIsolated(t *testing.T) {
 	w.result = dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"7"}}}
 	w.resultColumns = []string{"id"}
 	w.query.ReplaceRange(text.Range{Start: 0, End: w.query.RuneCount()}, "SELECT 7")
-	history := len(w.owner.databaseHistory)
+	history := len(w.owner.database.history)
 
 	w.refreshSessions()
 	drainDatabasePosts(t, posted, func() bool { return !w.sessionRefreshRunning })
@@ -79,7 +79,7 @@ func TestDatabaseSessionsMySQLRefreshIsReadOnlyAndIsolated(t *testing.T) {
 	if len(w.sessionProcessRows) != 1 || len(w.sessionStatusRows) != 1 || w.sessionLastRefresh.IsZero() || !w.sessionTruncated() {
 		t.Fatalf("session snapshot = %+v / %+v", w.sessionProcessResult, w.sessionStatusResult)
 	}
-	if w.browseDatabase != "app" || w.browseTable != "users" || len(w.result.Rows) != 1 || w.query.String() != "SELECT 7" || len(w.owner.databaseHistory) != history {
+	if w.browseDatabase != "app" || w.browseTable != "users" || len(w.result.Rows) != 1 || w.query.String() != "SELECT 7" || len(w.owner.database.history) != history {
 		t.Fatal("session refresh changed data-page state or SQL history")
 	}
 	for _, statement := range queries {
@@ -319,7 +319,7 @@ func TestDatabaseSessionsNativeMinimumWindow(t *testing.T) {
 		w.pagination.Jumper().Bind(&w.pageJump)
 		w.rows.rows = &w.displayRows
 		w.bindSessionSources()
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)

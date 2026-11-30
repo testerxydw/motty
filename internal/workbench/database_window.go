@@ -371,7 +371,7 @@ func (w *databaseWindow) clearResultProjection() {
 }
 
 func (state *State) openDatabaseWindow(profile databaseProfile) {
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if window != nil && window.embedded && !window.closed && window.profile.ID == profile.ID {
 			state.activateDatabaseTab(window.id)
 			return
@@ -716,7 +716,7 @@ func (w *databaseWindow) closeRedisEditorOnDisconnect() {
 }
 
 func (state *State) pumpDatabaseConnections() {
-	for _, w := range state.databaseWindows {
+	for _, w := range state.database.windows {
 		w.pumpConnection()
 	}
 }
@@ -1407,7 +1407,7 @@ func (w *databaseWindow) dispose() {
 	if w.embedded {
 		index = w.owner.windowTabIndex(windowTab{kind: windowTabDatabase, id: w.id})
 	}
-	wasActive := index >= 0 && w.owner.activeSection == sectionDatabaseView && w.owner.activeDatabaseTab == w.id
+	wasActive := index >= 0 && w.owner.activeSection == sectionDatabaseView && w.owner.database.activeTab == w.id
 	w.closed = true
 	w.lockWrites()
 	w.resetSessionState()
@@ -1428,7 +1428,7 @@ func (w *databaseWindow) dispose() {
 	if w.session.ID != 0 && w.owner.modalSession == w.session.ID {
 		w.owner.closeModal()
 	}
-	w.owner.databaseWindows = slices.DeleteFunc(w.owner.databaseWindows, func(other *databaseWindow) bool { return other == w })
+	w.owner.database.windows = slices.DeleteFunc(w.owner.database.windows, func(other *databaseWindow) bool { return other == w })
 	w.owner.afterDatabaseTabClosed(w, index, wasActive)
 	w.query = text.Editor{}
 	w.favoriteName = text.Editor{}
@@ -1454,15 +1454,15 @@ func (w *databaseWindow) close() {
 }
 
 func (state *State) closeDatabaseWindows() {
-	for len(state.databaseWindows) > 0 {
-		window := state.databaseWindows[len(state.databaseWindows)-1]
+	for len(state.database.windows) > 0 {
+		window := state.database.windows[len(state.database.windows)-1]
 		window.close()
 	}
-	state.databaseWindows = nil
+	state.database.windows = nil
 }
 
 func (state *State) databaseSessionByID(id uint32) *Session {
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if !window.closed && window.connection != nil && window.session.ID == id {
 			return &window.session
 		}
@@ -1474,7 +1474,7 @@ func (state *State) raiseDatabaseAuthentication(session *Session) {
 	if state.options.Raise == nil {
 		return
 	}
-	for _, window := range state.databaseWindows {
+	for _, window := range state.database.windows {
 		if !window.closed && window.connection != nil && &window.session == session {
 			state.options.Raise()
 			return

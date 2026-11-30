@@ -23,7 +23,7 @@ func databaseSecurityFixture(t *testing.T, state *State, kind dbclient.Kind) (*d
 	posted := make(chan func(), 64)
 	state.options.Post = func(run func()) { posted <- run }
 	state.options.Invalidate = func() {}
-	w := databaseTabFixture(t, state, uint32(len(state.databaseWindows)+1), "security", "")
+	w := databaseTabFixture(t, state, uint32(len(state.database.windows)+1), "security", "")
 	w.profile.Kind = kind
 	w.profile.ReadOnly = true
 	client := &fakeDatabaseClient{kind: kind}
@@ -42,8 +42,8 @@ func assertDatabaseWriteBlocked(t *testing.T, w *databaseWindow, client *fakeDat
 	if len(client.queries) != 0 || len(client.execs) != 0 || len(client.params) != 0 {
 		t.Fatalf("rejected write reached client: queries=%v execs=%v params=%v", client.queries, client.execs, client.params)
 	}
-	if len(state.databaseHistory) != history {
-		t.Fatalf("rejected write changed history: got %d, want %d", len(state.databaseHistory), history)
+	if len(state.database.history) != history {
+		t.Fatalf("rejected write changed history: got %d, want %d", len(state.database.history), history)
 	}
 }
 
@@ -55,7 +55,7 @@ func TestDatabaseReadOnlyRejectsEveryWriteEntryPoint(t *testing.T) {
 	w.resultColumns = []string{"id", "name"}
 	w.resultFromBrowser = true
 	w.table.Select(0)
-	history := len(state.databaseHistory)
+	history := len(state.database.history)
 	calls := 0
 	runner := func(context.Context, databaseClient, dbclient.Kind, string, int) (dbclient.Result, error) {
 		calls++
@@ -117,8 +117,8 @@ func TestDatabaseReadOnlyAllowsRecognizedReads(t *testing.T) {
 			if test.kind == dbclient.MySQL && len(client.queries) != 1 || test.kind == dbclient.Redis && len(client.queries) != 1 {
 				t.Fatalf("read calls = %v", client.queries)
 			}
-			if len(client.execs) != 0 || len(state.databaseHistory) != 1 {
-				t.Fatalf("read used write API or lost history: execs=%v history=%d", client.execs, len(state.databaseHistory))
+			if len(client.execs) != 0 || len(state.database.history) != 1 {
+				t.Fatalf("read used write API or lost history: execs=%v history=%d", client.execs, len(state.database.history))
 			}
 		})
 	}
@@ -205,8 +205,8 @@ func TestDatabaseUnlockExpiresBeforeConfirmationAndDoesNotSkipProductionConfirma
 	w.run("DELETE FROM users WHERE id = 1")
 	w.act(hitDatabaseWindowConfirm)
 	drainDatabasePosts(t, posted, func() bool { return !w.running })
-	if len(client.execs) != 1 || len(state.databaseHistory) != 1 {
-		t.Fatalf("confirmed production write calls=%v history=%d", client.execs, len(state.databaseHistory))
+	if len(client.execs) != 1 || len(state.database.history) != 1 {
+		t.Fatalf("confirmed production write calls=%v history=%d", client.execs, len(state.database.history))
 	}
 }
 
@@ -248,12 +248,12 @@ func TestDatabaseSecurityConfigurationIsOptionalAndPersistent(t *testing.T) {
 	if len(old) != 1 || old[0].ReadOnly || old[0].ProductionProtection {
 		t.Fatalf("legacy profile security defaults = %+v", old)
 	}
-	state.databaseProfiles = []databaseProfile{{ID: "database_secure", Name: "Secure", Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: "app", ReadOnly: true, ProductionProtection: true}}
+	state.database.profiles = []databaseProfile{{ID: "database_secure", Name: "Secure", Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: "app", ReadOnly: true, ProductionProtection: true}}
 	state.openDatabaseProfileDialog("database_secure")
-	if !state.databaseForm.open || !state.databaseForm.readOnly || !state.databaseForm.productionProtection {
+	if !state.database.form.open || !state.database.form.readOnly || !state.database.form.productionProtection {
 		t.Fatal("connection form did not restore security settings")
 	}
-	state.databaseForm.name.ReplaceRange(text.Range{Start: 0, End: state.databaseForm.name.RuneCount()}, "Secure updated")
+	state.database.form.name.ReplaceRange(text.Range{Start: 0, End: state.database.form.name.RuneCount()}, "Secure updated")
 	state.submitDatabaseProfile()
 	profile, ok := state.databaseProfileByID("database_secure")
 	if !ok || !profile.ReadOnly || !profile.ProductionProtection || profile.Name != "Secure updated" {
@@ -324,7 +324,7 @@ func TestDatabaseSecurityProfileDialogFitsMinimumWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !state.databaseForm.readOnly || !state.databaseForm.productionProtection {
+	if !state.database.form.readOnly || !state.database.form.productionProtection {
 		t.Fatal("native security switches did not update the connection form")
 	}
 }
@@ -364,7 +364,7 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 		w.schemaSearchField.Bind(&w.schemaSearch)
 		w.pagination.Jumper().Bind(&w.pageJump)
 		w.rows.rows = &w.displayRows
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
 			t.Fatal(err)

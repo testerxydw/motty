@@ -34,8 +34,8 @@ func TestDatabaseHistoryPersistsLocallyWithStatusAndDeduplicates(t *testing.T) {
 	state.recordDatabaseHistory(profileID, dbclient.MySQL, "  SELECT 1;\n", true, first)
 	state.recordDatabaseHistory(profileID, dbclient.MySQL, "SELECT 1;", false, latest)
 	state.recordDatabaseHistory(profileID, dbclient.Redis, "SELECT 1;", true, latest)
-	if len(state.databaseHistory) != 2 {
-		t.Fatalf("history = %+v", state.databaseHistory)
+	if len(state.database.history) != 2 {
+		t.Fatalf("history = %+v", state.database.history)
 	}
 	entry := state.databaseHistoryFor(profileID, dbclient.MySQL)[0]
 	if entry.Statement != "SELECT 1;" || entry.Succeeded || !entry.At.Equal(latest) {
@@ -74,13 +74,13 @@ func TestDatabaseLibraryPreservesSQLWhitespaceCommentsAndLiteralCase(t *testing.
 	for index, statement := range statements {
 		state.recordDatabaseHistory("database_sql", dbclient.MySQL, statement, true, time.Now().Add(time.Duration(index)*time.Second))
 	}
-	if len(state.databaseHistory) != len(statements) {
-		t.Fatalf("distinct SQL was deduplicated: %+v", state.databaseHistory)
+	if len(state.database.history) != len(statements) {
+		t.Fatalf("distinct SQL was deduplicated: %+v", state.database.history)
 	}
 	for _, statement := range statements {
-		found := slices.ContainsFunc(state.databaseHistory, func(entry databaseHistoryEntry) bool { return entry.Statement == statement })
+		found := slices.ContainsFunc(state.database.history, func(entry databaseHistoryEntry) bool { return entry.Statement == statement })
 		if !found {
-			t.Fatalf("SQL was rewritten: %q not in %+v", statement, state.databaseHistory)
+			t.Fatalf("SQL was rewritten: %q not in %+v", statement, state.database.history)
 		}
 	}
 }
@@ -89,17 +89,17 @@ func TestDatabaseFavoritesPersistAndProfileDeletionRemovesOnlyFavorites(t *testi
 	_, options := newWorld(t)
 	state := newTestState(t, options)
 	profile := databaseProfile{ID: "database_favorite_test", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
-	state.databaseProfiles = []databaseProfile{profile}
+	state.database.profiles = []databaseProfile{profile}
 	entry, ok := state.saveDatabaseFavorite(profile.ID, profile.Kind, "  Daily\nreport  ", "SELECT *\nFROM reports")
 	if !ok || entry.Name != "Daily report" || entry.Statement != "SELECT *\nFROM reports" {
 		t.Fatalf("favorite = %+v, %v", entry, ok)
 	}
 	entry, ok = state.saveDatabaseFavorite(profile.ID, profile.Kind, "Renamed", " \nSELECT *\nFROM reports \n")
-	if !ok || entry.Name != "Renamed" || len(state.databaseFavorites) != 2 || entry.ID == state.databaseFavorites[1].ID {
-		t.Fatalf("copied favorite = %+v, %v; all=%+v", entry, ok, state.databaseFavorites)
+	if !ok || entry.Name != "Renamed" || len(state.database.favorites) != 2 || entry.ID == state.database.favorites[1].ID {
+		t.Fatalf("copied favorite = %+v, %v; all=%+v", entry, ok, state.database.favorites)
 	}
-	updated, ok := state.updateDatabaseFavorite(state.databaseFavorites[1].ID, "Daily renamed", state.databaseFavorites[1].Statement, "", time.Now())
-	if !ok || updated.Name != "Daily renamed" || len(state.databaseFavorites) != 2 {
+	updated, ok := state.updateDatabaseFavorite(state.database.favorites[1].ID, "Daily renamed", state.database.favorites[1].Statement, "", time.Now())
+	if !ok || updated.Name != "Daily renamed" || len(state.database.favorites) != 2 {
 		t.Fatalf("renamed favorite = %+v, %v", updated, ok)
 	}
 	state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT 1", true, time.Now())
@@ -108,15 +108,15 @@ func TestDatabaseFavoritesPersistAndProfileDeletionRemovesOnlyFavorites(t *testi
 		t.Fatalf("restored favorites = %+v", got)
 	}
 	restored := restarted.databaseFavoritesFor(profile.ID, profile.Kind)
-	if entry, ok := restarted.copyDatabaseFavorite(restored[0].ID); !ok || entry.ID == restored[0].ID || len(restarted.databaseFavorites) != 3 {
+	if entry, ok := restarted.copyDatabaseFavorite(restored[0].ID); !ok || entry.ID == restored[0].ID || len(restarted.database.favorites) != 3 {
 		t.Fatal("copy did not preserve an independent query")
 	}
-	if _, ok := restarted.saveDatabaseFavorite(profile.ID, profile.Kind, "Case sensitive", "select * from reports"); !ok || len(restarted.databaseFavorites) != 4 {
+	if _, ok := restarted.saveDatabaseFavorite(profile.ID, profile.Kind, "Case sensitive", "select * from reports"); !ok || len(restarted.database.favorites) != 4 {
 		t.Fatal("case-sensitive SQL favorites overwrote each other")
 	}
 	restarted.deleteDatabaseProfile(profile.ID)
-	if len(restarted.databaseFavorites) != 0 || len(restarted.databaseHistoryFor(profile.ID, profile.Kind)) != 1 {
-		t.Fatalf("profile deletion left favorites=%+v history=%+v", restarted.databaseFavorites, restarted.databaseHistory)
+	if len(restarted.database.favorites) != 0 || len(restarted.databaseHistoryFor(profile.ID, profile.Kind)) != 1 {
+		t.Fatalf("profile deletion left favorites=%+v history=%+v", restarted.database.favorites, restarted.database.history)
 	}
 }
 
@@ -137,10 +137,10 @@ func TestRestoreDatabaseLibraryRejectsDamagedEntriesAndBoundsCounts(t *testing.T
 	)
 	favorites = append(favorites, savedDatabaseFavorite{ID: "bad-name", ProfileID: "database_test", Kind: "redis", Name: " \n ", Statement: "PING"})
 	state.restoreDatabaseLibrary(history, favorites, nil)
-	if len(state.databaseHistory) != databaseHistoryLimit || len(state.databaseFavorites) != databaseFavoriteLimit {
-		t.Fatalf("restored counts history=%d favorites=%d", len(state.databaseHistory), len(state.databaseFavorites))
+	if len(state.database.history) != databaseHistoryLimit || len(state.database.favorites) != databaseFavoriteLimit {
+		t.Fatalf("restored counts history=%d favorites=%d", len(state.database.history), len(state.database.favorites))
 	}
-	for _, entry := range state.databaseHistory {
+	for _, entry := range state.database.history {
 		if entry.ID == "old" || entry.Statement == "" {
 			t.Fatalf("damaged history survived: %+v", entry)
 		}
@@ -152,7 +152,7 @@ func TestRestoreDatabaseLibraryRejectsDamagedEntriesAndBoundsCounts(t *testing.T
 			t.Fatalf("favorite %d was rejected: %+v", index, entry)
 		}
 	}
-	if entry, ok := full.updateDatabaseFavorite(full.databaseFavorites[0].ID, "Updated", full.databaseFavorites[0].Statement, "", time.Now()); !ok || entry.Name != "Updated" || len(full.databaseFavorites) != databaseFavoriteLimit {
+	if entry, ok := full.updateDatabaseFavorite(full.database.favorites[0].ID, "Updated", full.database.favorites[0].Statement, "", time.Now()); !ok || entry.Name != "Updated" || len(full.database.favorites) != databaseFavoriteLimit {
 		t.Fatalf("favorite at capacity was not updated: %+v, %v", entry, ok)
 	}
 	if _, ok := full.saveDatabaseFavorite("database_test", dbclient.Redis, "Overflow", "PING overflow"); ok {
@@ -164,7 +164,7 @@ func TestDatabaseSavedQueryFoldersAndLegacyCompatibility(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)
 	profile := databaseProfile{ID: "database_folder_test", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
-	state.databaseProfiles = []databaseProfile{profile}
+	state.database.profiles = []databaseProfile{profile}
 	folder, ok := state.saveDatabaseFolder(profile.ID, profile.Kind, "Reports")
 	if !ok || folder.ID == "" {
 		t.Fatalf("folder = %+v, %v", folder, ok)
@@ -184,22 +184,22 @@ func TestDatabaseSavedQueryFoldersAndLegacyCompatibility(t *testing.T) {
 		t.Fatal("folder rename failed")
 	}
 	state.deleteDatabaseFolder(folder.ID)
-	if len(state.databaseFolders) != 0 || len(state.databaseFavorites) != 2 {
-		t.Fatalf("folder deletion cascaded: folders=%+v queries=%+v", state.databaseFolders, state.databaseFavorites)
+	if len(state.database.folders) != 0 || len(state.database.favorites) != 2 {
+		t.Fatalf("folder deletion cascaded: folders=%+v queries=%+v", state.database.folders, state.database.favorites)
 	}
-	for _, entry := range state.databaseFavorites {
+	for _, entry := range state.database.favorites {
 		if entry.FolderID != "" {
 			t.Fatalf("query was not moved to root: %+v", entry)
 		}
 	}
 	state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT 1", true, time.Now())
-	historyCount := len(state.databaseHistory)
+	historyCount := len(state.database.history)
 	restarted := newTestState(t, options)
-	if len(restarted.databaseFavorites) != 2 || len(restarted.databaseHistory) != historyCount {
-		t.Fatalf("restored library queries=%d history=%d", len(restarted.databaseFavorites), len(restarted.databaseHistory))
+	if len(restarted.database.favorites) != 2 || len(restarted.database.history) != historyCount {
+		t.Fatalf("restored library queries=%d history=%d", len(restarted.database.favorites), len(restarted.database.history))
 	}
 	restarted.deleteDatabaseProfile(profile.ID)
-	if len(restarted.databaseFavorites) != 0 || len(restarted.databaseFolders) != 0 || len(restarted.databaseHistory) != historyCount {
+	if len(restarted.database.favorites) != 0 || len(restarted.database.folders) != 0 || len(restarted.database.history) != historyCount {
 		t.Fatal("profile deletion did not preserve history and remove query data")
 	}
 
@@ -208,8 +208,8 @@ func TestDatabaseSavedQueryFoldersAndLegacyCompatibility(t *testing.T) {
 		{ID: "database_favorite_legacy", ProfileID: profile.ID, Kind: "mysql", Name: "Legacy", Statement: "SELECT 'Value'"},
 		{ProfileID: profile.ID, Kind: "mysql", Name: "No id", Statement: "SELECT 2"},
 	}, nil)
-	if len(legacy.databaseFavorites) != 2 || legacy.databaseFavorites[0].FolderID != "" || !legacy.databaseFavorites[0].UpdatedAt.IsZero() {
-		t.Fatalf("legacy favorites = %+v", legacy.databaseFavorites)
+	if len(legacy.database.favorites) != 2 || legacy.database.favorites[0].FolderID != "" || !legacy.database.favorites[0].UpdatedAt.IsZero() {
+		t.Fatalf("legacy favorites = %+v", legacy.database.favorites)
 	}
 	var oldJSON struct {
 		Favorites []map[string]any `json:"database_favorites"`
@@ -226,15 +226,15 @@ func TestDatabaseLibraryRejectsOversizeWithoutLosingData(t *testing.T) {
 	if _, ok := state.saveDatabaseFavorite("database_test", dbclient.MySQL, "Oversized", strings.Repeat("x", databaseStatementMaxBytes+1)); ok {
 		t.Fatal("oversized SQL was accepted")
 	}
-	if len(state.databaseFavorites) != 0 || len(state.databaseHistory) != 0 {
+	if len(state.database.favorites) != 0 || len(state.database.history) != 0 {
 		t.Fatal("failed save modified the library")
 	}
-	state.databaseHistory = []databaseHistoryEntry{{ID: "history", ProfileID: "database_test", Kind: "mysql", Statement: strings.Repeat("h", databaseLibraryMaxBytes), At: time.Now()}}
-	before := append([]databaseHistoryEntry(nil), state.databaseHistory...)
+	state.database.history = []databaseHistoryEntry{{ID: "history", ProfileID: "database_test", Kind: "mysql", Statement: strings.Repeat("h", databaseLibraryMaxBytes), At: time.Now()}}
+	before := append([]databaseHistoryEntry(nil), state.database.history...)
 	if _, ok := state.saveDatabaseFavorite("database_test", dbclient.MySQL, "No room", "SELECT 1"); ok {
 		t.Fatal("save exceeded the aggregate budget")
 	}
-	if !reflect.DeepEqual(state.databaseHistory, before) || len(state.databaseFavorites) != 0 {
+	if !reflect.DeepEqual(state.database.history, before) || len(state.database.favorites) != 0 {
 		t.Fatal("rejected save trimmed existing history")
 	}
 }
@@ -245,21 +245,21 @@ func TestDatabaseHistoryBudgetPreservesSavedQueriesAndFolders(t *testing.T) {
 	if _, ok := state.saveDatabaseFolder(profile.ID, profile.Kind, "Reports"); !ok {
 		t.Fatal("folder save failed")
 	}
-	if _, ok := state.saveDatabaseFavoriteInFolder(profile.ID, profile.Kind, "Daily", "SELECT 1", state.databaseFolders[0].ID); !ok {
+	if _, ok := state.saveDatabaseFavoriteInFolder(profile.ID, profile.Kind, "Daily", "SELECT 1", state.database.folders[0].ID); !ok {
 		t.Fatal("query save failed")
 	}
-	favorite := state.databaseFavorites[0]
-	folder := state.databaseFolders[0]
-	state.databaseHistory = make([]databaseHistoryEntry, databaseHistoryLimit)
-	for index := range state.databaseHistory {
+	favorite := state.database.favorites[0]
+	folder := state.database.folders[0]
+	state.database.history = make([]databaseHistoryEntry, databaseHistoryLimit)
+	for index := range state.database.history {
 		statement := fmt.Sprintf("SELECT %d;", index) + strings.Repeat("x", databaseStatementMaxBytes-10)
-		state.databaseHistory[index] = databaseHistoryEntry{ID: databaseHistoryID(profile.ID, profile.Kind, statement), ProfileID: profile.ID, Kind: "mysql", Statement: statement, At: time.Now()}
+		state.database.history[index] = databaseHistoryEntry{ID: databaseHistoryID(profile.ID, profile.Kind, statement), ProfileID: profile.ID, Kind: "mysql", Statement: statement, At: time.Now()}
 	}
 	state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT 42", true, time.Now())
 	if state.databaseLibrarySize() > databaseLibraryMaxBytes {
 		t.Fatalf("library size = %d", state.databaseLibrarySize())
 	}
-	if len(state.databaseFavorites) != 1 || state.databaseFavorites[0] != favorite || len(state.databaseFolders) != 1 || state.databaseFolders[0] != folder {
+	if len(state.database.favorites) != 1 || state.database.favorites[0] != favorite || len(state.database.folders) != 1 || state.database.folders[0] != folder {
 		t.Fatal("history trimming removed saved query data")
 	}
 }
@@ -282,8 +282,8 @@ func TestDatabaseFolderLimitAndRestoreIdentityCollision(t *testing.T) {
 	}, []savedDatabaseQueryFolder{
 		{ID: "database_folder_shared", ProfileID: profile.ID, Kind: "redis", Name: "Shared"},
 	})
-	if len(restored.databaseFolders) != 1 || len(restored.databaseFavorites) != 0 {
-		t.Fatalf("colliding identities restored: folders=%+v favorites=%+v", restored.databaseFolders, restored.databaseFavorites)
+	if len(restored.database.folders) != 1 || len(restored.database.favorites) != 0 {
+		t.Fatalf("colliding identities restored: folders=%+v favorites=%+v", restored.database.folders, restored.database.favorites)
 	}
 }
 
@@ -315,7 +315,7 @@ func TestDatabaseQueryLibraryManagementDoesNotExecuteSQL(t *testing.T) {
 		t.Fatal("query save failed")
 	}
 	state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT 1", false, time.Now())
-	historyCount := len(state.databaseHistory)
+	historyCount := len(state.database.history)
 	w.openQueryLibrary()
 	w.library.folderChoice = folder.ID
 	w.syncDatabaseLibraryChoices()
@@ -332,7 +332,7 @@ func TestDatabaseQueryLibraryManagementDoesNotExecuteSQL(t *testing.T) {
 	}
 	w.library.search.ReplaceRange(gfxTextRange(&w.library.search), "")
 	w.actLibrary(hitDatabaseWindowLibraryCopy)
-	if len(state.databaseFavorites) != 2 || state.databaseFavorites[0].ID == entry.ID {
+	if len(state.database.favorites) != 2 || state.database.favorites[0].ID == entry.ID {
 		t.Fatal("library copy did not create an independent query")
 	}
 	w.library.selected = entry.ID
@@ -363,27 +363,27 @@ func TestDatabaseQueryLibraryManagementDoesNotExecuteSQL(t *testing.T) {
 	w.library.history = true
 	w.syncDatabaseLibraryChoices()
 	w.actLibrary(hitDatabaseWindowLibraryCopy)
-	if copied != "SELECT 1" || len(state.databaseHistory) != historyCount || len(client.queries) != 0 {
-		t.Fatalf("history copy had side effects: copied=%q history=%d queries=%v", copied, len(state.databaseHistory), client.queries)
+	if copied != "SELECT 1" || len(state.database.history) != historyCount || len(client.queries) != 0 {
+		t.Fatalf("history copy had side effects: copied=%q history=%d queries=%v", copied, len(state.database.history), client.queries)
 	}
 	w.actLibrary(hitDatabaseWindowLibraryDelete)
-	if len(state.databaseHistory) != historyCount-1 {
+	if len(state.database.history) != historyCount-1 {
 		t.Fatal("single history delete did not remove exactly one entry")
 	}
 	w.library.history = false
 	w.library.folderChoice = folder.ID
 	w.openLibraryFolderForm(hitDatabaseWindowFolderDelete)
 	w.act(hitDatabaseWindowLibraryFormSave)
-	if len(state.databaseFolders) != 0 || len(state.databaseFavorites) != 2 {
+	if len(state.database.folders) != 0 || len(state.database.favorites) != 2 {
 		t.Fatal("folder delete removed queries instead of moving them to root")
 	}
-	for _, query := range state.databaseFavorites {
+	for _, query := range state.database.favorites {
 		if query.FolderID != "" {
 			t.Fatalf("query remained in deleted folder: %+v", query)
 		}
 	}
-	if len(client.queries) != 0 || len(state.databaseHistory) != historyCount-1 {
-		t.Fatalf("management had execution/history side effects: queries=%v history=%d", client.queries, len(state.databaseHistory))
+	if len(client.queries) != 0 || len(state.database.history) != historyCount-1 {
+		t.Fatalf("management had execution/history side effects: queries=%v history=%d", client.queries, len(state.database.history))
 	}
 }
 
@@ -602,7 +602,7 @@ func TestDatabaseNativeWindowExportsSelectedFormatsAtWorkingSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		driver := nativeWindowDriver(t, host.windows[0].config)
 		if err := driver.Resize(900, 620); err != nil {
@@ -642,8 +642,8 @@ func TestDatabaseNativeWindowExportsSelectedFormatsAtWorkingSize(t *testing.T) {
 				}
 			}
 		}
-		if len(client.queries) != 0 || len(client.execs) != 0 || len(state.databaseHistory) != 0 {
-			t.Fatalf("export executed database work: queries=%v execs=%v history=%d", client.queries, client.execs, len(state.databaseHistory))
+		if len(client.queries) != 0 || len(client.execs) != 0 || len(state.database.history) != 0 {
+			t.Fatalf("export executed database work: queries=%v execs=%v history=%d", client.queries, client.execs, len(state.database.history))
 		}
 	})
 }
@@ -662,18 +662,18 @@ func TestDatabaseHostReferencesBlockDeletionAndInvalidEditingCannotGoDirect(t *t
 	world, options := newWorld(t)
 	state := newTestState(t, options)
 	host := state.hosts[0]
-	state.databaseProfiles = []databaseProfile{{ID: "database_host_ref", Name: "Through SSH", Kind: dbclient.MySQL, Address: "127.0.0.1:3306", HostID: host.CatalogID}}
+	state.database.profiles = []databaseProfile{{ID: "database_host_ref", Name: "Through SSH", Kind: dbclient.MySQL, Address: "127.0.0.1:3306", HostID: host.CatalogID}}
 	if message := state.hostReferenceError([]uint32{host.ID}); !strings.Contains(message, "database profiles") {
 		t.Fatalf("database host reference did not block deletion: %q", message)
 	}
-	state.databaseProfiles[0].HostID = "missing-host"
-	state.openDatabaseProfileDialog(state.databaseProfiles[0].ID)
-	if state.databaseForm.hostChoice != "missing-host" || !slices.Contains(state.databaseHostChoices(), "missing-host") {
+	state.database.profiles[0].HostID = "missing-host"
+	state.openDatabaseProfileDialog(state.database.profiles[0].ID)
+	if state.database.form.hostChoice != "missing-host" || !slices.Contains(state.databaseHostChoices(), "missing-host") {
 		t.Fatal("editing silently replaced the missing SSH host with a direct connection")
 	}
 	state.submitDatabaseProfile()
-	if state.databaseForm.dialogError == "" || state.databaseProfiles[0].HostID != "missing-host" {
-		t.Fatalf("invalid host was saved: error=%q profile=%+v", state.databaseForm.dialogError, state.databaseProfiles[0])
+	if state.database.form.dialogError == "" || state.database.profiles[0].HostID != "missing-host" {
+		t.Fatalf("invalid host was saved: error=%q profile=%+v", state.database.form.dialogError, state.database.profiles[0])
 	}
 
 	state.closeModal()
@@ -790,7 +790,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.window = window
-		state.databaseWindows = append(state.databaseWindows, w)
+		state.database.windows = append(state.database.windows, w)
 		defer w.close()
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -851,7 +851,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 			t.Errorf("saved query form layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowQueryFormSave))
-		host.until(t, func() bool { return !w.favoriteDialog && len(state.databaseFavorites) == 2 })
+		host.until(t, func() bool { return !w.favoriteDialog && len(state.database.favorites) == 2 })
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowQueryLibrary))
 		host.until(t, func() bool { return w.library.open })
 		if err := driver.Paint(); err != nil {
