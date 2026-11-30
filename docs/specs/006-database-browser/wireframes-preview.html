@@ -34,6 +34,8 @@
   .topbar{display:flex;gap:2px;background:var(--panel);border-bottom:1px solid var(--line);padding:2px 4px;font-size:12px;align-items:center}
   .topbar .tab{padding:6px 12px;border-radius:7px;color:var(--muted);cursor:pointer}
   .topbar .tab.on{color:var(--accent);background:var(--chip)}
+  .topbar button.tab{font-size:12px;padding:6px 12px;border:0;border-radius:7px;background:transparent;color:var(--muted)}
+  .topbar button.tab.on{color:var(--accent);background:var(--chip)}
   .topbar .grow{flex:1}
   .topbar .win{padding:5px 8px;color:var(--muted);display:flex;gap:7px;align-items:center}
   .topbar .dot{width:11px;height:11px;border-radius:50%;background:var(--line);display:inline-block}
@@ -165,17 +167,211 @@
   @media(max-width:900px){.assist-grid{grid-template-columns:1fr}.assist-popover{position:static;margin-top:7px;box-shadow:none}}
   @media(max-width:1100px){.phase-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   @media(max-width:620px){.phase-grid{grid-template-columns:1fr}.side{width:125px}body{padding:12px}}
+  .version-nav{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 16px}
+  .version-nav a{font-size:12px;color:var(--accent);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:5px 9px;background:var(--panel)}
+  .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .summary-block{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel);min-width:0}
+  .summary-block h3{font-size:13px;margin:0 0 8px}
+  .summary-block p,.summary-block li{font-size:12px;line-height:1.75;color:var(--muted)}
+  .summary-block ul{margin:0;padding-left:18px}.summary-block strong{color:var(--ink)}
+  .dimension-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+  .dimension{padding:9px 10px;border:1px solid var(--line);border-radius:7px;font-size:11.5px;line-height:1.6;color:var(--muted)}
+  .dimension b{display:block;color:var(--ink);margin-bottom:3px}
+  .contract-line{margin-top:10px;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;background:var(--chip);font-size:12px;line-height:1.8}
+  .workbench{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .catalog-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .catalog-head strong{font-size:13px}.catalog-head .grow{flex:1}
+  .catalog-tabs{display:flex;border-bottom:1px solid var(--line);background:var(--hover)}
+  .catalog-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:9px 16px;color:var(--muted)}
+  .catalog-tabs button.active{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+  .catalog-body{display:grid;grid-template-columns:190px minmax(0,1fr);min-height:440px}
+  .catalog-side{padding:10px;border-right:1px solid var(--line);background:var(--panel)}
+  .catalog-side button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:6px;padding:7px 9px;font-size:12px}
+  .catalog-side button.active{background:var(--chip);color:var(--accent);font-weight:600}
+  .catalog-side .side-label{font-size:10.5px;color:var(--muted);margin:10px 9px 4px;text-transform:uppercase;letter-spacing:.04em}
+  .catalog-main{padding:12px;min-width:0}
+  .catalog-tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .catalog-tools input,.catalog-tools select{border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-size:12px;padding:7px 9px;min-width:0}
+  .catalog-tools input{flex:1;min-width:160px}
+  .bookmark-table{width:100%;font-size:12px}
+  .bookmark-table th,.bookmark-table td{white-space:normal;padding:9px 8px;vertical-align:middle}
+  .bookmark-table th{font-size:11px;position:sticky;top:0;background:var(--panel);z-index:1}
+  .bookmark-name{display:flex;align-items:center;gap:8px;min-width:150px}
+  .bookmark-name small{display:block;color:var(--muted);margin-top:3px}
+  .db-icon{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;color:#fff;font-size:10px;font-weight:700;flex:none;border:1px solid hsl(0 0% 0% / 12%)}
+  .db-icon.mysql{background:#2477b6}.db-icon.mariadb{background:#8b5a2b}.db-icon.postgresql{background:#336791}.db-icon.redis{background:#c63c32}.db-icon.mongodb{background:#21843d}.db-icon.sqlserver{background:#b52c32}
+  .row-actions{display:flex;gap:4px;flex-wrap:wrap}.row-actions button{padding:4px 7px;font-size:11px;border-radius:5px}
+  .connection-state{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11px;color:var(--muted)}
+  .connection-state::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
+  .connection-state.open::before{background:var(--success)}.connection-state.error::before{background:var(--danger)}.connection-state.testing::before{background:var(--warn)}
+  .safe-badges{display:flex;gap:4px;flex-wrap:wrap}.safe-badges .pill{font-size:10px;padding:2px 5px}
+  .group-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .bookmark-group{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel)}
+  .bookmark-group h3{font-size:12px;margin:0 0 7px;display:flex;justify-content:space-between}
+  .bookmark-group .library-row{border:1px solid var(--line);border-radius:6px;margin-top:6px}
+  .catalog-empty{padding:30px 12px;text-align:center;color:var(--muted);font-size:12px}
+  .catalog-empty strong{display:block;color:var(--ink);margin-bottom:6px}
+  .catalog-status{min-height:36px;margin-top:9px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--hover);font-size:11.5px;line-height:1.6}
+  .catalog-status.error{color:var(--danger);border-color:var(--danger)}
+  .catalog-status.success{color:var(--success);border-color:var(--success)}
+  .wizard-overlay{position:absolute;inset:0;z-index:5;background:hsl(0 0% 0% / 32%);padding:14px;display:flex;align-items:flex-start;justify-content:center;overflow:auto}
+  .wizard{width:min(760px,100%);max-height:100%;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
+  .wizard-head{display:flex;align-items:center;gap:8px;padding:13px 15px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
+  .wizard-head strong{font-size:14px;flex:1}
+  .wizard-body{padding:15px}.wizard-foot{display:flex;gap:7px;align-items:center;justify-content:flex-end;flex-wrap:wrap;padding:11px 15px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--panel)}
+  .wizard-foot .grow{flex:1}.type-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+  .type-card{display:flex;gap:9px;align-items:center;text-align:left;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  .type-card.active{border-color:var(--accent);background:var(--chip);box-shadow:inset 0 0 0 1px var(--accent)}
+  .type-card small{display:block;font-size:10px;color:var(--muted);margin-top:3px}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px 13px}.form-grid label{display:grid;gap:5px;font-size:11.5px;color:var(--muted)}
+  .form-grid .span-2{grid-column:span 2}.form-grid input:not([type=checkbox]):not([type=color]),.form-grid select{width:100%;min-width:0;border:1px solid var(--line);border-radius:6px;padding:8px 9px;background:var(--panel);color:var(--ink);font:inherit;font-size:12px}
+  .form-grid .check-line{display:flex;gap:8px;align-items:flex-start;padding:9px;border:1px solid var(--line);border-radius:7px;color:var(--ink);line-height:1.5}
+  .form-grid .check-line input{accent-color:var(--accent);margin-top:2px}.form-grid small{font-size:10.5px;line-height:1.5;color:var(--muted)}
+  .color-line{display:flex;gap:8px;align-items:center}.color-line input[type=color]{width:38px;height:34px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+  .security-note{padding:10px;border:1px solid var(--warn);border-radius:7px;font-size:11.5px;line-height:1.7;color:var(--muted);margin:12px 0}
+  .inline-alert{padding:10px;border:1px solid var(--danger);border-radius:7px;color:var(--danger);font-size:11.5px;line-height:1.7;margin:10px 0}
+  .delete-dialog{width:min(460px,100%);border:1px solid var(--danger);border-radius:10px;background:var(--panel);padding:16px;box-shadow:var(--shadow)}
+  .delete-dialog h3{font-size:14px;margin:0 0 8px}.delete-dialog p{font-size:12px;line-height:1.8;color:var(--muted)}
+  .reopen-banner{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:9px 10px;border:1px solid var(--warn);border-radius:7px;background:var(--panel);font-size:11.5px}
+  .narrow-preview{max-width:560px;margin:12px auto;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .narrow-preview .catalog-body{grid-template-columns:1fr;min-height:300px}.narrow-preview .catalog-side{display:flex;gap:4px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}
+  .narrow-preview .catalog-side .side-label,.narrow-preview .bookmark-table th:nth-child(3),.narrow-preview .bookmark-table td:nth-child(3){display:none}
+  .narrow-preview .catalog-side button{width:auto;white-space:nowrap}.narrow-preview .catalog-tools input{min-width:100%}
+  .roadmap-detail{border:1px solid var(--accent);border-radius:8px;padding:12px;margin-top:10px;background:var(--chip);font-size:12px;line-height:1.8}
+  .scene-jump{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+  .scene-jump button{font-size:11px;padding:5px 8px;border-radius:5px}
+  @media(max-width:1100px){.summary-grid{grid-template-columns:1fr 1fr}.dimension-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:760px){.summary-grid,.group-grid{grid-template-columns:1fr}.catalog-body{grid-template-columns:1fr}.catalog-side{border-right:0;border-bottom:1px solid var(--line);display:flex;gap:4px;overflow:auto}.catalog-side .side-label{display:none}.catalog-side button{width:auto;white-space:nowrap}.catalog-tools input{min-width:100%}.bookmark-table th:nth-child(3),.bookmark-table td:nth-child(3){display:none}.type-grid{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr}.form-grid .span-2{grid-column:span 1}.wizard-overlay{padding:6px}.wizard-head,.wizard-body,.wizard-foot{padding:10px}.wizard-foot .grow{display:none}.toolbar .hint{margin-left:0}}
 </style>
 </head>
 <body>
-  <h1>数据库浏览器 · Electerm / DBX 对齐预览</h1>
-  <div class="sub">执行基线 v5 · 2026-11-30 · P1a–P2b、P3a–P3c、P4a–P4b 核心已实现 · 示意数据不含真实凭据</div>
+  <h1>数据库浏览器 · Motty 原生 Viva 设计预览</h1>
+  <div class="sub">全量设计 v6 · 2026-11-30 · 静态交互模拟，不连接数据库、不读取文件、不持久化；示意数据不含真实凭据</div>
 
   <div class="toolbar">
     <button data-m="light" class="active">浅色</button>
     <button data-m="dark">深色</button>
-    <span class="hint">命中 ID 与代码符号见 wireframes.md 第 11 节</span>
+    <span class="hint">仅 HTML / CSS / JavaScript · 可离线打开 · 当前实现与规划明确分开</span>
   </div>
+  <nav class="version-nav" aria-label="设计导航">
+    <a href="#design-summary">设计摘要</a><a href="#database-bookmarks">数据库书签</a><a href="#scenario-states">状态矩阵</a><a href="#historical-scenes">P1a–P4b 场景</a><a href="#roadmap-v6">P5a–P5f 路线</a>
+  </nav>
+
+  <section class="card" id="design-summary">
+    <h2>设计摘要 · 架构 / 功能 / 交互 / 七维度 <span class="tag">v6 整合，不追加补丁</span></h2>
+    <div class="summary-grid">
+      <div class="summary-block"><h3>架构边界</h3><p><strong>目录与连接分离：</strong>主机页、数据库页共享“新建主机”式入口；数据库页维护独立书签。保存书签只写非秘密配置，密码/凭据仅进入 vault。</p><p><strong>连接生命周期：</strong>书签状态、安全策略、SSH 跳板、数据库标签分离；共享顶栏保存打开意图。测试、保存、打开各有独立代次，取消或关闭后旧结果不能回写。</p></div>
+      <div class="summary-block"><h3>功能范围</h3><ul><li>类型选择 → 默认端口/凭据/图标适配 → 表单 → 测试 → 保存，可选打开共享标签。</li><li>列表/分组、搜索、状态与安全标识、编辑、复制、删除确认。</li><li>完整保留 P1a–P4b：数据/SQL/结构/会话、Redis、筛选排序分页、结果操作、单元格预览、安全门禁、SQL 资料与多语句、格式化补全、导入导出。</li><li>P5a–P5f 为规划，不伪装当前实现。</li></ul></div>
+      <div class="summary-block"><h3>交互契约</h3><ul><li>“添加数据库”是保存连接书签，<strong>不执行 CREATE DATABASE</strong>。</li><li>编辑已打开连接：默认关闭旧标签，提示用户重新打开；不假装自动重连。</li><li><strong>HostID 是 SSH 跳板引用，不是数据库归属主机。</strong> 跳板为空即直连。</li><li>密码不回显、不回填；编辑时留空表示保留 vault 原凭据。</li><li>只读、生产保护、TLS 为保存配置；临时解锁不继承到新标签。</li></ul></div>
+    </div>
+    <div class="dimension-grid" aria-label="七维度设计摘要">
+      <div class="dimension"><b>功能</b>类型驱动字段与端口；列表、分组、搜索和安全状态可操作；覆盖全部历史场景。</div>
+      <div class="dimension"><b>性能</b>书签列表按当前内存快照筛选；连接测试可取消且有超时；查询分页、Redis 分批、导入导出限额保持现有约束。</div>
+      <div class="dimension"><b>可靠性</b>保存/测试/打开分离；失败保留草稿；删除需确认；编辑关旧标签；异步代次与取消检查。</div>
+      <div class="dimension"><b>可维护性</b>复用 Viva CSS 令牌与 IIFE；设计状态集中在书签模型；不引入外部资源或兼容层。</div>
+      <div class="dimension"><b>可用性</b>键盘焦点、语义标签、状态播报；窄窗重排、长地址省略、错误和空态可恢复。</div>
+      <div class="dimension"><b>兼容性</b>配置 epoch 当前合并版为 30；新增 Group/Tags/Icon/Color 等数组字段的目标版本设计为 31；旧记录缺省为空，迁移需校验。</div>
+      <div class="dimension"><b>可测试性</b>纯表单校验、类型适配表、列表筛选与状态转换可独立测试；代次、vault、删除确认和窄窗纳入原生 headless 验收。</div>
+      <div class="dimension"><b>安全</b>凭据仅存 vault；标识符按引擎引用、值参数绑定；TLS 失败不静默降级；生产写入逐次确认。</div>
+    </div>
+    <div class="contract-line"><strong>类型实现标识：</strong>MySQL、Redis 为当前实现；PostgreSQL、MariaDB、MongoDB、SQL Server 为本版规划（原型可选以检查默认端口与表单差异，不代表已支持）。图标为本地 CSS 字母标识，不加载外部品牌素材。</div>
+  </section>
+
+  <section class="card" id="database-bookmarks">
+    <h2>数据库书签 · 主机页 / 数据库页同构入口 <span class="tag">可交互 · 与“新建主机”一致</span></h2>
+    <div class="demo-panel" style="padding:0">
+      <div class="workbench" style="position:relative" id="bookmark-workbench">
+        <div class="catalog-head"><strong>连接</strong><span class="pill" id="bookmark-count">0 个数据库</span><span class="pill" id="shared-open-tabs">共享标签 0</span><span class="grow"></span><span class="demo-note">目录页示意 · 非持久化</span></div>
+        <div class="catalog-tabs" role="tablist" aria-label="连接目录">
+          <button id="catalog-hosts-tab" class="active" role="tab" aria-selected="true">主机</button><button id="catalog-databases-tab" role="tab" aria-selected="false">数据库</button>
+        </div>
+        <div class="catalog-body">
+          <aside class="catalog-side" id="bookmark-groups" aria-label="数据库分组"></aside>
+          <div class="catalog-main">
+            <div id="reopen-banner" class="reopen-banner" hidden><strong>旧数据库标签已关闭</strong><span id="reopen-text">请使用更新后的书签重新打开；不会自动重连。</span><button id="reopen-open">重新打开</button><button id="reopen-dismiss">知道了</button></div>
+            <div class="catalog-tools">
+              <button class="pill solid" id="bookmark-add">＋ 添加数据库</button>
+              <input id="bookmark-search" type="search" placeholder="搜索名称、地址、数据库名或标签" aria-label="搜索数据库书签">
+              <select id="bookmark-layout" aria-label="书签布局"><option value="list">列表</option><option value="group">分组</option></select>
+            </div>
+            <div id="bookmark-list" aria-live="polite"></div>
+            <div id="bookmark-status" class="catalog-status" role="status">选择书签可测试连接；所有结果均为模拟，不会访问网络。</div>
+          </div>
+        </div>
+
+        <div class="wizard-overlay" id="database-wizard" hidden>
+          <form class="wizard" id="database-form" role="dialog" aria-modal="true" aria-labelledby="wizard-title" novalidate>
+            <div class="wizard-head"><strong id="wizard-title">添加数据库</strong><span class="tag" id="wizard-step-label">第 1 步 / 共 2 步</span><span class="grow"></span><button type="button" id="wizard-close" aria-label="关闭数据库表单">关闭</button></div>
+            <div class="wizard-body">
+              <div id="database-type-step">
+                <p class="demo-note">先选择数据库类型。端口、凭据字段与图标随类型适配；带“规划”的类型仅用于设计预览。</p>
+                <div class="type-grid" id="database-type-grid"></div>
+              </div>
+              <div id="database-detail-step" hidden>
+                <div class="viewbar"><span id="wizard-type-icon" class="db-icon mysql">My</span><strong id="wizard-type-name">MySQL</strong><span class="pill" id="wizard-type-status">当前实现</span><span class="grow"></span><button type="button" id="wizard-back">← 更换类型</button></div>
+                <div id="database-connection-step">
+                <div class="form-grid">
+                  <label class="span-2">名称 *<input id="db-name" maxlength="80" autocomplete="off" placeholder="例如：订单主库"></label>
+                  <label>地址 *<input id="db-address" maxlength="255" autocomplete="off" placeholder="db.example.internal"></label>
+                  <label>端口 *<input id="db-port" type="number" min="1" max="65535" inputmode="numeric"></label>
+                  <label>数据库名<input id="db-database" maxlength="128" autocomplete="off" placeholder="app"></label>
+                  <label>用户名<input id="db-user" maxlength="128" autocomplete="off"></label>
+                  <label class="span-2" id="db-password-label">密码 / 凭据<input id="db-password" type="password" autocomplete="new-password" placeholder="仅保存到系统 vault，不写入普通配置"></label>
+                  <label>HostID（兼容字段名）仅表示 SSH 跳板引用<select id="db-ssh"><option value="">直连 · 不使用跳板</option><option value="host-bastion">bastion-prod · 跳板</option><option value="host-lab">lab-gw · 跳板</option></select><small>HostID 仅表示 SSH 跳板引用，不是数据库归属主机；更改跳板不会改变数据库地址。</small></label>
+                  <label>TLS<select id="db-tls"><option value="off">关闭</option><option value="require">要求 TLS（默认）</option><option value="verify">验证证书与主机名</option></select><small>连接测试失败时不得静默降级为明文。</small></label>
+                </div>
+                </div>
+                <div id="database-organization-step" hidden>
+                <div class="form-grid">
+                  <label>分组<select id="db-group"><option value="">未分组</option><option>生产</option><option>预发布</option><option>开发</option></select></label>
+                  <label>标签<input id="db-tags" maxlength="160" autocomplete="off" placeholder="逗号分隔，例如：订单,核心"></label>
+                  <label class="span-2">图标颜色<div class="color-line"><input id="db-color" type="color" value="#2563eb" aria-label="数据库图标颜色"><input id="db-icon-name" maxlength="2" placeholder="My" aria-label="图标字母"></div><small>Group/Tags/Icon/Color 数组与结构变更目标 epoch 31；颜色为 Viva 令牌可映射值。</small></label>
+                  <label class="check-line span-2"><input id="db-readonly" type="checkbox"><span>只读连接<small>拒绝当前标签内未解锁的写入；重新打开后重新锁定。</small></span></label>
+                  <label class="check-line span-2"><input id="db-production" type="checkbox"><span>生产保护<small>每次允许的写入都需要再次确认，不能批量授权后续语句。</small></span></label>
+                </div>
+                </div>
+                <div id="database-confirm-step" hidden>
+                  <div id="db-confirm-summary" class="summary-block"></div>
+                  <label class="check-line span-2"><input id="db-open-tab" type="checkbox"><span>保存后打开为共享顶部标签<small>默认关闭；未勾选时仅保存书签，不建立连接。</small></span></label>
+                  <div id="db-test-result" class="security-status" role="status" hidden></div>
+                  <div id="db-form-error" class="inline-alert" role="alert" hidden></div>
+                  <div class="security-note"><strong>保存只创建连接书签，不执行 CREATE DATABASE。</strong> 密码不会渲染回表单；编辑时留空表示保留原 vault 凭据。删除书签不删除远端数据库。</div>
+                </div>
+            </div>
+            <div class="wizard-foot">
+              <span class="demo-note grow" id="wizard-foot-note">静态模拟 · 无网络 / 无持久化</span>
+              <button type="button" id="db-test" hidden>测试连接</button><button type="button" id="db-cancel">取消</button><button type="button" id="db-back-step" hidden>上一步</button><button type="submit" class="active" id="db-save">保存书签</button>
+            </div>
+          </form>
+        </div>
+        <div class="wizard-overlay" id="delete-overlay" hidden>
+          <div class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description">
+            <h3 id="delete-title">删除数据库书签？</h3><p id="delete-description"></p><p>此操作只移除本地书签和关联 vault 凭据，不执行 DROP DATABASE，也不会删除任何远端数据。</p>
+            <div class="demo-actions"><button id="delete-cancel">取消</button><button id="delete-confirm" class="active">确认删除</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="scene-jump" aria-label="状态演示">
+      <button data-bookmark-scene="normal">正常列表</button><button data-bookmark-scene="empty">空态</button><button data-bookmark-scene="error">连接错误</button><button data-bookmark-scene="submitting">保存提交中</button><button data-bookmark-scene="delete">删除确认</button><button data-bookmark-scene="narrow">窄窗口</button>
+    </div>
+    <div class="narrow-preview" id="narrow-preview" hidden>
+      <div class="catalog-head"><strong>窄窗口 · 560px</strong><span class="grow"></span><span class="demo-note">分组横移，隐藏次要地址列</span></div>
+      <div class="catalog-body"><aside class="catalog-side"><button class="active">全部数据库</button><button>生产</button><button>开发</button></aside><div class="catalog-main"><div class="catalog-tools"><button class="pill solid" id="narrow-add">＋ 添加数据库</button><input type="search" placeholder="搜索数据库" aria-label="窄窗口搜索"></div><div id="narrow-list"></div></div></div>
+    </div>
+    <div class="note">保存书签 ≠ 连接成功 ≠ 打开标签。列表状态为最近一次模拟结果；连接状态会过期，不能作为远端健康证明。复制保留类型、分组、标签和安全设置，但不复制 vault 密码。</div>
+  </section>
+
+  <section class="card" id="scenario-states">
+    <h2>状态矩阵 · 可恢复路径 <span class="tag">正常 / 空态 / 错误 / 提交中 / 删除确认 / 窄窗</span></h2>
+    <div class="summary-grid">
+      <div class="summary-block"><h3>正常与空态</h3><p>正常：显示图标、类型/端口、分组、标签、连接状态、只读/TLS/生产标识。空态：说明“添加数据库仅保存书签”，提供唯一主动作；搜索无结果可一键清除搜索。</p></div>
+      <div class="summary-block"><h3>错误与提交中</h3><p>错误：保留表单输入，区分地址/端口、认证、TLS、SSH 跳板与超时；提交中锁定重复保存，允许取消，旧回调不得覆盖新状态。</p></div>
+      <div class="summary-block"><h3>删除与重开</h3><p>删除：明确列出名称与影响，默认焦点放在取消，确认后关闭关联模拟标签。编辑已打开书签：默认关闭旧标签，仅提示重新打开。</p></div>
+    </div>
+  </section>
+
+  <div id="historical-scenes"></div>
 
   <!-- 1. 共享顶栏标签 -->
   <div class="card">
@@ -185,6 +381,7 @@
         <div class="tab">工作区</div>
         <div class="tab">文件·SFTP</div>
         <div class="tab on">● 115.67 — 数据库</div>
+        <span id="shared-database-tabs" style="display:contents"></span>
         <div class="tab">设置</div>
         <div class="grow"></div>
         <div class="win">─ <span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
@@ -460,8 +657,25 @@
     </div>
   </div>
 
+  <div class="card" id="p1d-batch">
+    <h2>P1d · 批量行操作 <span class="tag">已实现 · 交互预览</span></h2>
+    <div class="demo-panel">
+      <div class="catalog-tools"><strong>app.users · 本页</strong><span class="grow"></span><span id="p1d-selection" class="demo-note">已选 0 行</span></div>
+      <div class="table-scroll"><table><thead><tr><th>选择</th><th>id</th><th>name</th><th>status</th></tr></thead><tbody id="p1d-rows">
+        <tr><td><input type="checkbox" class="p1d-check" aria-label="选择第 1 行"></td><td>1</td><td class="p1d-name">Alice</td><td class="p1d-status">active</td></tr>
+        <tr><td><input type="checkbox" class="p1d-check" aria-label="选择第 2 行"></td><td>2</td><td class="p1d-name">Bob</td><td class="p1d-status">active</td></tr>
+        <tr><td><input type="checkbox" class="p1d-check" aria-label="选择第 3 行"></td><td>3</td><td class="p1d-name">Cara</td><td class="p1d-status">off</td></tr>
+      </tbody></table></div>
+      <div class="assist-toolbar"><button id="p1d-select-all">全选本页</button><button id="p1d-set">批量改值</button><button id="p1d-replace">本页查找替换</button><button id="p1d-delete">删除选中</button></div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr;max-width:640px"><label>目标字段<select id="p1d-column"><option>name</option><option>status</option></select></label><label>新值<input id="p1d-value" placeholder="输入演示值"></label></div>
+      <div id="p1d-confirm" class="batch-confirm" hidden><strong id="p1d-confirm-title">确认批量修改</strong><p id="p1d-confirm-text" class="demo-note"></p><div class="demo-actions"><button id="p1d-cancel">取消</button><button id="p1d-confirm-ok" class="active">确认模拟操作</button></div></div>
+      <div id="p1d-status" class="assist-status" role="status" style="margin-top:10px">选择行后模拟批量改值、本页查找替换或删除；不访问数据库。</div>
+      <div class="demo-note">只读连接在执行前拒绝；生产保护要求每次重新确认。删除预览只改变本地示意行，不承诺真实事务回滚。</div>
+    </div>
+  </div>
+
   <div class="card">
-    <h2>⑨ P1e 连接安全 <span class="tag">已实现 · 交互预览</span></h2>
+    <h2>P1e 连接安全 <span class="tag">已实现 · 交互预览</span></h2>
     <div class="group">
       <div class="demo-panel">
         <h3>连接编辑 · 安全选项</h3>
@@ -475,7 +689,7 @@
             <div class="switch-line"><input id="demo-production" type="checkbox"><span id="demo-production-state">关闭</span></div>
           </div>
         </div>
-        <div class="demo-note">两个开关默认关闭；旧配置缺少字段时保持关闭。原生保存后按新配置重连，临时解锁不继承。</div>
+        <div class="demo-note">两个开关默认关闭；旧配置缺少字段时保持关闭。书签保存后如旧标签已打开，默认关闭旧标签并提示重新打开；不自动重连，临时解锁不继承。</div>
       </div>
       <div class="demo-panel">
         <h3>当前数据库标签 · 写入门禁</h3>
@@ -638,13 +852,20 @@ SELECT * FROM app.orders;</textarea>
           <dt>JSONL</dt><dd>普通对象或 columns + row；不得混用</dd>
           <dt>执行</dt><dd>一条参数化 INSERT，不承诺跨引擎事务</dd>
         </dl>
-        <div class="demo-note">此页不读取文件或执行 SQL。逐批 Append、upsert、进度和部分提交仍属 P4c。</div>
+        <div class="demo-note">此页不读取文件或执行 SQL。逐批 Append、upsert、进度和部分提交仍属 P5c。</div>
       </div>
     </div>
   </div>
 
-  <div class="card">
-    <h2>⑭ Electerm / DBX 对齐路线 <span class="tag">逐切片验收</span></h2>
+  <div class="card" id="roadmap-v6">
+    <h2>P5a–P5f 路线图 · 规划而非已实现 <span class="tag">独立切片验收</span></h2>
+    <div class="summary-grid">
+      <div class="summary-block"><h3>P5c · 导入流水线</h3><p>逐批 Append、upsert、进度/取消、逐批结果、部分失败与回滚边界。取消不承诺回滚已提交批次；每次提交前重新校验连接代次与写审阅。</p><button data-roadmap="p5c">查看 P5c 规划</button></div>
+      <div class="summary-block"><h3>P5d · 流式全表导出</h3><p>流式全表 CSV/JSON/JSONL/SQL、覆盖/重建预览、备份表清理与 SQL 导出预算；不使用当前已加载结果冒充全表，不静默截断。</p><button data-roadmap="p5d">查看 P5d 规划</button></div>
+      <div class="summary-block"><h3>P5e · 数据库对象</h3><p>视图、过程、函数、事件、触发器、只读 ER、结构对比与数据字典；设计器只生成可审阅脚本，明确 DDL 自动提交边界。</p><button data-roadmap="p5e">查看 P5e 规划</button></div>
+    </div>
+    <div id="roadmap-detail" class="roadmap-detail" role="status">选择规划切片查看验收重点；本预览不实现这些能力。</div>
+    <h3 style="font-size:14px;margin:16px 0 10px">完整历史路线 · P0–P4b 保留</h3>
     <div class="phase-grid">
       <div class="phase"><strong>P0 · 显示基线</strong><span>库表树、schema 排队、真实数据绘制。已完成并交付。</span></div>
       <div class="phase"><strong>P1a · 结构三视图</strong><span>字段、索引、DDL；独立错误与数据页隔离。已实现。</span></div>
@@ -659,7 +880,7 @@ SELECT * FROM app.orders;</textarea>
       <div class="phase"><strong>P3c · SQL 编辑器</strong><span>保守格式化、已加载上下文补全、快捷键与输入法边界。核心已实现。</span></div>
       <div class="phase"><strong>P4a · 安全导出</strong><span>CSV/JSON/JSONL/SQL、NULL 保真与截断拒绝。核心已实现。</span></div>
       <div class="phase"><strong>P4b · 安全导入</strong><span>CSV/TSV/JSON/JSONL、列映射、5 行预览、NULL 与代次保护。核心已实现。</span></div>
-      <div class="phase"><strong>P4c · 导入流水线</strong><span>逐批 Append、upsert、进度/取消、部分失败与回滚边界。</span></div>
+      <div class="phase"><strong>P5c · 导入流水线</strong><span>逐批 Append、upsert、进度/取消、部分失败与回滚边界。</span></div>
       <div class="phase"><strong>P5 · 暂存与事务</strong><span>独立暂存模型、冲突检测、手动提交/回滚。</span></div>
       <div class="phase"><strong>P6 · Redis 诊断</strong><span>INFO、慢日志、大 Key、Profiler、MONITOR、Pub/Sub。</span></div>
       <div class="phase"><strong>全量交付</strong><span>静态、定向、race、回归、隔离界面、构建；授权后 CI 打包。</span></div>
@@ -667,7 +888,7 @@ SELECT * FROM app.orders;</textarea>
   </div>
 
   <div class="note">
-    <strong>对照</strong>：本预览每屏对应 wireframes.md 一节。命中 ID 全表见 wireframes.md 第 11 节，P3a 包括 hitDatabaseWindowQuerySave / QueryLibrary / LibrarySearch / LibraryLoad / LibraryCopy / LibraryRename / LibraryDelete / LibraryClear / FolderAdd / FolderRename / FolderDelete / QueryFormName / QueryFormFolder / QueryFormSQL / QueryFormSave；P3b 增加 hitDatabaseWindowSQLResults；P3c 增加 hitDatabaseWindowSQLFormat / SQLCompletion / SQLCompletionDismiss；P4b 增加 hitDatabaseWindowImportColumn（.At(index)）/ ImportNext。
+    <strong>v6 交付</strong>：2026-11-30 全量整合；P1a–P4b 历史场景全部保留，P5a–P5f 明确标为规划。数据库书签/创建为本版新增设计，不代表 Go 已实现；本页无外部依赖、无真实连接、无持久化。原生实现验收仍以对应 Go 包测试为准。
   </div>
 
 <script>
@@ -1327,6 +1548,225 @@ SELECT * FROM app.orders;</textarea>
     });
     batchResult.addEventListener('change',function(){if(batchState){batchState.selected=Number(batchResult.value);batchRender();}});
     batchRender();
+
+    var bookmarkTypes={
+      mysql:{name:'MySQL',short:'My',port:3306,implemented:true,database:'app',credential:'密码'},
+      postgresql:{name:'PostgreSQL',short:'Pg',port:5432,implemented:false,database:'app',credential:'密码'},
+      mariadb:{name:'MariaDB',short:'Ma',port:3306,implemented:false,database:'app',credential:'密码'},
+      redis:{name:'Redis',short:'R',port:6379,implemented:true,database:'0',credential:'密码 / ACL 凭据'},
+      mongodb:{name:'MongoDB',short:'Mo',port:27017,implemented:false,database:'app',credential:'密码 / SASL 凭据'},
+      sqlserver:{name:'SQL Server',short:'MS',port:1433,implemented:false,database:'app',credential:'密码 / Windows 凭据'}
+    };
+    var bookmarkInitial=[
+      {id:'db-order',name:'订单主库',type:'mysql',address:'db-prod.example.internal',port:3306,database:'orders',user:'readonly_app',group:'生产',tags:['订单','核心'],color:'#2477b6',icon:'My',ssh:'host-bastion',tls:'verify',readonly:true,production:true,state:'open',open:true},
+      {id:'db-session',name:'会话缓存',type:'redis',address:'redis.example.internal',port:6379,database:'0',user:'',group:'生产',tags:['缓存'],color:'#c63c32',icon:'R',ssh:'host-bastion',tls:'off',readonly:false,production:false,state:'open',open:true},
+      {id:'db-report',name:'报表仓库',type:'postgresql',address:'report.example.internal',port:5432,database:'analytics',user:'reporter',group:'预发布',tags:['报表','规划'],color:'#336791',icon:'Pg',ssh:'',tls:'verify',readonly:true,production:false,state:'error',open:false},
+      {id:'db-dev',name:'本地开发库',type:'mysql',address:'127.0.0.1',port:13306,database:'app',user:'dev',group:'开发',tags:['本地'],color:'#2563eb',icon:'My',ssh:'',tls:'off',readonly:false,production:false,state:'offline',open:false}
+    ];
+    var bookmarkRecords=bookmarkInitial.map(function(item){return Object.assign({},item,{tags:item.tags.slice()});});
+    var bookmarkBackup=null,bookmarkSelected='db-order',bookmarkDeleting='',bookmarkGroup='',bookmarkPage='databases';
+    var bookmarkMode='add',bookmarkEditing='',bookmarkDraftType='',bookmarkPortTouched=false,bookmarkBusy=false,bookmarkTaskSerial=0,bookmarkIDSerial=0,bookmarkReopen='';
+    var bookmarkList=document.getElementById('bookmark-list'),bookmarkSearch=document.getElementById('bookmark-search'),bookmarkStatus=document.getElementById('bookmark-status');
+    var bookmarkLayout=document.getElementById('bookmark-layout'),bookmarkGroups=document.getElementById('bookmark-groups'),wizard=document.getElementById('database-wizard'),deleteOverlay=document.getElementById('delete-overlay');
+    var reopenBanner=document.getElementById('reopen-banner');
+    function bookmarkType(item){return bookmarkTypes[item.type];}
+    function bookmarkMessage(text,kind){bookmarkStatus.textContent=text;bookmarkStatus.className='catalog-status'+(kind?' '+kind:'');}
+    function bookmarkStateLabel(state){return {open:'已打开',offline:'未连接',error:'连接失败',testing:'测试中…'}[state]||'未连接';}
+    function bookmarkEscape(value){return String(value).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
+    function bookmarkTags(item){return item.tags.length?'<div class="safe-badges">'+item.tags.map(function(tag){return '<span class="pill">'+bookmarkEscape(tag)+'</span>';}).join('')+'</div>':'<span class="demo-note">—</span>';}
+    function bookmarkSafety(item){var badges=[];if(item.readonly)badges.push('<span class="pill">只读</span>');if(item.production)badges.push('<span class="pill">生产保护</span>');if(item.tls!=='off')badges.push('<span class="pill">TLS '+(item.tls==='require'?'要求':'验证')+'</span>');if(item.ssh)badges.push('<span class="pill">SSH 跳板</span>');return '<div class="safe-badges">'+(badges.join('')||'<span class="demo-note">标准</span>')+'</div>';}
+    function bookmarkRows(){
+      var search=bookmarkSearch.value.trim().toLowerCase();
+      return bookmarkRecords.filter(function(item){return (!bookmarkGroup||item.group===bookmarkGroup)&&(item.name+' '+item.address+' '+item.database+' '+item.tags.join(' ')).toLowerCase().indexOf(search)>=0;});
+    }
+    function bookmarkIcon(item){return '<span class="db-icon '+item.type+'" style="background:'+bookmarkEscape(item.color)+'">'+bookmarkEscape(item.icon)+'</span>';}
+    function bookmarkName(item){return '<div class="bookmark-name">'+bookmarkIcon(item)+'<div><strong>'+bookmarkEscape(item.name)+'</strong><small>'+bookmarkType(item).name+(bookmarkType(item).implemented?'':' · 规划')+' · '+bookmarkEscape(item.database||'未指定数据库')+'</small></div></div>';}
+    function bookmarkActions(item){return '<div class="row-actions"><button data-bookmark-action="open" data-id="'+item.id+'">打开</button><button data-bookmark-action="edit" data-id="'+item.id+'">编辑</button><button data-bookmark-action="copy" data-id="'+item.id+'">复制</button><button data-bookmark-action="delete" data-id="'+item.id+'">删除</button></div>';}
+    function bookmarkRender(){
+      var rows=bookmarkRows(),groups=Array.from(new Set(bookmarkRecords.map(function(item){return item.group||'未分组';})));
+      document.getElementById('bookmark-count').textContent=bookmarkRecords.length+' 个数据库';
+      bookmarkGroups.replaceChildren();
+      var all=document.createElement('button');all.textContent='全部数据库';all.className=bookmarkGroup?'':'active';all.addEventListener('click',function(){bookmarkGroup='';bookmarkRender();});bookmarkGroups.append(all);
+      var label=document.createElement('div');label.className='side-label';label.textContent='分组';bookmarkGroups.append(label);
+      groups.forEach(function(group){var button=document.createElement('button');button.textContent=group+' · '+bookmarkRecords.filter(function(item){return (item.group||'未分组')===group;}).length;button.className=bookmarkGroup===group?'active':'';button.addEventListener('click',function(){bookmarkGroup=group;bookmarkRender();});bookmarkGroups.append(button);});
+      if(bookmarkPage==='hosts'){
+        bookmarkList.innerHTML='<div class="table-scroll"><table class="bookmark-table"><thead><tr><th>主机</th><th>地址</th><th>说明</th><th>操作</th></tr></thead><tbody><tr><td><div class="bookmark-name"><span class="db-icon mysql" style="background:#475569">SSH</span><div><strong>bastion-prod</strong><small>生产跳板</small></div></div></td><td>jump.example.internal:22</td><td>HostID = host-bastion<br>仅作为 SSH 跳板</td><td><button data-host-add>＋ 添加数据库</button></td></tr><tr><td><div class="bookmark-name"><span class="db-icon mysql" style="background:#475569">LOC</span><div><strong>本地</strong><small>当前设备</small></div></div></td><td>127.0.0.1</td><td>数据库可使用独立地址，不归属此主机</td><td><button data-host-add>＋ 添加数据库</button></td></tr></tbody></table></div>';
+        bookmarkList.querySelectorAll('[data-host-add]').forEach(function(button){button.addEventListener('click',function(){bookmarkOpenWizard();});});return;
+      }
+      if(!rows.length){
+        var empty=document.createElement('div');empty.className='catalog-empty';var title=document.createElement('strong');title.textContent=bookmarkSearch.value.trim()?'没有匹配的数据库书签':'还没有数据库书签';var detail=document.createElement('span');detail.textContent=bookmarkSearch.value.trim()?'清除搜索或切换分组后重试。':'“添加数据库”保存连接配置，不会执行 CREATE DATABASE。';empty.append(title,detail);bookmarkList.replaceChildren(empty);if(bookmarkSearch.value.trim()){var clear=document.createElement('button');clear.style.marginTop='12px';clear.textContent='清除搜索';clear.addEventListener('click',function(){bookmarkSearch.value='';bookmarkGroup='';bookmarkRender();});empty.append(document.createElement('br'),clear);}return;
+      }
+      if(bookmarkLayout.value==='group'){
+        var grouped={};rows.forEach(function(item){(grouped[item.group||'未分组']=grouped[item.group||'未分组']||[]).push(item);});
+        var grid=document.createElement('div');grid.className='group-grid';Object.keys(grouped).forEach(function(group){var box=document.createElement('section');box.className='bookmark-group';var heading=document.createElement('h3');heading.textContent=group;var count=document.createElement('span');count.className='tag';count.textContent=grouped[group].length+' 个';heading.append(count);box.append(heading);grouped[group].forEach(function(item){var row=document.createElement('button');row.className='library-row';row.innerHTML='<span>'+bookmarkName(item)+'</span><small>'+bookmarkEscape(item.address)+':'+item.port+' · '+bookmarkStateLabel(item.state)+'</small>';row.addEventListener('click',function(){bookmarkSelected=item.id;bookmarkOpenWizard('edit',item.id);});box.append(row);});grid.append(box);});bookmarkList.replaceChildren(grid);return;
+      }
+      bookmarkList.innerHTML='<div class="table-scroll"><table class="bookmark-table"><thead><tr><th>名称 / 类型</th><th>地址 / 端口</th><th>分组 / 标签</th><th>状态</th><th>安全</th><th>操作</th></tr></thead><tbody>'+rows.map(function(item){return '<tr data-id="'+item.id+'"><td>'+bookmarkName(item)+'</td><td>'+bookmarkEscape(item.address)+':'+item.port+'</td><td>'+bookmarkEscape(item.group||'未分组')+'<br>'+bookmarkTags(item)+'</td><td><span class="connection-state '+item.state+'">'+bookmarkStateLabel(item.state)+'</span></td><td>'+bookmarkSafety(item)+'</td><td>'+bookmarkActions(item)+'</td></tr>';}).join('')+'</tbody></table></div>';
+    }
+    function bookmarkFind(id){return bookmarkRecords.find(function(item){return item.id===id;});}
+    function bookmarkTabs(){var items=bookmarkRecords.filter(function(item){return item.open;});document.getElementById('shared-open-tabs').textContent='共享标签 '+items.length;var tabs=document.getElementById('shared-database-tabs');tabs.replaceChildren();items.forEach(function(item){var tab=document.createElement('button');tab.type='button';tab.className='tab on';tab.textContent=bookmarkType(item).short+' · '+item.name;tab.title='点击聚焦模拟标签；再次管理请在数据库书签中编辑';tab.addEventListener('click',function(){bookmarkSelected=item.id;bookmarkMessage('已聚焦模拟标签“'+item.name+'”；页面未建立真实连接。');document.getElementById('database-bookmarks').scrollIntoView({behavior:'smooth',block:'start'});});tabs.append(tab);});}
+    function bookmarkOpen(item){
+      if(!bookmarkType(item).implemented){bookmarkMessage(item.name+' 是规划类型；本版只模拟保存，不能宣称已连接。','error');return;}
+      item.open=true;item.state='open';bookmarkTabs();bookmarkRender();bookmarkMessage('已模拟打开共享顶部标签：'+item.name+'。这是界面状态，不建立真实连接。','success');
+    }
+    function bookmarkTest(item){
+      bookmarkSelected=item.id;item.state='testing';bookmarkMessage('正在模拟测试 '+item.name+'…');
+      var serial=++bookmarkTaskSerial;
+      window.setTimeout(function(){if(serial!==bookmarkTaskSerial)return;var current=bookmarkFind(item.id);if(!current)return;current.state=item.id==='db-report'?'error':'open';bookmarkRender();bookmarkMessage(current.state==='error'?'模拟错误：TLS 证书验证失败。已保留输入；未静默降级为明文。':'模拟测试成功：网络、认证与 TLS 检查通过；未连接真实数据库。',current.state==='error'?'error':'success');},500);
+    }
+    function bookmarkOpenDelete(id){
+      var item=bookmarkFind(id);if(!item)return;bookmarkDeleting=id;bookmarkSelected=id;
+      document.getElementById('delete-description').textContent='将删除“'+item.name+'”（'+bookmarkType(item).name+' · '+item.address+'）。如已打开，关联的模拟标签也会关闭。';
+      deleteOverlay.hidden=false;document.getElementById('delete-cancel').focus();
+    }
+    function bookmarkCloseDelete(){deleteOverlay.hidden=true;bookmarkDeleting='';}
+    function bookmarkDelete(){
+      var item=bookmarkFind(bookmarkDeleting);if(!item)return;var name=item.name;bookmarkRecords=bookmarkRecords.filter(function(entry){return entry.id!==item.id;});bookmarkCloseDelete();bookmarkTabs();bookmarkRender();bookmarkMessage('已删除书签“'+name+'”及其模拟凭据引用；未删除任何远端数据库。','success');
+    }
+    function bookmarkRenderTypes(){
+      var grid=document.getElementById('database-type-grid');grid.replaceChildren();
+      Object.keys(bookmarkTypes).forEach(function(key){var type=bookmarkTypes[key],button=document.createElement('button');button.type='button';button.className='type-card'+(bookmarkDraftType===key?' active':'');button.innerHTML='<span class="db-icon '+key+'">'+type.short+'</span><span><strong>'+type.name+'</strong><small>'+(type.implemented?'当前实现':'规划 · 仅原型')+' · 默认 '+type.port+'</small></span>';button.addEventListener('click',function(){
+        var oldDefault=bookmarkTypes[bookmarkDraftType]?bookmarkTypes[bookmarkDraftType].port:0,port=document.getElementById('db-port').value;
+        bookmarkDraftType=key;
+        var newDefault=type.port;
+        if(bookmarkPortTouched&&String(port)!==String(oldDefault)){document.getElementById('db-port').value=port;bookmarkFormError('已保留自定义端口 '+port+'；请确认新类型是否使用此端口。');}else{document.getElementById('db-port').value=newDefault;}
+        bookmarkAdaptType();bookmarkRenderTypes();
+      });grid.append(button);});
+    }
+    function bookmarkWizardStep(step){
+      document.getElementById('database-type-step').hidden=step!=='type';
+      document.getElementById('database-detail-step').hidden=step==='type';
+      document.getElementById('database-connection-step').hidden=step!=='connection';
+      document.getElementById('database-organization-step').hidden=step!=='organization';
+      document.getElementById('database-confirm-step').hidden=step!=='confirm';
+      var labels={'type':'第 1 步 / 共 4 步 · 类型','connection':'第 2 步 / 共 4 步 · 连接','organization':'第 3 步 / 共 4 步 · 组织与安全','confirm':'第 4 步 / 共 4 步 · 测试与确认'}[step]||'';
+      document.getElementById('wizard-step-label').textContent=labels;
+      document.getElementById('db-test').hidden=step!=='confirm';
+      document.getElementById('db-back-step').hidden=step==='type';
+      document.getElementById('db-save').textContent=step==='confirm'?(bookmarkMode==='edit'?'保存更改':'保存书签'):'下一步';
+      document.getElementById('wizard-foot-note').textContent=step==='type'?'静态模拟 · 无网络 / 无持久化':step==='confirm'?'添加数据库 ≠ CREATE DATABASE · 密码仅进入 vault':'此步输入仅保存在内存草稿；关闭表单会丢弃。';
+      if(step==='confirm')bookmarkRenderConfirm();
+    }
+    function bookmarkRenderConfirm(){
+      var type=bookmarkTypes[bookmarkDraftType]||{};
+      document.getElementById('db-confirm-summary').innerHTML='<h3>配置摘要</h3><div class="confirm-line"><b>名称</b>'+bookmarkEscape(document.getElementById('db-name').value.trim())+'</div>'+
+        '<div class="confirm-line"><b>类型</b>'+bookmarkEscape(type.name||'')+'</div>'+
+        '<div class="confirm-line"><b>地址</b>'+bookmarkEscape(document.getElementById('db-address').value.trim())+':'+bookmarkEscape(document.getElementById('db-port').value)+'</div>'+
+        '<div class="confirm-line"><b>数据库</b>'+bookmarkEscape(document.getElementById('db-database').value.trim()||'未指定')+'</div>'+
+        '<div class="confirm-line"><b>用户</b>'+bookmarkEscape(document.getElementById('db-user').value.trim()||'—')+'</div>'+
+        '<div class="confirm-line"><b>密码</b>'+(document.getElementById('db-password').value?'私有密码（新，仅 vault）':'按原设置 / 未输入')+'</div>'+
+        '<div class="confirm-line"><b>跳板</b>'+bookmarkEscape(document.getElementById('db-ssh').value||'直连')+'</div>'+
+        '<div class="confirm-line"><b>TLS</b>'+bookmarkEscape(document.getElementById('db-tls').options[document.getElementById('db-tls').selectedIndex].text)+'</div>'+
+        '<div class="confirm-line"><b>组织</b>'+bookmarkEscape(document.getElementById('db-group').value||'未分组')+' · '+bookmarkEscape(document.getElementById('db-tags').value||'无标签')+'</div>'+
+        '<div class="confirm-line"><b>安全</b>'+(document.getElementById('db-readonly').checked?'只读保护 · ':'')+(document.getElementById('db-production').checked?'生产保护':'标准')+'</div>';
+    }
+    function bookmarkAdaptType(){
+      var type=bookmarkTypes[bookmarkDraftType];document.getElementById('wizard-type-icon').className='db-icon '+bookmarkDraftType;document.getElementById('wizard-type-icon').textContent=type.short;document.getElementById('wizard-type-name').textContent=type.name;document.getElementById('wizard-type-status').textContent=type.implemented?'当前实现':'规划 · 仅原型';document.getElementById('db-port').value=type.port;document.getElementById('db-database').value=type.database;document.getElementById('db-password-label').firstChild.textContent=type.credential+' ';document.getElementById('db-icon-name').value=type.short;document.getElementById('db-color').value={mysql:'#2477b6',postgresql:'#336791',mariadb:'#8b5a2b',redis:'#c63c32',mongodb:'#21843d',sqlserver:'#b52c32'}[bookmarkDraftType];document.getElementById('wizard-type-icon').style.background=document.getElementById('db-color').value;
+    }
+    function bookmarkFormError(text){var error=document.getElementById('db-form-error');error.textContent=text;error.hidden=!text;}
+    function bookmarkResetTest(){document.getElementById('db-test-result').hidden=true;document.getElementById('db-test-result').textContent='';}
+    function bookmarkOpenWizard(mode,id){
+      bookmarkMode=mode||'add';bookmarkEditing=id||'';bookmarkPortTouched=false;bookmarkBusy=false;++bookmarkTaskSerial;bookmarkFormError('');bookmarkResetTest();reopenBanner.hidden=true;document.getElementById('wizard-close').disabled=false;
+      var item=id?bookmarkFind(id):null;
+      document.getElementById('wizard-title').textContent=item?'编辑数据库 · '+item.name:'添加数据库';
+      bookmarkDraftType=item?item.type:'mysql';bookmarkRenderTypes();
+      document.getElementById('db-name').value=item?item.name:'';document.getElementById('db-address').value=item?item.address:'';document.getElementById('db-port').value=item?item.port:3306;document.getElementById('db-database').value=item?item.database:'app';document.getElementById('db-user').value=item?item.user:'';document.getElementById('db-password').value='';document.getElementById('db-group').value=item?item.group:bookmarkGroup||'';document.getElementById('db-tags').value=item?item.tags.join(', '):'';document.getElementById('db-color').value=item?item.color:'#2477b6';document.getElementById('db-icon-name').value=item?item.icon:'My';document.getElementById('db-ssh').value=item?item.ssh:'';document.getElementById('db-tls').value=item?item.tls:'require';document.getElementById('db-readonly').checked=item?item.readonly:false;document.getElementById('db-production').checked=item?item.production:false;document.getElementById('db-open-tab').checked=item?item.open:false;
+      bookmarkAdaptType();if(item){document.getElementById('db-port').value=item.port;document.getElementById('db-database').value=item.database;document.getElementById('db-color').value=item.color;document.getElementById('db-icon-name').value=item.icon;document.getElementById('wizard-type-icon').style.background=item.color;}
+      if(item&&item.open)bookmarkFormError('此连接已打开：保存后将默认关闭旧标签；不会自动重连。');
+      if(item){bookmarkWizardStep('connection');}else{bookmarkWizardStep('type');}wizard.hidden=false;document.getElementById(item?'db-name':'wizard-close').focus();
+    }
+    function bookmarkCloseWizard(){
+      if(bookmarkBusy)return;++bookmarkTaskSerial;wizard.hidden=true;bookmarkEditing='';bookmarkResetTest();document.getElementById('db-password').value='';document.getElementById('wizard-close').disabled=false;bookmarkMessage('已取消数据库表单；原书签与模拟标签未改变。');
+    }
+    function bookmarkValidate(){
+      var name=document.getElementById('db-name').value.trim(),address=document.getElementById('db-address').value.trim(),port=Number(document.getElementById('db-port').value);
+      if(!name||!address)return '名称与地址不能为空。';
+      if(!Number.isInteger(port)||port<1||port>65535)return '端口必须为 1–65535 的整数。';
+      if(bookmarkRecords.some(function(item){return item.id!==bookmarkEditing&&item.name.toLowerCase()===name.toLowerCase();}))return '已存在同名数据库书签，请使用不同名称。';
+      return '';
+    }
+    function bookmarkTestDraft(){
+      var error=bookmarkValidate();if(error){bookmarkFormError(error);return;}bookmarkFormError('');var result=document.getElementById('db-test-result');result.hidden=false;result.className='security-status';result.textContent='模拟连接测试中…';var button=document.getElementById('db-test');button.disabled=true;var serial=++bookmarkTaskSerial;
+      window.setTimeout(function(){if(serial!==bookmarkTaskSerial||wizard.hidden)return;button.disabled=false;if(addressFailureDraft()){result.className='security-status blocked';result.textContent='模拟认证失败：用户名或 vault 凭据无效。表单内容已保留，未修改书签。';}else{result.className='security-status success';result.textContent='模拟测试通过：地址、端口、认证、TLS 与 SSH 跳板参数有效；未访问真实服务。';}},500);
+    }
+    function addressFailureDraft(){return /invalid|fail/i.test(document.getElementById('db-address').value);}
+    function bookmarkCollect(){
+      var tags=document.getElementById('db-tags').value.split(/[,，]/).map(function(tag){return tag.trim();}).filter(Boolean).slice(0,12);
+      return {name:document.getElementById('db-name').value.trim(),type:bookmarkDraftType,address:document.getElementById('db-address').value.trim(),port:Number(document.getElementById('db-port').value),database:document.getElementById('db-database').value.trim(),user:document.getElementById('db-user').value.trim(),group:document.getElementById('db-group').value,tags:tags,color:document.getElementById('db-color').value,icon:document.getElementById('db-icon-name').value.trim().slice(0,2)||bookmarkTypes[bookmarkDraftType].short,ssh:document.getElementById('db-ssh').value,tls:document.getElementById('db-tls').value,readonly:document.getElementById('db-readonly').checked,production:document.getElementById('db-production').checked,open:document.getElementById('db-open-tab').checked};
+    }
+    function bookmarkSave(event){
+      event.preventDefault();if(bookmarkBusy)return;
+      var type=bookmarkTypes[bookmarkDraftType];
+      if(document.getElementById('database-type-step').hidden===false){
+        if(!bookmarkDraftType){bookmarkFormError('请先选择数据库类型。');return;}
+        if(!type.implemented){bookmarkFormError('“'+type.name+'”是规划类型：本版仅预览字段，不可继续或保存。');return;}
+        bookmarkAdaptType();bookmarkWizardStep('connection');document.getElementById('db-name').focus();return;
+      }
+      if(document.getElementById('database-connection-step').hidden===false){bookmarkWizardStep('organization');document.getElementById('db-group').focus();return;}
+      if(document.getElementById('database-organization-step').hidden===false){bookmarkWizardStep('confirm');document.getElementById('db-open-tab').focus();return;}
+      var error=bookmarkValidate();if(error){bookmarkFormError(error);return;}
+      var draft=bookmarkCollect(),old=bookmarkEditing?bookmarkFind(bookmarkEditing):null,hasPassword=Boolean(document.getElementById('db-password').value),serial=++bookmarkTaskSerial;
+      if(!type.implemented){draft.open=false;document.getElementById('db-open-tab').checked=false;}
+      bookmarkBusy=true;bookmarkFormError('');document.getElementById('db-save').disabled=true;document.getElementById('db-cancel').disabled=true;document.getElementById('db-test').disabled=true;document.getElementById('wizard-close').disabled=true;document.getElementById('wizard-foot-note').textContent='提交中… 正在写入模拟配置与 vault 凭据引用';
+      window.setTimeout(function(){if(serial!==bookmarkTaskSerial)return;bookmarkBusy=false;document.getElementById('db-save').disabled=false;document.getElementById('db-cancel').disabled=false;document.getElementById('db-test').disabled=false;
+        if(old){
+          var wasOpen=old.open;Object.assign(old,draft,{id:old.id,passwordSet:old.passwordSet||hasPassword});
+          if(wasOpen&&old.open){old.open=true;old.state='open';bookmarkReopen=old.id;document.getElementById('reopen-text').textContent='“'+old.name+'”配置已更新：旧标签已关闭，并以新快照重新打开。';}
+          else if(wasOpen){old.open=false;bookmarkReopen=old.id;document.getElementById('reopen-text').textContent='“'+old.name+'”的旧标签已关闭；请使用更新后的书签重新打开，不会自动重连。';}
+          else if(old.open){old.state='open';}
+        }else{var item=Object.assign({id:'db-'+(++bookmarkIDSerial)},draft,{state:draft.open&&type.implemented?'open':'offline',passwordSet:hasPassword});bookmarkRecords.unshift(item);bookmarkSelected=item.id;}
+        wizard.hidden=true;document.getElementById('db-password').value='';document.getElementById('wizard-close').disabled=false;bookmarkTabs();bookmarkRender();
+        bookmarkMessage('已模拟保存“'+draft.name+'”：仅保存连接书签，未执行 CREATE DATABASE。'+(old?(old.open?' 旧标签已关闭并以新快照打开。':(bookmarkReopen?' 旧标签已关闭；不会自动重连。':draft.open?' 已打开共享顶部模拟标签。':' 未建立连接或打开标签。')):draft.open?' 已打开共享顶部模拟标签。':' 未建立连接或打开标签。'), 'success');if(bookmarkReopen)reopenBanner.hidden=false;
+      },650);
+    }
+    function bookmarkCopy(id){var item=bookmarkFind(id);if(!item)return;var copy=Object.assign({},item,{id:'db-'+(++bookmarkIDSerial),name:item.name+' · 副本',state:'offline',open:false,passwordSet:false,tags:item.tags.slice()});bookmarkRecords.unshift(copy);bookmarkSelected=copy.id;bookmarkRender();bookmarkMessage('已复制“'+item.name+'”。类型与安全设置保留，vault 密码未复制。','success');}
+    document.getElementById('bookmark-add').addEventListener('click',function(){bookmarkOpenWizard();});
+    document.getElementById('narrow-add').addEventListener('click',function(){bookmarkOpenWizard();});
+    document.getElementById('catalog-hosts-tab').addEventListener('click',function(){bookmarkPage='hosts';document.getElementById('catalog-hosts-tab').classList.add('active');document.getElementById('catalog-hosts-tab').setAttribute('aria-selected','true');document.getElementById('catalog-databases-tab').classList.remove('active');document.getElementById('catalog-databases-tab').setAttribute('aria-selected','false');bookmarkRender();bookmarkMessage('主机页与数据库页使用同一添加入口；数据库地址独立于 SSH 跳板。');});
+    document.getElementById('catalog-databases-tab').addEventListener('click',function(){bookmarkPage='databases';document.getElementById('catalog-databases-tab').classList.add('active');document.getElementById('catalog-databases-tab').setAttribute('aria-selected','true');document.getElementById('catalog-hosts-tab').classList.remove('active');document.getElementById('catalog-hosts-tab').setAttribute('aria-selected','false');bookmarkRender();});
+    bookmarkList.addEventListener('click',function(event){var button=event.target.closest('[data-bookmark-action]');if(!button)return;var id=button.getAttribute('data-id'),item=bookmarkFind(id);if(!item)return;var action=button.getAttribute('data-bookmark-action');if(action==='open')bookmarkOpen(item);if(action==='edit')bookmarkOpenWizard('edit',id);if(action==='copy')bookmarkCopy(id);if(action==='delete')bookmarkOpenDelete(id);});
+    bookmarkSearch.addEventListener('input',bookmarkRender);bookmarkLayout.addEventListener('change',bookmarkRender);
+    document.getElementById('delete-cancel').addEventListener('click',bookmarkCloseDelete);document.getElementById('delete-confirm').addEventListener('click',bookmarkDelete);
+    document.getElementById('wizard-close').addEventListener('click',bookmarkCloseWizard);document.getElementById('db-cancel').addEventListener('click',bookmarkCloseWizard);document.getElementById('wizard-back').addEventListener('click',function(){if(!bookmarkBusy)bookmarkWizardStep('type');});
+    document.getElementById('db-back-step').addEventListener('click',function(){if(bookmarkBusy)return;bookmarkWizardStep('connection');});
+    document.getElementById('db-test').addEventListener('click',bookmarkTestDraft);document.getElementById('database-form').addEventListener('submit',bookmarkSave);document.getElementById('db-color').addEventListener('input',function(){document.getElementById('wizard-type-icon').style.background=this.value;});
+    document.getElementById('db-port').addEventListener('input',function(){bookmarkPortTouched=true;});
+    document.getElementById('db-port').addEventListener('change',function(){if(this.value==='')this.value=bookmarkTypes[bookmarkDraftType].port;});
+    document.getElementById('db-tls').addEventListener('change',bookmarkRenderConfirm);document.getElementById('db-ssh').addEventListener('change',bookmarkRenderConfirm);
+    document.getElementById('reopen-open').addEventListener('click',function(){var item=bookmarkFind(bookmarkReopen);if(!item)return;bookmarkOpen(item);bookmarkReopen='';reopenBanner.hidden=true;});
+    document.getElementById('reopen-dismiss').addEventListener('click',function(){bookmarkReopen='';reopenBanner.hidden=true;});
+    document.querySelectorAll('[data-bookmark-scene]').forEach(function(button){button.addEventListener('click',function(){var scene=button.getAttribute('data-bookmark-scene');if(scene==='normal'){if(bookmarkBackup){bookmarkRecords=bookmarkBackup;bookmarkBackup=null;}bookmarkSearch.value='';bookmarkGroup='';bookmarkLayout.value='list';document.getElementById('narrow-preview').hidden=true;bookmarkRender();bookmarkMessage('已恢复正常书签列表。');}
+      if(scene==='empty'){if(!bookmarkBackup)bookmarkBackup=bookmarkRecords;bookmarkRecords=[];bookmarkRender();bookmarkMessage('空态：添加数据库只保存书签，不执行 CREATE DATABASE。');}
+      if(scene==='error'){if(!bookmarkBackup)bookmarkBackup=bookmarkRecords;var failed=bookmarkFind('db-report');if(failed){failed.state='error';bookmarkRender();bookmarkMessage('连接错误：TLS 证书验证失败；未静默降级，表单输入可保留后重试。','error');}else{bookmarkMessage('当前书签列表中没有错误示例；请先恢复正常列表。','error');}}
+      if(scene==='submitting'){bookmarkOpenWizard();bookmarkWizardStep('connection');document.getElementById('db-name').value='提交中示例';document.getElementById('db-address').value='pending.example.internal';document.getElementById('database-form').requestSubmit();}
+      if(scene==='delete'){bookmarkOpenDelete(bookmarkSelected||(bookmarkRecords[0]&&bookmarkRecords[0].id));}
+      if(scene==='narrow'){document.getElementById('narrow-preview').hidden=false;renderNarrow('');bookmarkMessage('窄窗口：分组横移、次要地址列隐藏、主操作仍可点击。');}
+    });});
+    function renderNarrow(group){var items=bookmarkRecords.filter(function(item){return !group||item.group===group;}).slice(0,3);document.getElementById('narrow-list').innerHTML=items.length?'<div class="table-scroll"><table class="bookmark-table"><thead><tr><th>名称</th><th>地址</th><th>状态</th><th>操作</th></tr></thead><tbody>'+items.map(function(item){return '<tr><td>'+bookmarkName(item)+'</td><td>'+bookmarkEscape(item.address)+':'+item.port+'</td><td>'+bookmarkStateLabel(item.state)+'</td><td>'+bookmarkActions(item)+'</td></tr>';}).join('')+'</tbody></table></div>':'<div class="catalog-empty">该分组暂无书签</div>';}
+    document.getElementById('narrow-list').addEventListener('click',function(event){var button=event.target.closest('[data-bookmark-action]');if(!button)return;var item=bookmarkFind(button.getAttribute('data-id'));if(!item)return;var action=button.getAttribute('data-bookmark-action');if(action==='edit')bookmarkOpenWizard('edit',item.id);if(action==='open')bookmarkOpen(item);if(action==='copy')bookmarkCopy(item.id);if(action==='delete')bookmarkOpenDelete(item.id);});
+    document.querySelectorAll('.narrow-preview .catalog-side button').forEach(function(button){button.addEventListener('click',function(){document.querySelectorAll('.narrow-preview .catalog-side button').forEach(function(item){item.classList.toggle('active',item===button);});renderNarrow(button.textContent==='全部数据库'?'':button.textContent);});});
+    document.querySelector('.narrow-preview input').addEventListener('input',function(){var search=this.value.trim().toLowerCase();var old=bookmarkSearch.value;bookmarkSearch.value=this.value;var items=bookmarkRows().slice(0,3);bookmarkSearch.value=old;document.getElementById('narrow-list').innerHTML=items.length?'<div class="table-scroll"><table class="bookmark-table"><tbody>'+items.map(function(item){return '<tr><td>'+bookmarkName(item)+'</td><td>'+bookmarkEscape(item.address)+':'+item.port+'</td><td><button data-narrow-open="'+item.id+'">打开</button></td></tr>';}).join('')+'</tbody></table></div>':'<div class="catalog-empty">没有匹配书签</div>';});
+    document.getElementById('narrow-list').addEventListener('click',function(event){var open=event.target.closest('[data-narrow-open]');if(open){var item=bookmarkFind(open.getAttribute('data-narrow-open'));if(item)bookmarkOpen(item);}});
+    document.addEventListener('keydown',function(event){if(event.key!=='Escape')return;if(!wizard.hidden){event.preventDefault();event.stopImmediatePropagation();bookmarkCloseWizard();}else if(!deleteOverlay.hidden){event.preventDefault();event.stopImmediatePropagation();bookmarkCloseDelete();}},true);
+    bookmarkRender();bookmarkTabs();
+
+    var p1dPending='',p1dSelected=new Set();
+    function p1dMessage(text){document.getElementById('p1d-status').textContent=text;}
+    function p1dChecks(){return Array.from(document.querySelectorAll('.p1d-check'));}
+    function p1dSelection(){return p1dChecks().filter(function(input){return input.checked;});}
+    function p1dUpdate(){p1dSelected=new Set(p1dSelection().map(function(input){return input.closest('tr').cells[1].textContent;}));document.getElementById('p1d-selection').textContent='已选 '+p1dSelected.size+' 行';document.getElementById('p1d-confirm').hidden=!p1dPending;}
+    function p1dOpen(action){
+      var selected=p1dSelection();if(!selected.length){p1dMessage('请先选择至少一行。');return;}p1dPending=action;var text='';if(action==='set')text='将把所选 '+selected.length+' 行的 '+document.getElementById('p1d-column').value+' 改为“'+document.getElementById('p1d-value').value+'”。';else if(action==='replace')text='将本页查找 Alice 并替换为演示值；只影响可见行。';else text='将模拟删除所选 '+selected.length+' 行；不删除任何真实数据。';document.getElementById('p1d-confirm-title').textContent=action==='delete'?'确认删除选中行':action==='replace'?'确认本页查找替换':'确认批量改值';document.getElementById('p1d-confirm-text').textContent=text;p1dUpdate();
+    }
+    document.getElementById('p1d-select-all').addEventListener('click',function(){var all=p1dChecks().every(function(input){return input.checked;});p1dChecks().forEach(function(input){input.checked=!all;});p1dUpdate();});
+    document.querySelectorAll('.p1d-check').forEach(function(input){input.addEventListener('change',p1dUpdate);});
+    document.getElementById('p1d-set').addEventListener('click',function(){if(!document.getElementById('p1d-value').value){p1dMessage('请输入批量修改的新值。');return;}p1dOpen('set');});
+    document.getElementById('p1d-replace').addEventListener('click',function(){p1dOpen('replace');});
+    document.getElementById('p1d-delete').addEventListener('click',function(){p1dOpen('delete');});
+    document.getElementById('p1d-cancel').addEventListener('click',function(){p1dPending='';p1dUpdate();p1dMessage('已取消，示意数据未改变。');});
+    document.getElementById('p1d-confirm-ok').addEventListener('click',function(){var action=p1dPending;if(action==='delete'){p1dSelection().forEach(function(input){input.closest('tr').remove();});}else if(action==='set'){var column=document.getElementById('p1d-column').value,value=document.getElementById('p1d-value').value;p1dSelection().forEach(function(input){input.closest('tr').querySelector('.p1d-'+column).textContent=value;});}else{p1dSelection().forEach(function(input){var cell=input.closest('tr').querySelector('.p1d-name');cell.textContent=cell.textContent.replace(/Alice/g,'Ada');});}p1dPending='';p1dUpdate();p1dMessage('模拟操作完成；未访问数据库。');});
+
+    var roadmapPlans={p5c:'P5c 验收：批次大小可配置且有上限；Append 与 upsert 分离；进度、取消、逐批错误和部分提交可见；重新打开或切换快照后旧任务失效；不承诺回滚已提交批次。',p5d:'P5d 验收：流式读取当前选定表全部行；格式与 NULL 保真沿用 P4a；明确覆盖/重建与备份表清理预览；设置字节/行数/SQL 预算，超限显式失败而非静默截断。',p5e:'P5e 验收：对象清单与结构查询只读；ER、结构对比、数据字典基于已加载元数据；视图/过程/函数/事件/触发器设计器只输出可审阅脚本；DDL 自动提交与写门禁清楚提示。'};
+    document.querySelectorAll('[data-roadmap]').forEach(function(button){button.addEventListener('click',function(){document.getElementById('roadmap-detail').textContent=roadmapPlans[button.getAttribute('data-roadmap')];});});
     set('light');
   })();
 </script>

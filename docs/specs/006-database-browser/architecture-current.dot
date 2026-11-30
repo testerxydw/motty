@@ -1,0 +1,26 @@
+digraph DatabaseCurrent {
+  graph [rankdir=TB, bgcolor="transparent", pad=0.25, nodesep=0.35, ranksep=0.55];
+  node [shape=box, style="rounded,filled", fontname="sans-serif", fontsize=11, color="#94A3B8", fillcolor="#F8FAFC", fontcolor="#0F172A"];
+  edge [fontname="sans-serif", fontsize=9, color="#64748B", fontcolor="#334155"];
+
+  page [label="Current: database home\ninternal/workbench/database.go:436-460", fillcolor="#DBEAFE"];
+  form [label="Current: connection modal\naddress includes host:port\nMySQL / Redis only\ndatabase.go:23-51,165-221"];
+  profiles [label="Shared profile records\ndatabase_profiles\npersist.go:284-292\nconfig format 30"];
+  vault [label="Vault private password\ndatabase:<id>:password\ndatabase.go:53"];
+  window [label="Embedded databaseWindow\nshared top tab"];
+  client [label="MySQL / Redis clients\ninternal/dbclient"];
+  workspace [label="Data / SQL / Structure / Sessions"];
+  records [label="Saved queries / folders / column views"];
+  host [label="SSH jump host reference\nHostID is not a group"];
+
+  page -> form [label="add / edit"];
+  form -> profiles [label="save after vault write"];
+  form -> vault [label="Set / Delete"];
+  profiles -> window [label="open / restore"];
+  window -> client [label="connect / query"];
+  window -> workspace [label="render"];
+  profiles -> records [label="owns local resources"];
+  profiles -> host [label="optional jump route"];
+
+  source [shape=note, label="Evidence-backed current state, 2026-11-30.\nNo runtime observation is implied."];
+}
