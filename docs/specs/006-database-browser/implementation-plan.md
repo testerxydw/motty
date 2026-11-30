@@ -272,4 +272,27 @@ make check
 
 ## 15. 审批后的第一步
 
-审批后仅实施 P5a，顺序为：能力注册表与纯函数测试 → 草稿拆分 → 保存协调器与故障注入 → format 31 迁移 → 向导与主页 → 临时测试 → P0–P4b 回归。完成 P5a 后再决定是否进入 P5b；不一次性铺开全部数据库类型。
+审批后先实施 **P5a 前置去耦合**，再实施 P5a。去耦合不新增数据库功能，只收敛数据库改动到独立文件、收窄共享文件适配点，目标是后续合上游时冲突面最小。
+
+### 15.1 去耦合切片（与 AGENTS.md 纪律一致）
+
+1. **命中 ID**：数据库专属 ID 从 `hit_ids.go` 抽出到 `database_hits.go`，用独立 Feature/ID 声明；`chrome_test.go` 归属集合只登记数据库命中，不再混入主机 ID。
+2. **配置序列化**：数据库 profile/数组的读写、key 生成、epoch 校验收敛到 `database_persist.go`；`persist.go`/`persist_records.go` 只保留一个数据库数组字段与一个记录注册入口。
+3. **绘制**：数据库分支收敛到 `database_paint*.go`；`paint.go` 只保留分发判断，不携带数据库布局状态。
+4. **标签接入**：数据库只经 `database_tabs.go` 暴露的计数/激活函数接入 `vertical_tabs.go`/`sftp_tabs.go`，共享文件不改 `activateVerticalTabAt` 分支。
+5. **i18n**：数据库文案只在 `i18n/database.go`；共享语言表只登记键引用入口。
+6. **冲突预检基线**：固定 `internal/workbench/` 下"允许携带数据库改动的共享文件白名单"（如 `paint.go`、`persist.go`、`persist_records.go`、`workbench.go` 的入口位置）。合上游前 `git merge-base HEAD upstream/main` 检查白名单是否扩大，扩大则先重构收敛再合并。
+
+### 15.2 去耦合验收
+
+| 编号 | 验收项 | 证据 |
+| --- | --- | --- |
+| DC-01 | 数据库命中 ID 不在主机/上游 ID 结构体 | 文件归属检查 |
+| DC-02 | 数据库序列化读写只在 `database_persist.go` | 包结构检查 |
+| DC-03 | `paint.go` 数据库分支仅分发入口 | 代码审查 |
+| DC-04 | 共享标签逻辑不直接改 `activateVerticalTabAt` 分支 | 代码审查 + 标签测试回归 |
+| DC-05 | i18n 数据库文案只在 `i18n/database.go` | 文件检查 |
+| DC-06 | 合上游冲突预检命令进入流程 | `git merge-base` 输出记录 |
+| DC-07 | 去耦合后数据库功能与历史验收无回归 | 定向 + 回归测试 |
+
+去耦合完成后才实施 P5a：能力注册表与纯函数测试 → 草稿拆分 → 保存协调器与故障注入 → format 31 迁移 → 向导与主页 → 临时测试 → P0–P4b 回归。完成 P5a 后再决定是否进入 P5b；不一次性铺开全部数据库类型。
