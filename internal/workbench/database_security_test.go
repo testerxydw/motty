@@ -260,7 +260,7 @@ func TestDatabaseSecurityConfigurationIsOptionalAndPersistent(t *testing.T) {
 		t.Fatalf("submitted security profile = %+v, %v", profile, ok)
 	}
 	restored := decodeDatabaseProfiles(state.savedDatabaseProfiles())
-	if len(restored) != 1 || restored[0] != profile {
+	if len(restored) != 1 || !sameDatabaseProfile(restored[0], profile) {
 		t.Fatalf("security profile did not round-trip: %+v", restored)
 	}
 }

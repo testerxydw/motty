@@ -152,13 +152,26 @@ func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
 	return profiles
 }
 
+// sameDatabaseProfile reports whether two profiles hold the same connection.
+// The organization arrays cannot take part in a struct comparison, so the fields
+// are compared one by one and the slices with slices.Equal.
+func sameDatabaseProfile(a, b databaseProfile) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind && a.Address == b.Address &&
+		a.Host == b.Host && a.Port == b.Port && a.Database == b.Database && a.Username == b.Username &&
+		a.CredentialID == b.CredentialID && a.HostID == b.HostID && a.JumpHostID == b.JumpHostID &&
+		a.TLS == b.TLS && a.ServerName == b.ServerName && a.ReadOnly == b.ReadOnly &&
+		a.ProductionProtection == b.ProductionProtection && a.Color == b.Color &&
+		a.IconStyle == b.IconStyle && a.Favorite == b.Favorite && a.LastOpenedAt == b.LastOpenedAt &&
+		slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
+}
+
 func (state *State) restoreDatabaseProfiles(saved savedState) {
 	profiles := decodeDatabaseProfiles(saved.DatabaseProfiles)
 	for index := len(state.database.windows) - 1; index >= 0; index-- {
 		window := state.database.windows[index]
 		previous, hadPrevious := state.databaseProfileByID(window.profile.ID)
 		currentIndex := slices.IndexFunc(profiles, func(entry databaseProfile) bool { return entry.ID == window.profile.ID })
-		if !hadPrevious || currentIndex < 0 || previous != profiles[currentIndex] {
+		if !hadPrevious || currentIndex < 0 || !sameDatabaseProfile(previous, profiles[currentIndex]) {
 			window.close()
 		}
 	}

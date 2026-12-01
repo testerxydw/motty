@@ -16,7 +16,7 @@ type databaseCapability struct {
 	SupportsTLS   bool
 	SupportsJump  bool
 	DatabaseField string
-	Icon          int
+	Icon          uint8
 }
 
 var databaseCapabilities = []databaseCapability{
