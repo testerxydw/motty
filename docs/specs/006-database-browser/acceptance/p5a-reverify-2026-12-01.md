@@ -114,3 +114,49 @@
 首轮 6 项阻塞点（D1、D1b、D4、D2、F-06、F-05 状态位）在本轮**全部复验通过**；D1/D1b/D4 在库层面可验证为原地更新（ID 不变、行数不变、旧标签关闭），D2 从「零请求的死按钮」变为「立刻进入测试中 + 真实 SYN-SENT + 5 s 硬超时 + 可取消」。首轮通过项（FN-01/03/05、UI-09/11/12/20、epoch 31）无回归。`dialogWarning` 按 team-lead 裁定记为通过（P5b 优化常驻可见），F-05 残留文案按裁定移入 P5b。
 
 **路由：NoOne（阻塞项清零）。** 余下 §8 两条观察待工程师确认，均不阻塞 P5a 验收。
+
+## 10. CI 复核与整改（2026-12-01 17:20，team-lead 代 QA 补记）
+
+本轮 QA 与工程师均因框架网络超时中断（`PacRpcClient request timed out after 5000ms`），定位与修复由 team-lead 直接完成。§5 提到的「3 条新用例尚未拿到完整绿色结论」在此闭环。
+
+### 10.1 归因校准（先确认失败算谁的）
+
+`GET /repos/.../compare/ac38c121...main` 显示 main（`8fffcea`）是分支祖先（落后 253 提交），因此 PR 的 `pull/1/merge` 检出内容≈分支头，失败必须归因本分支，不是上游漂移。
+
+### 10.2 三次运行的判定（失败用例与基线 `a85761f9` 做差集，只查差集）
+
+| 运行 | 提交 | Go tests | Test deb | 差集结果 |
+| --- | --- | --- | --- | --- |
+| [46601411201](https://github.com/testerxydw/motty/actions/runs/46601411201) | `ac38c121` | failure | [46601404106](https://github.com/testerxydw/motty/actions/runs/46601404106) success | 6 项数据库回归 |
+| [46608463532](https://github.com/testerxydw/motty/actions/runs/46608463532) | `a96186f1` | failure | [46608454013](https://github.com/testerxydw/motty/actions/runs/46608454013) success | 6 项清零；同时复现 sftp 崩溃 |
+| [46612538044](https://github.com/testerxydw/motty/actions/runs/46612538044) | `893a288c` | failure | [46612526753](https://github.com/testerxydw/motty/actions/runs/46612526753) success | **0 项新增**（见 10.4） |
+
+`Format and vet`、`Development components`、`Unit and integration tests`、`Race (other packages)`、`Race (heavy packages)` 在 `893a288c` 均为 success。
+
+### 10.3 本轮修复（均已推送）
+
+| 提交 | 问题 | 根因 |
+| --- | --- | --- |
+| `20f190ad` | 状态块出现导致表单下移 ~40 px（§4 第 1 条） | 状态块声明在 `ui.Scroll` 之前；移到 `Body` 末尾后滚动区顶边不再移动 |
+| `6733d222` | `TestDatabaseHostReferencesBlockDeletion...` 失败：失效 SSH 主机被静默改写为直连 | `databaseHostID` 对不可解析主机返回空串，引用被抹掉；改为用 `ErrorHostUnavailable` 拒绝草稿 |
+| `8051247b` | `.../redis_negative_index` 失败：Redis 库号校验被整段跳过 | 校验读 `profile.Kind`，而该字段在函数末尾才赋值；改读 `draft.Capability.Kind` |
+| `8849c61d` | 3 条用例 race：Post 替身内联执行在连接 goroutine 上；vault 失败用例在 Windows 假绿 | 替身改为队列 + 由测试 goroutine 执行；失败注入改为不可用密钥库（`os.Chmod` 在 Windows 是空操作） |
+| `a96186f1` | 结果投递与 teardown 竞争（读 `client.closed`） | 客户端/隧道原先用 defer 关闭、结果却已先 Post；改为先算结果→释放探针→再投递 |
+| `893a288c` | `panic: nil pointer @ sftp.go:371`（两次，每次带走整个分片剩余用例） | 重接管的文件面板 `openFiles` 闭包每次调用都读 `session.files`，teardown 会置 nil；改为闭包持有 `files` |
+
+### 10.4 `893a288c` 的残留失败（严格比对结论）
+
+对 `893a288c` 的 13 个失败作业、53 条失败用例与基线 `a85761f9` 的失败集合做**根用例**比对：**没有一条是本轮新出现的**。基线的 54 条根用例中有 24 条（多为 `*PaintDoesNotAllocate*`）已在此期间转绿，本轮剩余 30 条全部为基线既有：
+
+- 布局/命中：`TestChromeHasOnlyTheControlsThatDoSomething`、`TestDialogButtonsFitTheirLabelsAndSitAtTheRightEdge`（3 子例）、`TestPressingTheWordsOfAControlFocusesOrFlipsIt`、`TestHostGroupToolbarSelectionKeepsFiltersAndAddsOnlyOneRow`、`TestHostGroupToolbarNativeSelectionAndExpansion`（8 子例）、`TestHostGroupToolbarNativeOverflowAndKeyboard`、`TestToolbarDockCancelMenuAndOverflow`、`TestSFTPWindowFilterLayoutVariants`（2 子例）
+- 分配：`TestChangedDesktopIdentityPaintDoesNotAllocate`、`TestLocalPaneSteadyPaintDoesNotAllocate`、`TestPaintingTheConnectionPageAllocatesNothingOnceWarm` 等 17 条（本地剖析热点指向 `toolbar_dock_ui.go:693 paintToolbarDockSide`，与并行会话在查的逃逸问题同源）
+- 数据库相关仅 1 条且为基线既有：`TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize`（`database_browser_test.go:558` `remote window operation did not settle`，基线 `Workbench (Windows, autocrlf, 2/5)` 同样失败）
+
+### 10.5 §8 两条观察的答复
+
+1. **「打开连接」7–11 s vs 「测试连接」5 s**：两条路径的超时预算本就不同，不是同一个口径。测试连接为 `database_test_connection.go:17` 的 `databaseTestTimeout = 5 * time.Second`，并同时用 `context.WithTimeout` 给 ctx 加死线；打开连接在 `database_window.go:597` 固定 `Timeout: 15 * time.Second`，ctx 无自身死线。7–11 s 是操作系统层拨号失败先于 15 s 上限落地（SYN 重传退避）造成，不是 ping/重试预算。结论：**无缺陷，口径不一致**，可在 P5b 让窗口连接复用同一连接级上限并在等待期给出可取消入口（与 §4 第 3 条合并处理）。
+2. **`ConnectionState`（「连接状态」）行**：该行在 `database_sessions_page.go:29` 的概览行集合中**无条件渲染**，不在任何条件分支内，失败态只是把值渲染成 danger 文案，不会移除该行。现场未见最可能是可见性问题（概览行位于「会话详情」块之后，需滚动），非第四处渲染点缺失。转 P5b 做常驻可见优化，不计 P5a 缺陷。
+
+### 10.6 结论修订
+
+P5a 的数据库侧在 `893a288c` 上**无新增失败**，6 项阻塞点与首轮通过项状态不变；`Go tests` 整体仍红，原因全部为基线既有的布局/分配类失败与一条 Windows 平台用例，与本切片无关。**路由：P5a 收口；基线残留失败另开单（P5b/独立技术债），不在本切片内消化。**
