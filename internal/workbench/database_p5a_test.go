@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"motty/internal/configstore"
 	"motty/internal/dbclient"
 	"motty/internal/i18n"
+	"motty/internal/vault"
 
 	"github.com/vivaui/viva/text"
 )
@@ -30,24 +32,42 @@ func p5aOptions(t testing.TB, keys *memKeys) Options {
 	return options
 }
 
-// p5aSyncPost makes every Post run the callback inline and report it, so a test
-// can wait for the result the test-connection goroutine delivers.
-func p5aSyncPost(state *State) chan struct{} {
-	posted := make(chan struct{}, 8)
-	state.options.Post = func(f func()) {
-		f()
-		posted <- struct{}{}
-	}
-	return posted
+// p5aPostQueue stands in for Options.Post. The real Post hands the callback to
+// the UI thread; running it on the test-connection goroutine instead would let
+// the race detector see one form from two goroutines at once, which the product
+// never does. The queue therefore only records the callback and lets the test
+// goroutine — the one that plays the UI thread here — run it.
+type p5aPostQueue struct {
+	mu      sync.Mutex
+	pending []func()
+	arrived chan struct{}
 }
 
-func p5aWaitPosted(t *testing.T, posted chan struct{}) {
+func p5aSyncPost(state *State) *p5aPostQueue {
+	queue := &p5aPostQueue{arrived: make(chan struct{}, 8)}
+	state.options.Post = func(callback func()) {
+		queue.mu.Lock()
+		queue.pending = append(queue.pending, callback)
+		queue.mu.Unlock()
+		queue.arrived <- struct{}{}
+	}
+	return queue
+}
+
+// p5aWaitPosted waits for the next posted callback and runs it on the calling
+// goroutine, exactly as the UI thread would.
+func p5aWaitPosted(t *testing.T, queue *p5aPostQueue) {
 	t.Helper()
 	select {
-	case <-posted:
+	case <-queue.arrived:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the test connection result never reached the form")
 	}
+	queue.mu.Lock()
+	callback := queue.pending[0]
+	queue.pending = queue.pending[1:]
+	queue.mu.Unlock()
+	callback()
 }
 
 func p5aOpenProbeDialog(t *testing.T, state *State) {
@@ -336,20 +356,21 @@ func TestDatabaseSaveCoordinatorRollsBackWhenTheVaultFails(t *testing.T) {
 	state.activeSection = sectionDatabases
 	keeper := addDatabaseProfile(t, state, "Keeper", "keeper-secret")
 
-	// vault 密钥已缓存在内存，只有让 vault 文件写不进去才能在 commit 之前
-	// 令 ApplyWithCommit 失败：此时 commit 没跑，列表里不该少任何书签。
-	dir := filepath.Dir(state.options.StatePath)
-	if err := os.Chmod(dir, 0o500); err != nil {
+	// 让凭据写入在 commit 之前失败：换一个还没解开过密钥的 vault，它的密钥库
+	// 不可用，ApplyWithCommit 在写文件之前就报错，因此 commit 没跑、新书签
+	// 根本没入列。用目录权限做不到这件事——Windows 上 chmod 是空操作，测试会
+	// 假绿，所以这里改用不可用的密钥库注入失败。
+	healthy := state.secrets.vault
+	broken, err := vault.Open(filepath.Join(t.TempDir(), "vault.json"), &memKeys{unavailable: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	restore := func() { _ = os.Chmod(dir, 0o700) }
-	t.Cleanup(restore)
-
 	state.Click(hitDatabaseAdd)
 	typeInto(state, hitDatabaseName, "Ephemeral")
 	typeInto(state, hitDatabasePassword, "probe-secret")
+	state.secrets.vault = broken
 	state.Click(hitDatabaseSubmit)
-	restore()
+	state.secrets.vault = healthy
 
 	if state.modal != modalDatabaseProfile {
 		t.Fatalf("a failed save closed the dialog: modal=%d", state.modal)
@@ -723,24 +744,15 @@ func TestDatabaseTestButtonDispatchesOncePerClick(t *testing.T) {
 	if form.testing || form.testSession != nil || form.testResult.Status != databaseTestCanceled {
 		t.Fatalf("second click did not cancel: testing=%t status=%d", form.testing, form.testResult.Status)
 	}
-	select {
-	case <-posted:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the canceled test never finished")
-	}
+	p5aWaitPosted(t, posted) // 取消的这一次也要收尾，结果必须仍是已取消。
 
 	state.clickDatabaseLibrary(hitDatabaseTestConnection)
 	if !form.testing || form.testResult.Status != databaseTestRunning {
 		t.Fatalf("third click did not restart the test: testing=%t status=%d", form.testing, form.testResult.Status)
 	}
 	releaseGate()
-	deadline := time.After(10 * time.Second)
 	for form.testing || form.testResult.Status == databaseTestRunning {
-		select {
-		case <-posted:
-		case <-deadline:
-			t.Fatalf("the restarted test never reported: testing=%t result=%+v", form.testing, form.testResult)
-		}
+		p5aWaitPosted(t, posted)
 	}
 	if form.testResult.Status != databaseTestSucceeded {
 		t.Fatalf("restarted test result = %+v, want succeeded", form.testResult)
