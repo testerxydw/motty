@@ -602,3 +602,178 @@ func TestDatabaseTestErrorClassificationHidesCredentials(t *testing.T) {
 		t.Fatalf("unknown errors leak their text: %q", got)
 	}
 }
+
+// --- 编辑保存必须原地替换，不能追加 ---
+
+// TestDatabaseEditSaveKeepsIdentity guards the identity handover from the form
+// to the draft: a rename must replace the bookmark in place. When the draft
+// loses the profile ID the save appends a second bookmark, the duplicate check
+// then compares the new row against the untouched one, and the tab closer is
+// handed an ID no window ever had.
+func TestDatabaseEditSaveKeepsIdentityAndClosesItsTabs(t *testing.T) {
+	state := newTestState(t, p5aOptions(t, &memKeys{}))
+	profile := addDatabaseProfile(t, state, "Original", "original-secret")
+	originalID := profile.ID
+	before := len(state.database.profiles)
+
+	databaseTabFixture(t, state, 7, originalID, "")
+	if got := state.databaseOpenTabCountForProfile(originalID); got != 1 {
+		t.Fatalf("tab fixtures = %d, want 1", got)
+	}
+
+	state.Click(hitDatabaseEditList.At(0))
+	if state.database.form.editing != originalID {
+		t.Fatalf("the edit dialog opened for %q, want %q", state.database.form.editing, originalID)
+	}
+	state.database.form.name = text.Editor{} // 替换名称，而不是追加字符。
+	typeInto(state, hitDatabaseName, "Renamed")
+	state.Click(hitDatabaseSubmit)
+	if state.modal != modalNone {
+		t.Fatalf("rename failed: %q", state.database.form.dialogError)
+	}
+
+	if got := len(state.database.profiles); got != before {
+		t.Fatalf("profiles = %d after a rename, want %d: the edit was saved as a new bookmark", got, before)
+	}
+	if state.database.profiles[0].ID != originalID {
+		t.Fatalf("bookmark order changed: %q at index 0, want %q", state.database.profiles[0].ID, originalID)
+	}
+	renamed, ok := state.databaseProfileByID(originalID)
+	if !ok {
+		t.Fatal("the edited bookmark lost its id")
+	}
+	if renamed.Name != "Renamed" {
+		t.Fatalf("bookmark name = %q, want %q", renamed.Name, "Renamed")
+	}
+	if got := state.databaseOpenTabCountForProfile(originalID); got != 0 {
+		t.Fatalf("tabs for the edited bookmark = %d, want 0: the old tab outlived its connection", got)
+	}
+
+	names, err := state.secrets.vault.Names()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := 0
+	for _, name := range names {
+		if strings.HasPrefix(name, "database:") {
+			secrets++
+		}
+	}
+	if secrets != 1 {
+		t.Fatalf("vault holds %d database secrets (%v), want 1: an orphan secret was written for a fresh id", secrets, names)
+	}
+	if _, found := vaultValue(t, state, databaseSecretName(originalID)); !found {
+		t.Fatal("the password left the bookmark that was edited")
+	}
+}
+
+// --- 4b64725c 回归：一次点击只派发一次 ---
+
+// TestDatabaseTestButtonDispatchesOncePerClick pins the toggle semantics of the
+// footer test button. Dispatching one click twice starts and immediately
+// cancels a test: the button never reads "取消测试", no connection is dialled and
+// the result line keeps saying the test was canceled, which is what the deb
+// acceptance run observed as a dead button.
+func TestDatabaseTestButtonDispatchesOncePerClick(t *testing.T) {
+	options := testOptions(t)
+	repaints := 0
+	options.Invalidate = func() { repaints++ }
+	state := newTestState(t, options)
+	posted := p5aSyncPost(state)
+	p5aOpenProbeDialog(t, state)
+
+	gate := make(chan struct{})
+	released := false
+	releaseGate := func() {
+		if !released {
+			released = true
+			close(gate)
+		}
+	}
+	originalConnect := connectDatabaseClient
+	connectDatabaseClient = func(ctx context.Context, _ dbclient.Config) (databaseClient, error) {
+		select {
+		case <-gate:
+			return &fakeDatabaseClient{kind: dbclient.MySQL}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	t.Cleanup(func() {
+		connectDatabaseClient = originalConnect
+		releaseGate()
+	})
+
+	form := &state.database.form
+	repaintsBeforeClick := repaints
+	state.clickDatabaseLibrary(hitDatabaseTestConnection)
+	if !form.testing || form.testSession == nil || form.testResult.Status != databaseTestRunning {
+		t.Fatalf("first click did not start a test: testing=%t status=%d", form.testing, form.testResult.Status)
+	}
+	if repaints == repaintsBeforeClick {
+		t.Fatal("starting a test asked for no repaint: the dialog shows a dead button")
+	}
+
+	state.clickDatabaseLibrary(hitDatabaseTestConnection)
+	if form.testing || form.testSession != nil || form.testResult.Status != databaseTestCanceled {
+		t.Fatalf("second click did not cancel: testing=%t status=%d", form.testing, form.testResult.Status)
+	}
+	select {
+	case <-posted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the canceled test never finished")
+	}
+
+	state.clickDatabaseLibrary(hitDatabaseTestConnection)
+	if !form.testing || form.testResult.Status != databaseTestRunning {
+		t.Fatalf("third click did not restart the test: testing=%t status=%d", form.testing, form.testResult.Status)
+	}
+	releaseGate()
+	deadline := time.After(10 * time.Second)
+	for form.testing || form.testResult.Status == databaseTestRunning {
+		select {
+		case <-posted:
+		case <-deadline:
+			t.Fatalf("the restarted test never reported: testing=%t result=%+v", form.testing, form.testResult)
+		}
+	}
+	if form.testResult.Status != databaseTestSucceeded {
+		t.Fatalf("restarted test result = %+v, want succeeded", form.testResult)
+	}
+}
+
+// TestDatabaseTestConnectionNeedsNoBookmarkName keeps testing and saving apart:
+// the name is a save-time field, so an unnamed draft must still probe.
+func TestDatabaseTestConnectionNeedsNoBookmarkName(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	posted := p5aSyncPost(state)
+	state.activeSection = sectionDatabases
+	state.Click(hitDatabaseAdd)
+	if state.modal != modalDatabaseProfile {
+		t.Fatalf("database dialog did not open: modal=%d", state.modal)
+	}
+
+	client := &fakeDatabaseClient{kind: dbclient.MySQL}
+	originalConnect := connectDatabaseClient
+	connectDatabaseClient = func(context.Context, dbclient.Config) (databaseClient, error) { return client, nil }
+	t.Cleanup(func() { connectDatabaseClient = originalConnect })
+
+	state.clickDatabaseLibrary(hitDatabaseTestConnection)
+	p5aWaitPosted(t, posted)
+
+	form := &state.database.form
+	if form.testResult.Status != databaseTestSucceeded {
+		t.Fatalf("test without a name = %+v, want succeeded", form.testResult)
+	}
+	if form.dialogError != "" {
+		t.Fatalf("a nameless test reported %q", form.dialogError)
+	}
+
+	state.Click(hitDatabaseSubmit)
+	if state.modal != modalDatabaseProfile {
+		t.Fatal("saving without a name closed the dialog")
+	}
+	if form.dialogError != p5aMessages.ErrorName {
+		t.Fatalf("save without a name reported %q, want %q", form.dialogError, p5aMessages.ErrorName)
+	}
+}
