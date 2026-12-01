@@ -274,8 +274,15 @@ make check
 - `git diff --check`：通过。
 - `gofmt -l .`（全仓含改动文件）：通过。
 - `go vet ./internal/i18n` 与 `go test ./internal/i18n -count=1`：通过（`internal/i18n` 仅依赖本地代码，编译完整）。
-- `internal/workbench` 的编译与 `go test`/race 本轮**未能运行**：Go 模块缓存被清空且 `proxy.golang.org` 不可达，外部传递依赖（`golang.org/x/*`、`modernc.org/sqlite`、`github.com/go-sql-driver/mysql`、`github.com/redis/go-redis`、`github.com/pkg/sftp` 等）无法下载。已用静态审查确认共享文件不再直读 `state.database.*`、新增 helper 与调用点类型一致、`i18n` 引用改写完整。
-- 网络恢复或模块缓存补齐后，必须补跑：`go vet ./internal/workbench`、`go test ./internal/workbench -run 'TestDatabase|TestVerticalTab|TestBaseTab|TestWindowTab' -count=1`、相关 `-race`、以及全仓回归，再更新本记录。
+- 本地不跑 `internal/workbench` 的编译与测试（用户要求统一走 GitHub 工作流）；以下为 CI 实测。
+- **GitHub CI 实测（PR testerxydw/motty#1 + Test deb 工作流，Viva 固定 d6688ec4）**：
+  - `Test deb`（Debian 测试包，push 触发）：**通过**。证明解耦后的完整源码（含 `internal/workbench`）编译、链接并打包成功；产物上传 `motty-test-deb`。
+  - `Go tests` 中与本次改动直接相关的层全部通过：`Format and vet`（gofmt + `go vet ./...` + appaudit）、`Development components`（dev 标签下 `go test -tags dev ./cmd/motty ./internal/workbench`）、`Unit and integration tests`（除 workbench 外全部包）、`Race (heavy/other packages)`。
+  - `Workbench (Linux, */4)` 与 `Workbench (Windows, */5)`、`Race (workbench */4)`：存在失败，但**均与数据库解耦无关**，属于既有上游基线问题：
+    - Windows 全部分片：`internal/workbench` 测试包编译失败——`recordingDesktop` 在 `ai_desktop_test.go` 与 `desktop_shortcuts_live_test.go` 重复声明（后者为 `//go:build windows`）。该冲突在上游 `upstream/main` 同样存在，非本分支引入。
+    - Linux 部分分片：主机工具栏/主机对话框/补全/RDP 相关测试失败（如 `TestHostGroupToolbarNativeSelectionAndExpansion`、`TestHostDialogNewHostKeyLostOffersForgetAllAndRecovers`、`TestCompletionWaitsForAcceptedTextToEcho`、`TestRDPLegacyTLSIsAnRDPOnlySwitch`），即 §13.2 已记录的 8 个上游基线失败。
+  - 本轮 CI 曾暴露并已修复一个**本次去耦引入的回归**：`TestDatabaseTabsShareOrderCyclingAndCloseSelection` 因 `baseTabAt` 在文件标签前未减去数据库标签计数而把文件标签挤出条序；已用最小补丁修复（`window_tabs.go` 增加 `index -= state.databaseTabCount()`），重跑后该数据库标签测试不再失败。
+- 后续纳入全绿前，需先修复上游 Windows `recordingDesktop` 重复声明与 §13.2 列出的 Linux 基线失败（属上游缺陷，另行处理）；数据库去耦合本身未新增回归。
 
 ## 14. 交付门禁
 
