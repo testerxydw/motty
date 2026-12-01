@@ -42,9 +42,7 @@ func (c *databaseSaveCoordinator) prepare() string {
 	switch {
 	case profile.Name == "":
 		return m.ErrorName
-	case slices.ContainsFunc(c.state.database.profiles, func(entry databaseProfile) bool {
-		return entry.ID != profile.ID && entry.Kind == profile.Kind && strings.EqualFold(entry.Name, profile.Name)
-	}):
+	case c.nameTaken(profile):
 		return m.ErrorNameTaken
 	case c.previousIndex < 0 && len(c.state.database.profiles) >= maxDatabaseProfiles:
 		return m.ErrorTooMany
@@ -73,6 +71,21 @@ func (c *databaseSaveCoordinator) prepare() string {
 		c.secretChanges = append(c.secretChanges, vault.Change{Name: name, Value: c.draft.Password})
 	}
 	return ""
+}
+
+// nameTaken reports whether a different bookmark already owns the name. The
+// bookmark being edited is skipped by index and by identity, so both the new
+// and the edit path judge the name against the other bookmarks only.
+func (c *databaseSaveCoordinator) nameTaken(profile databaseProfile) bool {
+	for index, entry := range c.state.database.profiles {
+		if index == c.previousIndex || entry.ID == profile.ID {
+			continue
+		}
+		if entry.Kind == profile.Kind && strings.EqualFold(entry.Name, profile.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *databaseSaveCoordinator) commit() error {

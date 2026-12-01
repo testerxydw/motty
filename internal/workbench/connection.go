@@ -652,7 +652,7 @@ const (
 	modalHostKeyDeploy
 	modalAppLock
 	modalRecordingPlayback
-modalDatabaseProfile
+	modalDatabaseProfile
 	modalDeleteDatabase
 	modalCopyCredentialConfirm
 )

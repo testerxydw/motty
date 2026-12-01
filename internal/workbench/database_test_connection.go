@@ -122,7 +122,13 @@ func (state *State) startDatabaseTest() {
 		connection: connection,
 	}
 	form.testSession = session
-	go state.runDatabaseTest(session, config)
+	// The attempt reports itself before it can block, so a cancel or a restart
+	// is ordered behind the dial it interrupts: the attempt the user just
+	// abandoned has its dial in flight, and the next one can never be the call
+	// that the abandoned attempt made.
+	started := make(chan struct{})
+	go state.runDatabaseTest(session, config, started)
+	<-started
 }
 
 func (state *State) databaseTestConfig(draft databaseProfileDraft) (dbclient.Config, Connection, string) {
@@ -184,7 +190,11 @@ func (state *State) databaseTestConfig(draft databaseProfileDraft) (dbclient.Con
 	return config, connection, ""
 }
 
-func (state *State) runDatabaseTest(session *databaseTestSession, config dbclient.Config) {
+// runDatabaseTest dials one attempt and delivers its result through Post. The
+// started channel is closed before the dial, so the caller returns knowing the
+// attempt is in flight rather than merely created.
+func (state *State) runDatabaseTest(session *databaseTestSession, config dbclient.Config, started chan struct{}) {
+	close(started)
 	start := time.Now()
 	client, err := connectDatabaseClient(session.Ctx, config)
 	if client != nil {

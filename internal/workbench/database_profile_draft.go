@@ -88,8 +88,16 @@ func normalizeDatabaseDraft(draft *databaseProfileDraft, m i18n.DatabaseMessages
 	}
 	host := strings.TrimSpace(draft.Host)
 	port := draft.Port
-	if _, _, ok := databaseSplitAddress(host); ok {
-		parsedHost, parsedPort, _ := databaseSplitAddress(host)
+	// A draft that carries only the derived address — a legacy bookmark, or a
+	// caller that assembled the profile itself — is split here exactly like the
+	// store's half-migrated entries, so every bookmark leaves normalization with
+	// the same host/port truth beside its address.
+	if host == "" && port == 0 {
+		if parsedHost, parsedPort, ok := databaseSplitAddress(draft.Profile.Address); ok {
+			host, port = parsedHost, parsedPort
+		}
+	}
+	if parsedHost, parsedPort, ok := databaseSplitAddress(host); ok {
 		host, port = parsedHost, parsedPort
 	}
 	host = strings.Trim(host, "[]")
@@ -103,6 +111,11 @@ func normalizeDatabaseDraft(draft *databaseProfileDraft, m i18n.DatabaseMessages
 		return m.ErrorPort
 	}
 	profile := draft.Profile
+	// The identity of the bookmark travels in ProfileID; an edit must keep it so
+	// the save replaces that bookmark instead of appending a look-alike.
+	if profile.ID == "" {
+		profile.ID = draft.ProfileID
+	}
 	if len(profile.Username) > 255 || len(draft.Password) > 4096 {
 		return m.ErrorLogin
 	}
