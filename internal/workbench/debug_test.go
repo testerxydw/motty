@@ -102,7 +102,8 @@ func TestDebugPagePaintDoesNotAllocateOnceWarm(t *testing.T) {
 
 // The page's caret blinks on the framework's clock: lit when it first gets the
 // keyboard and after moving, dark a half period later, and lit again a full
-// period later. A window left alone must stop asking for frames.
+// period later. A window that is not the active one rests the caret and stops
+// asking for frames.
 func TestDebugCaretBlinksAndThenRests(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.Click(hitDebug)
@@ -130,12 +131,14 @@ func TestDebugCaretBlinksAndThenRests(t *testing.T) {
 		t.Fatal("the caret did not come back a full period after it was drawn")
 	}
 
-	// Left alone past the span the caret stays lit and the canvas comes to rest.
-	if !paintDebug(&canvas, components.CaretBlinkSpan+time.Hour) {
-		t.Fatal("the idle caret is dark")
+	// A window that is not the active one rests the caret lit, and the canvas
+	// comes to rest: the framework blinks only while its window has the focus.
+	canvas.SetWindowActive(false)
+	if !paintDebug(&canvas, 3*components.CaretBlinkHalf+time.Millisecond) {
+		t.Fatal("the caret is dark in a window that is not active")
 	}
 	if _, ok := canvas.NextFrame(); ok {
-		t.Fatal("the idle caret still asks for a frame")
+		t.Fatal("the inactive caret still asks for a frame")
 	}
 }
 
