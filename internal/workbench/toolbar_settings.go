@@ -144,8 +144,8 @@ func (state *State) syncLatencyToolbarEntry() {
 // windowBarButtons counts the top dock's slots, including its overflow entry.
 // The tab strip gives back space as tools move to another dock.
 func (state *State) windowBarButtons() int {
-	var tools [maxBarTools]barTool
-	return min(len(state.toolbarDockTools(toolbarDockTop, &tools)), state.toolbarTopLimit())
+	tools := &state.toolbarDock.countBuffer
+	return min(len(state.toolbarDockTools(toolbarDockTop, tools)), state.toolbarTopLimit())
 }
 
 func normalizeToolbar(group toolbarGroup, entries []toolbarEntry) []toolbarEntry {

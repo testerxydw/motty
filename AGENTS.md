@@ -40,37 +40,36 @@
 
 ## 验证层级
 
-按改动范围由小到大执行，并在结果中写明实际通过的层级。
+按改动范围由小到大执行，并在结果中写明实际通过的层级。本地仅放行第 1–3 层（不产生持久构建产物）；第 4 层使用 CI 产物，第 5 层完全交由 CI，见下一节的磁盘占用分级。
 
-1. **静态检查**
+1. **静态检查**（本地放行，几乎零磁盘写入）
    - `git diff --check`
    - `test -z "$(gofmt -l .)"`
    - 修改到的包执行 `go vet`。
-2. **定向自动化测试**
+2. **定向自动化测试**（本地放行，仅写入可清理的构建缓存，不新增持久产物）
    - 先运行与改动直接相关的测试，例如 `go test ./internal/workbench -run 'TestDatabase' -count=1`。
    - 涉及并发、连接或异步投递时，对相关包执行 `go test -race`。
 3. **回归验证**
    - 工作区或跨模块改动执行 `go test ./... -count=1`。
-   - 合并候选或广泛改动执行 `make check`；耗时的 race 全套可按 `Makefile` 分片执行。
-4. **界面验证**
-   - 优先使用现有 `headless` 测试验证布局、命中区域、键盘路由和文本输入。
-   - 必须运行真实图形程序时，只能使用本章规定的后台虚拟屏幕。
+4. **界面验证**（不在本地编译）
+   - 优先使用现有 `headless` 测试验证布局、命中区域、键盘路由和文本输入；headless 测试为 `go test` 形式，属第 2/3 层，本地放行。
+   - 必须运行真实图形程序时，使用 CI 构建并核对校验值后安装的 deb 中的程序，在 Xvfb 虚拟屏幕中运行；不得为界面验证在本地执行 `go build`。
    - 至少覆盖正常路径和一个边界状态，如空数据、连接失败、取消、关闭标签页或窄窗口。
    - 单张截图只能证明当时可见状态，不能单独证明根因；自动化测试通过也不能冒充真机或真实数据库验证。
-5. **构建与打包**
-   - 发行构建执行 `go build ./cmd/motty`。
-   - Debian 测试包执行 `tools/test-deb.sh`，核对输出版本、`BUILD-INFO.txt`、包内二进制与 `SHA256SUMS`。
+5. **构建与打包**（仅 CI，本地禁止）
+   - 发行构建、Debian 测试包统一由 GitHub Actions 完成；本地禁止 `go build`、`make check`、`tools/test-deb.sh`，也不在本地核对 deb 内部产物——以 CI 产物的 `SHA256SUMS` 与 `BUILD-INFO.txt` 为准。
 
 测试超时、环境缺少依赖或结果不稳定时，不得写成“全部通过”。记录失败命令、错误和已排除原因；修复后重新运行受影响层级。
 
-## CI 构建与安装后验收纪律（强制，优先于上一节）
+## 本地动作磁盘占用分级与 CI 构建纪律（强制，优先于上一节）
 
-本项目禁止在本地执行构建与单元测试；自动化测试、发行构建与打包统一交给 GitHub Actions 工作流，本地只做安装后的功能与 UI 验收。
+以本地磁盘占用为界划分动作。只读静态检查与单元测试只写入可清理的构建缓存（GOCACHE，增量、可用 `go clean -cache` 回收；模块缓存 GOMODCACHE 一次性下载且本机已存在，跑测试不会重复下载依赖），不产生大量持久数据，予以放行；编译、构建与打包会持续向 `build/` 与缓存写入大量持久产物，禁止在本地执行，统一交给 GitHub Actions 工作流，本地只做安装后的功能与 UI 验收。
 
-- 本地不执行 `go build`、`go test`、`make check`、`tools/test-deb.sh` 等构建或单测命令，其结果不得作为交付证据。上一节「验证层级」的本地命令仅在用户明确要求临时诊断时执行。
+- **放行**：`gofmt -l`、`git diff --check`、`go vet`、定向 `go test`、`go test ./...`、定向包 `go test -race`。这些动作不产生持久构建产物；GOCACHE 增长过大时用 `go clean -cache` 回收。
+- **禁止**：`go build`（含 `go build -o`）、`make`/`make check`、`tools/test-deb.sh`、为界面验证触发的本地编译等一切产生持久构建产物的动作；其结果不得作为交付证据。
 - 推送分支或标签触发 GitHub 工作流，由 CI 完成静态检查、单元测试、竞态检测、发行构建与 Debian 打包。
 - 从该工作流的 artifacts 或 Releases 下载构建好的 `.deb`，核对版本、`BUILD-INFO.txt`、包内二进制与 `SHA256SUMS`，再安装到目标机器。
-- 安装后只保留两类本地验证：**功能测试**（按验收清单走通真实业务流程）与 **UI 测试**（真实图形界面观察与截图留证）。
+- 安装后本地验证为两类：**功能测试**（按验收清单走通真实业务流程）与 **UI 测试**（Xvfb 虚拟屏幕中运行 CI 产物安装后的程序，观察与截图留证）。
 - 本地发现缺陷时回到代码修正并重新触发 CI，不得用本地构建产物替代 CI 产物。
 - 交付记录必须写明：CI 运行链接或编号、下载的 deb 版本与校验值、安装路径、本地功能/UI 结果与截图路径。截图必须按 §「验证截图入库」提交到 `artifacts/`，交付时给出仓库内相对路径。
 
@@ -83,7 +82,7 @@
 - 分片作业（如 `Workbench (Linux, N/M)`）与矩阵作业必须逐片核对，不得因为其中一片通过就假定其余通过。
 - 已经失败但被其他作业掩盖的运行，视为"未通过"，不得在等待结束时笼统汇报"CI 还在跑"。
 - 整改后重新触发 CI，并在结论中写明：失败作业与步骤、失败测试/错误原文、根因判断、所改文件、重跑链接；未定位清楚的失败必须如实标注为未解决。
-- 不得用本地 `go build`/`go test` 复现来替代 CI 结论；本地只允许 `gofmt -l`、`git diff --check` 等静态只读检查辅助定位。
+- 不得用本地 `go build` 复现来替代 CI 结论；本地允许 `gofmt -l`、`git diff --check`、`go vet`、定向 `go test` 等不产生持久构建产物的动作辅助定位，禁止 `go build`、`make`、`tools/test-deb.sh`。
 
 ## 数据库功能对齐的界面调研纪律
 
@@ -103,11 +102,9 @@
 
 ### 启动隔离环境
 
-Linux 下使用 Xvfb 创建独立显示，不连接用户桌面：
+Linux 下使用 Xvfb 创建独立显示，不连接用户桌面。被验证程序使用 CI 构建并核对校验值后安装的 deb 中的可执行文件（如 `/usr/bin/motty`），不在本地编译：
 
 ```sh
-mkdir -p build
-go build -o build/motty-validation ./cmd/motty
 xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" sh -c '
   test -n "${DISPLAY:-}"
   export HOME="$PWD/build/virtual-home"
@@ -117,7 +114,7 @@ xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" sh -c '
   export MOTTY_DATA_DIR="$HOME/motty-test"
   export VIVA_SOFTWARE_RENDERING=1
   mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$MOTTY_DATA_DIR"
-  "$PWD/build/motty-validation"
+  /usr/bin/motty
 '
 ```
 

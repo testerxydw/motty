@@ -51,9 +51,17 @@ type toolbarDockUI struct {
 	// the bottom and each side as Part-named absolute containers. The tools
 	// themselves keep the identities the window names by hand. The scratch
 	// values below are this paint's declaration.
-	topTools          []barTool
-	topOverflow       bool
-	topBuffer         [maxBarTools]barTool
+	topTools    []barTool
+	topOverflow bool
+	topBuffer   [maxBarTools]barTool
+	// terminalBuffer builds the session's tools for whoever asks for a dock's
+	// tools. It is the dock's own array, not one on the caller's stack: a local
+	// array escapes to the heap on every call, and the docks ask once per strip
+	// in every paint.
+	terminalBuffer [maxBarTools]barTool
+	// countBuffer is the same array for the count the window bar only measures;
+	// it is not the top buffer, whose tools the bar then paints.
+	countBuffer       [maxBarTools]barTool
 	bottomLeftWidth   float32
 	bottomRightWidth  float32
 	bottomLeft        ui.Box
