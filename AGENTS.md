@@ -28,6 +28,7 @@
 - 垂直标签顺序、激活、计数：数据库只通过 `database_tabs.go` 暴露的函数接入共享标签逻辑，不直接改共享 `activateVerticalTabAt` 的分支。
 - i18n：数据库文案只在 `i18n/database.go`；共享语言表只登记数据库键的引用入口，不同步大段数据库文案。
 - 合上游前执行合并冲突预检：先 `git merge-base HEAD upstream/main` 列出数据库改动触碰的共享文件，若超过准入范围则先重构去耦合，再合并。
+- 数据库改动允许触碰的共享文件白名单（`internal/workbench/` 内）固定为：`paint.go`（仅绘制分发入口，不直接读 `state.database.*`）、`persist.go`（仅 schema 字段与快照/恢复调用）、`persist_records.go`（仅一条记录注册）、`workbench.go`（仅编辑器/分发入口）、`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`、`settings_search.go`、`backup_ui.go`。其中标签/绘制共享文件（`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`）只调用 `database_tabs.go` 暴露的计数/激活/取窗口函数，不直接读 `state.database.*`；`paint.go` 的数据库绘制分支同样只走 `database_tabs.go`/`database_paint_tabs.go` 的分发。跨切面的数据库功能逻辑（连接关闭枚举、凭据/主机删除阻断、编辑器分发）允许保留在共享文件的最小接入点，但新增此类访问优先收敛到独立数据库文件。`i18n/i18n.go`、`i18n/terminal_tools.go` 及共享语言表只保留数据库键的引用入口或删除已迁走的键。白名单外的共享文件若被数据库改动触碰，先收敛到独立文件再合并。
 - 不得为减少冲突而把数据库行为强塞进上游已冻结的代码路径；优先用独立文件 + 最小适配点。
 
 ## 验证层级

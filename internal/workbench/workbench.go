@@ -35,7 +35,6 @@ var (
 	hitHosts                   = tree.ID(shellHits, "hosts")
 	hitHostListBar             = tree.ID(shellHits, "host-list-bar")
 	hitWorkspaces              = tree.ID(shellHits, "workspaces")
-	hitDatabases               = tree.ID(shellHits, "databases")
 	hitKeychain                = tree.ID(shellHits, "keychain")
 	hitProxies                 = tree.ID(shellHits, "proxies")
 	hitSnippets                = tree.ID(shellHits, "snippets")

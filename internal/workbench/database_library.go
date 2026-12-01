@@ -3,10 +3,7 @@ package workbench
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,8 +36,6 @@ type databaseHistoryEntry struct {
 	At        time.Time `json:"at"`
 }
 
-type savedDatabaseHistoryEntry = databaseHistoryEntry
-
 type databaseFavorite struct {
 	ID        string    `json:"id"`
 	ProfileID string    `json:"profile_id"`
@@ -51,8 +46,6 @@ type databaseFavorite struct {
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 }
 
-type savedDatabaseFavorite = databaseFavorite
-
 type databaseQueryFolder struct {
 	ID        string `json:"id"`
 	ProfileID string `json:"profile_id"`
@@ -60,36 +53,12 @@ type databaseQueryFolder struct {
 	Name      string `json:"name"`
 }
 
-type savedDatabaseQueryFolder = databaseQueryFolder
-
 func cleanDatabaseStatement(value string) string {
 	return cleanSnippetCommand(value, databaseStatementMaxBytes)
 }
 
 func normalizeDatabaseHistoryStatement(value string) string {
 	return strings.TrimSpace(cleanDatabaseStatement(value))
-}
-
-func databaseHistoryID(profileID string, kind dbclient.Kind, statement string) string {
-	sum := sha256.Sum256([]byte(profileID + "\x00" + string(kind) + "\x00" + statement))
-	return "database_history_" + hex.EncodeToString(sum[:12])
-}
-
-func databaseFavoriteID(profileID string, kind dbclient.Kind, statement string) string {
-	sum := sha256.Sum256([]byte(profileID + "\x00" + string(kind) + "\x00" + normalizeDatabaseHistoryStatement(statement)))
-	return "database_favorite_" + hex.EncodeToString(sum[:12])
-}
-
-func freshDatabaseLibraryID(prefix string, taken func(string) bool) string {
-	for {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			panic("workbench: no randomness for a database library id: " + err.Error())
-		}
-		if id := prefix + hex.EncodeToString(random[:]); !taken(id) {
-			return id
-		}
-	}
 }
 
 func (state *State) databaseLibraryIDTaken(id string) bool {
@@ -366,79 +335,6 @@ func (state *State) deleteDatabaseFolder(id string) {
 		}
 	}
 	state.save()
-}
-
-func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, favorites []savedDatabaseFavorite, folders []savedDatabaseQueryFolder) {
-	state.database.history = state.database.history[:0]
-	seenHistory := make(map[string]bool)
-	for _, entry := range history {
-		value := databaseHistoryEntry(entry)
-		statement := normalizeDatabaseHistoryStatement(cleanDatabaseStatement(value.Statement))
-		kind := dbclient.Kind(value.Kind)
-		if value.ProfileID == "" || statement == "" || value.At.IsZero() || kind != dbclient.MySQL && kind != dbclient.Redis || seenHistory[value.ID] {
-			continue
-		}
-		value.ID = databaseHistoryID(value.ProfileID, kind, statement)
-		if seenHistory[value.ID] {
-			continue
-		}
-		value.Kind, value.Statement = string(kind), statement
-		seenHistory[value.ID] = true
-		state.database.history = append(state.database.history, value)
-		if len(state.database.history) == databaseHistoryLimit {
-			break
-		}
-	}
-	state.database.folders = state.database.folders[:0]
-	seenFolders := make(map[string]bool)
-	for _, entry := range folders {
-		value := databaseQueryFolder(entry)
-		kind := dbclient.Kind(value.Kind)
-		name := cleanDatabaseLibraryName(value.Name)
-		if !validCatalogID(value.ID) || value.ProfileID == "" || name == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFolders[value.ID] {
-			continue
-		}
-		if slices.ContainsFunc(state.database.folders, func(have databaseQueryFolder) bool {
-			return have.ProfileID == value.ProfileID && have.Kind == value.Kind && strings.EqualFold(have.Name, name)
-		}) {
-			continue
-		}
-		value.Kind, value.Name = string(kind), name
-		seenFolders[value.ID] = true
-		state.database.folders = append(state.database.folders, value)
-		if len(state.database.folders) == databaseFolderLimit {
-			break
-		}
-	}
-	state.database.favorites = state.database.favorites[:0]
-	seenFavorites := make(map[string]bool)
-	for _, entry := range favorites {
-		value := databaseFavorite(entry)
-		name := cleanDatabaseLibraryName(value.Name)
-		kind := dbclient.Kind(value.Kind)
-		if value.ProfileID == "" || name == "" || strings.TrimSpace(value.Statement) == "" || len(value.Statement) > databaseStatementMaxBytes || kind != dbclient.MySQL && kind != dbclient.Redis {
-			continue
-		}
-		if value.ID == "" || !validCatalogID(value.ID) {
-			value.ID = freshDatabaseLibraryID("database_favorite_", state.databaseLibraryIDTaken)
-		}
-		if seenFavorites[value.ID] || slices.ContainsFunc(state.database.folders, func(folder databaseQueryFolder) bool { return folder.ID == value.ID }) {
-			continue
-		}
-		if _, ok := state.databaseFolderByID(value.FolderID); !ok {
-			value.FolderID = ""
-		}
-		value.Kind, value.Name = string(kind), name
-		seenFavorites[value.ID] = true
-		state.database.favorites = append(state.database.favorites, value)
-		if len(state.database.favorites) == databaseFavoriteLimit {
-			break
-		}
-	}
-	state.trimDatabaseLibrary()
-	for _, window := range state.database.windows {
-		window.syncDatabaseLibraryChoices()
-	}
 }
 
 func quoteMySQLIdentifier(value string) string {

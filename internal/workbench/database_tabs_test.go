@@ -58,6 +58,18 @@ func drainDatabasePosts(t *testing.T, posted <-chan func(), ready func() bool) {
 	}
 }
 
+func TestDatabaseNavigationHitIsPainted(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	canvas, _ := paintedTexts(state)
+	hit, ok := hitByID(canvas, hitDatabases)
+	if !ok {
+		t.Fatal("database navigation hit was not painted")
+	}
+	if hit.Label != state.messages.Database.Title || hit.Role != gfx.RoleMenuItem {
+		t.Fatalf("database navigation hit = %+v", hit)
+	}
+}
+
 func TestDatabaseOpensAsAnEmbeddedTabAndLoadsSchema(t *testing.T) {
 	options := testOptions(t)
 	posted := make(chan func(), 32)

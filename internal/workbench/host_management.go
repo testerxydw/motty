@@ -832,7 +832,7 @@ func (state *State) hostReferenceError(ids []uint32) string {
 		}
 		for _, profile := range state.database.profiles {
 			if profile.HostID == host.CatalogID {
-				return fmt.Sprintf(state.messages.HostDeleteBlockedDatabaseFmt, host.Label)
+				return fmt.Sprintf(state.messages.Database.HostDeleteBlockedDatabaseFmt, host.Label)
 			}
 		}
 	}

@@ -1085,7 +1085,7 @@ func (state *State) syncCategoryText(category syncCategory) (label, description 
 	case syncCategoryCredentials:
 		return m.SyncScopeCredentials, m.SyncScopeCredentialsDescription
 	case syncCategoryDatabases:
-		return m.SyncScopeDatabases, m.SyncScopeDatabasesDescription
+		return state.messages.Database.SyncScopeDatabases, state.messages.Database.SyncScopeDatabasesDescription
 	case syncCategoryKeys:
 		return m.SyncScopeKeys, m.SyncScopeKeysDescription
 	case syncCategoryAI:

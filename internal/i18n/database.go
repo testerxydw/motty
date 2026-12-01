@@ -38,6 +38,10 @@ type DatabaseMessages struct {
 	ErrorCredentialMissing            string
 	ErrorCredentialInUse              string
 
+	SyncScopeDatabases            string
+	SyncScopeDatabasesDescription string
+	HostDeleteBlockedDatabaseFmt  string
+
 	WindowTitle, Reconnect, Close                   string
 	Query, QueryPlaceholder                         string
 	Run, CancelRun, Running                         string
@@ -194,6 +198,10 @@ var englishDatabase = DatabaseMessages{
 	ErrorCredentialMissing: "The selected identity or its saved password is missing.",
 	ErrorCredentialInUse:   "Change the database profiles that use this identity before deleting it.",
 
+	SyncScopeDatabases:            "Databases",
+	SyncScopeDatabasesDescription: "Database connection profiles and their saved passwords.",
+	HostDeleteBlockedDatabaseFmt:  "Remove the database profiles using %s before deleting this host.",
+
 	WindowTitle: "%s — Database", Reconnect: "Reconnect", Close: "Close",
 	Query: "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
 	Run: "Run", CancelRun: "Cancel", Running: "Running…",
@@ -331,6 +339,10 @@ var chineseDatabase = DatabaseMessages{
 	ErrorCredentialMissing: "所选身份或已保存的密码不存在。",
 	ErrorCredentialInUse:   "请先修改使用此身份的数据库连接，再删除该身份。",
 
+	SyncScopeDatabases:            "数据库",
+	SyncScopeDatabasesDescription: "数据库连接配置及其保存的密码。",
+	HostDeleteBlockedDatabaseFmt:  "请先删除使用“%s”的数据库配置，再删除此主机。",
+
 	WindowTitle: "%s — 数据库", Reconnect: "重新连接", Close: "关闭",
 	Query: "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
 	Run: "运行", CancelRun: "取消运行", Running: "正在运行…",
@@ -467,6 +479,10 @@ var traditionalDatabase = DatabaseMessages{
 	ErrorPasswordFmt:       "無法讀取已儲存的密碼：%s",
 	ErrorCredentialMissing: "所選身分或已儲存的密碼不存在。",
 	ErrorCredentialInUse:   "請先修改使用此身分的資料庫連線，再刪除該身分。",
+
+	SyncScopeDatabases:            "資料庫",
+	SyncScopeDatabasesDescription: "資料庫連線設定及其儲存的密碼。",
+	HostDeleteBlockedDatabaseFmt:  "請先刪除使用「%s」的資料庫設定，再刪除此主機。",
 
 	WindowTitle: "%s — 資料庫", Reconnect: "重新連線", Close: "關閉",
 	Query: "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",

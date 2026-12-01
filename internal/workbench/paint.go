@@ -211,7 +211,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.reconcileDragHosts()
 	state.devBeginPaint()
 	state.fileManagerRect = gfx.Rect{}
-	state.database.tabRect = gfx.Rect{}
+	state.databaseBeginPaint()
 	if state.activeSection != sectionSettings || state.settingsCategory != settingsTerminal || state.settingsSearching() {
 		state.localShellMenu.open = false
 	}
@@ -478,7 +478,6 @@ type barTab struct {
 	number       string // the tab's number, empty for a tab no number key reaches
 	workspace    layoutcore.WorkspaceInfo
 	fileSession  uint32
-	databaseID   uint32
 	// settings marks the settings page's tab, which has no session or workspace.
 	settings    bool
 	id, closeID gfx.ID
@@ -988,9 +987,10 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 						}
 					}
 					visibleDatabaseIndex := 0
-					for _, databaseTab := range state.database.windows {
-						if databaseTab == nil || !databaseTab.embedded || databaseTab.closed {
-							continue
+					for databaseIndex := 0; databaseIndex < state.databaseTabCount(); databaseIndex++ {
+						databaseTab := state.databaseWindowAt(databaseIndex)
+						if databaseTab == nil {
+							break
 						}
 						baseIndex := len(state.workspaceTabs) + visibleDatabaseIndex
 						visibleDatabaseIndex++

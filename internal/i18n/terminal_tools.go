@@ -891,8 +891,6 @@ type ToolsMessages struct {
 	SyncScopeWorkspacesDescription  string
 	SyncScopeCredentials            string
 	SyncScopeCredentialsDescription string
-	SyncScopeDatabases              string
-	SyncScopeDatabasesDescription   string
 	SyncScopeKeys                   string
 	SyncScopeKeysDescription        string
 	SyncScopeAI                     string

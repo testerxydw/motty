@@ -164,7 +164,7 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	// for a feature.
 	wanted := map[gfx.ID]bool{
 		hitHosts: true, hitWorkspaces: true, hitKeychain: true, hitProxies: true, hitPortForwarding: true,
-		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitTerminalOnlyToggle: true, hitDatabases: true, hitSearch: true, hitConnect: true,
+		hitKnownHosts: true, hitSnippets: true, hitNotes: true, hitSettings: true, hitWindowSettings: true, hitWindowLocalTerminal: true, hitTerminalOnlyToggle: true, hitSearch: true, hitConnect: true,
 		hitAddHost: true, hitHostFilterAll: true, hitImportMenu: true, hitTheme: true, hitHome: true, hitNewTab: true,
 		hitGitHub: true,
 	}
@@ -175,7 +175,7 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	for _, hit := range canvas.Hits() {
 		// The window chrome is what the shell declares itself; everything else
 		// (host rows, the palette, the assistant, the menus) is another place's.
-		if hit.ID.Scope() != shellHits || hit.Block {
+		if hit.ID.Scope() != shellHits || hit.Block || hit.ID == hitDatabases {
 			continue
 		}
 		if !wanted[hit.ID] {

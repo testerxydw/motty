@@ -121,7 +121,7 @@ func (state *State) cycleWindowTabs(delta int) bool {
 	current := -1
 	switch {
 	case state.activeSection == sectionDatabaseView:
-		if index := state.databaseTabIndex(state.database.activeTab); index >= 0 {
+		if index := state.databaseTabIndex(state.databaseActiveTabID()); index >= 0 {
 			current = len(tabs) + index
 		}
 	case state.activeSection == sectionSFTP:

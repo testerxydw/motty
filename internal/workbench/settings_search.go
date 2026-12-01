@@ -315,7 +315,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		{tools.SyncScopeForwards, ""},
 		{tools.SyncScopeWorkspaces, tools.SyncScopeWorkspacesDescription},
 		{tools.SyncScopeCredentials, tools.SyncScopeCredentialsDescription},
-		{tools.SyncScopeDatabases, tools.SyncScopeDatabasesDescription},
+		{m.Database.SyncScopeDatabases, m.Database.SyncScopeDatabasesDescription},
 		{tools.SyncScopeKeys, tools.SyncScopeKeysDescription},
 		{tools.SyncScopeAI, tools.SyncScopeAIDescription},
 		{tools.SyncScopeRules, tools.SyncScopeRulesDescription},

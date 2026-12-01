@@ -258,6 +258,25 @@ make check
 - 设计性能指标未实测。
 - 本轮不推送、不触发 CI、不下载安装包、不本地打包。
 
+### 13.4 去耦合（DC-01…DC-06）验收与验证记录
+
+本轮完成 DC-01…DC-06，未引入新数据库功能：
+
+- **DC-01 命中 ID**：数据库导航/标签 ID 移入 `database_hits.go`；`hit_ids.go` 与 `chrome_test.go` 不再混入数据库 ID。
+- **DC-02 序列化**：数据库 profile/数组/列视角的读写、key 生成、epoch 校验收敛到 `database_persist.go`；`persist.go`/`persist_records.go` 只保留五条 schema 字段与一条记录注册。
+- **DC-03 绘制**：数据库标签绘制移入 `database_paint_tabs.go`；`paint.go` 只保留分发（`databaseBeginPaint`、`declareDatabaseTab`、`declareDatabaseBarTab` 调用），不再直接读 `state.database.tabRect`。
+- **DC-04 标签接入**：`paint.go`、`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go` 不再直接读 `state.database.*`，统一经 `database_tabs.go` 暴露的 `databaseTabCount`/`databaseActiveTabID`/`databaseWindowIDAt`/`databaseWindowAt`/`activateDatabaseTabAt` 接入。
+- **DC-05 i18n**：`NavDatabases`（未使用）删除；`SyncScopeDatabases*` 与 `HostDeleteBlockedDatabaseFmt` 迁入 `DatabaseMessages`（`i18n/database.go`），三语言已同步；调用点改走 `m.Database.*`。
+- **DC-06 预检基线**：AGENTS.md 固定共享文件白名单与 `git merge-base HEAD upstream/main` 预检。
+
+已验证层级（诚实记录，不做"全通过"宣称）：
+
+- `git diff --check`：通过。
+- `gofmt -l .`（全仓含改动文件）：通过。
+- `go vet ./internal/i18n` 与 `go test ./internal/i18n -count=1`：通过（`internal/i18n` 仅依赖本地代码，编译完整）。
+- `internal/workbench` 的编译与 `go test`/race 本轮**未能运行**：Go 模块缓存被清空且 `proxy.golang.org` 不可达，外部传递依赖（`golang.org/x/*`、`modernc.org/sqlite`、`github.com/go-sql-driver/mysql`、`github.com/redis/go-redis`、`github.com/pkg/sftp` 等）无法下载。已用静态审查确认共享文件不再直读 `state.database.*`、新增 helper 与调用点类型一致、`i18n` 引用改写完整。
+- 网络恢复或模块缓存补齐后，必须补跑：`go vet ./internal/workbench`、`go test ./internal/workbench -run 'TestDatabase|TestVerticalTab|TestBaseTab|TestWindowTab' -count=1`、相关 `-race`、以及全仓回归，再更新本记录。
+
 ## 14. 交付门禁
 
 每个实施切片只有同时满足以下条件才可交付：

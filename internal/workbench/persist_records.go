@@ -100,7 +100,6 @@ const configFormat = 30
 
 const (
 	kindSetting             = "setting"
-	kindDatabaseProfile     = "database-profile"
 	kindWorkspaceTemplate   = "workspace-template"
 	localKey                = "state"
 	developmentWorkspaceKey = "development_workspace"
@@ -221,7 +220,7 @@ var entityFields = []entityField{
 	}},
 	{field: "autofill_rules", kind: "autofill", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
 	{field: "credentials", kind: "credential", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
-	{field: "database_profiles", kind: kindDatabaseProfile, key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
+	{field: "database_profiles", kind: kindDatabaseProfile, key: databaseProfileRecordKey},
 	{field: "proxy_profiles", kind: "proxy-profile", key: func(fields map[string]json.RawMessage) string { return fieldText(fields, "id") }},
 	{field: "sftp_bookmarks", kind: "bookmark", key: func(fields map[string]json.RawMessage) string {
 		if name := fieldText(fields, "name"); name != "" {

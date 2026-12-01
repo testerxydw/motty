@@ -73,23 +73,6 @@ type databaseColumnView struct {
 	dateFormat   string
 }
 
-type savedDatabaseColumn struct {
-	Name   string `json:"name"`
-	Width  int    `json:"width,omitempty"`
-	Hidden bool   `json:"hidden,omitempty"`
-	Frozen bool   `json:"frozen,omitempty"`
-}
-
-type savedDatabaseColumnView struct {
-	ProfileID    string                `json:"profile_id"`
-	Database     string                `json:"database"`
-	Table        string                `json:"table"`
-	Columns      []savedDatabaseColumn `json:"columns"`
-	NumberFormat string                `json:"number_format,omitempty"`
-	DateFormat   string                `json:"date_format,omitempty"`
-	UpdatedAt    int64                 `json:"updated_at"`
-}
-
 type databaseColumnViewKey struct {
 	profileID string
 	database  string
@@ -487,33 +470,6 @@ func databaseAutoColumnWidth(name string, rows [][]string, column int) int {
 	return max(databaseMinColumnWidth, min(databaseMaxColumnWidth, width*8+28))
 }
 
-func savedDatabaseColumnViewKey(entry savedDatabaseColumnView) databaseColumnViewKey {
-	return databaseColumnViewKey{profileID: entry.ProfileID, database: entry.Database, table: entry.Table}
-}
-
-func databaseColumnViewToSaved(entry databaseColumnViewKey, view databaseColumnView, updatedAt int64) savedDatabaseColumnView {
-	saved := savedDatabaseColumnView{
-		ProfileID: entry.profileID, Database: entry.database, Table: entry.table,
-		NumberFormat: view.numberFormat, DateFormat: view.dateFormat, UpdatedAt: updatedAt,
-		Columns: make([]savedDatabaseColumn, len(view.columns)),
-	}
-	for index, column := range view.columns {
-		saved.Columns[index] = savedDatabaseColumn{Name: column.name, Width: column.width, Hidden: column.hidden, Frozen: column.frozen}
-	}
-	return saved
-}
-
-func databaseColumnViewFromSaved(saved savedDatabaseColumnView) databaseColumnView {
-	view := databaseColumnView{
-		columns:      make([]databaseViewColumn, len(saved.Columns)),
-		numberFormat: saved.NumberFormat, dateFormat: saved.DateFormat,
-	}
-	for index, column := range saved.Columns {
-		view.columns[index] = databaseViewColumn{name: column.Name, width: column.Width, hidden: column.Hidden, frozen: column.Frozen}
-	}
-	return view
-}
-
 func (state *State) databaseColumnViewFor(profileID, database, table string) databaseColumnView {
 	key := databaseColumnViewKey{profileID: profileID, database: database, table: table}
 	for _, entry := range state.database.columnViews {
@@ -569,36 +525,4 @@ func (state *State) trimDatabaseColumnViews(profileID string) {
 			}
 		}
 	}
-}
-
-func (state *State) restoreDatabaseColumnViews(saved []savedDatabaseColumnView) {
-	state.database.columnViews = nil
-	seen := make(map[databaseColumnViewKey]bool)
-	for _, entry := range saved {
-		key := savedDatabaseColumnViewKey(entry)
-		profile, ok := state.databaseProfileByID(entry.ProfileID)
-		if !ok || profile.Kind != dbclient.MySQL || seen[key] || entry.Database == "" || entry.Table == "" ||
-			entry.UpdatedAt <= 0 || len([]byte(entry.Database)) > databaseMaxColumnNameBytes ||
-			len([]byte(entry.Table)) > databaseMaxColumnNameBytes || !utf8.ValidString(entry.Database) ||
-			!utf8.ValidString(entry.Table) || databaseValidateColumnView(databaseColumnViewFromSaved(entry)) != nil {
-			continue
-		}
-		view := databaseColumnViewFromSaved(entry)
-		view.numberFormat, _ = databaseValidateNumberFormat(view.numberFormat)
-		view.dateFormat, _ = databaseValidateDateFormat(view.dateFormat)
-		entry = databaseColumnViewToSaved(key, view, entry.UpdatedAt)
-		state.database.columnViews = append(state.database.columnViews, entry)
-		seen[key] = true
-	}
-	for _, profile := range state.database.profiles {
-		state.trimDatabaseColumnViews(profile.ID)
-	}
-}
-
-func cloneSavedDatabaseColumnViews(views []savedDatabaseColumnView) []savedDatabaseColumnView {
-	cloned := slices.Clone(views)
-	for index := range cloned {
-		cloned[index].Columns = slices.Clone(cloned[index].Columns)
-	}
-	return cloned
 }

@@ -1,8 +1,6 @@
 package workbench
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"slices"
@@ -35,35 +33,6 @@ type databaseProfile struct {
 	ProductionProtection bool
 }
 
-type savedDatabaseProfile struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	Kind                 string `json:"kind"`
-	Address              string `json:"address"`
-	Database             string `json:"database,omitempty"`
-	Username             string `json:"username,omitempty"`
-	CredentialID         string `json:"credential_id,omitempty"`
-	HostID               string `json:"host_id,omitempty"`
-	TLS                  bool   `json:"tls,omitempty"`
-	ServerName           string `json:"server_name,omitempty"`
-	ReadOnly             bool   `json:"read_only,omitempty"`
-	ProductionProtection bool   `json:"production_protection,omitempty"`
-}
-
-func databaseSecretName(id string) string { return "database:" + id + ":password" }
-
-func freshDatabaseProfileID(taken func(string) bool) string {
-	for {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			panic("workbench: no randomness for a database profile id: " + err.Error())
-		}
-		if id := "database_" + hex.EncodeToString(random[:]); !taken(id) {
-			return id
-		}
-	}
-}
-
 func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
 	index := slices.IndexFunc(state.database.profiles, func(entry databaseProfile) bool { return entry.ID == id })
 	if index < 0 {
@@ -72,68 +41,12 @@ func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
 	return state.database.profiles[index], true
 }
 
-func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {
-	var saved []savedDatabaseProfile
-	for _, entry := range state.database.profiles {
-		saved = append(saved, savedDatabaseProfile{
-			ID: entry.ID, Name: entry.Name, Kind: string(entry.Kind), Address: entry.Address,
-			Database: entry.Database, Username: entry.Username, CredentialID: entry.CredentialID,
-			HostID: entry.HostID, TLS: entry.TLS, ServerName: entry.ServerName,
-			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
-		})
-	}
-	return saved
-}
-
-func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
-	var profiles []databaseProfile
-	for _, entry := range saved {
-		kind := dbclient.Kind(strings.ToLower(strings.TrimSpace(entry.Kind)))
-		name := cleanSnippetText(entry.Name, maxDatabaseNameLength)
-		address := strings.TrimSpace(entry.Address)
-		if entry.ID == "" || !validCatalogID(entry.ID) || name == "" || len(profiles) >= maxDatabaseProfiles ||
-			(kind != dbclient.MySQL && kind != dbclient.Redis) || !validDatabaseAddress(address) ||
-			len(entry.Username) > 255 || len(entry.ServerName) > 253 ||
-			slices.ContainsFunc(profiles, func(have databaseProfile) bool { return have.ID == entry.ID }) {
-			continue
-		}
-		if kind == dbclient.Redis && entry.Database != "" {
-			number, err := strconv.Atoi(entry.Database)
-			if err != nil || number < 0 {
-				continue
-			}
-		}
-		profiles = append(profiles, databaseProfile{
-			ID: entry.ID, Name: name, Kind: kind, Address: address, Database: strings.TrimSpace(entry.Database),
-			Username: strings.TrimSpace(entry.Username), CredentialID: entry.CredentialID, HostID: entry.HostID,
-			TLS: entry.TLS, ServerName: strings.TrimSpace(entry.ServerName),
-			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
-		})
-	}
-	return profiles
-}
-
 func validDatabaseAddress(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	return err == nil && host != "" && port != "" && func() bool {
 		number, err := strconv.Atoi(port)
 		return err == nil && number > 0 && number <= 65535
 	}()
-}
-
-func (state *State) restoreDatabaseProfiles(saved savedState) {
-	profiles := decodeDatabaseProfiles(saved.DatabaseProfiles)
-	for index := len(state.database.windows) - 1; index >= 0; index-- {
-		window := state.database.windows[index]
-		previous, hadPrevious := state.databaseProfileByID(window.profile.ID)
-		currentIndex := slices.IndexFunc(profiles, func(entry databaseProfile) bool { return entry.ID == window.profile.ID })
-		if !hadPrevious || currentIndex < 0 || previous != profiles[currentIndex] {
-			window.close()
-		}
-	}
-	state.database.profiles = profiles
-	state.restoreDatabaseColumnViews(saved.DatabaseColumnViews)
-	state.database.library.selected = ""
 }
 
 var databaseHits = tree.Feature("databases")

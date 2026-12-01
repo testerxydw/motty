@@ -1,0 +1,294 @@
+package workbench
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"motty/internal/dbclient"
+)
+
+const kindDatabaseProfile = "database-profile"
+
+type savedDatabaseProfile struct {
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Kind                 string `json:"kind"`
+	Address              string `json:"address"`
+	Database             string `json:"database,omitempty"`
+	Username             string `json:"username,omitempty"`
+	CredentialID         string `json:"credential_id,omitempty"`
+	HostID               string `json:"host_id,omitempty"`
+	TLS                  bool   `json:"tls,omitempty"`
+	ServerName           string `json:"server_name,omitempty"`
+	ReadOnly             bool   `json:"read_only,omitempty"`
+	ProductionProtection bool   `json:"production_protection,omitempty"`
+}
+
+type savedDatabaseHistoryEntry = databaseHistoryEntry
+
+type savedDatabaseFavorite = databaseFavorite
+
+type savedDatabaseQueryFolder = databaseQueryFolder
+
+type savedDatabaseColumn struct {
+	Name   string `json:"name"`
+	Width  int    `json:"width,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
+	Frozen bool   `json:"frozen,omitempty"`
+}
+
+type savedDatabaseColumnView struct {
+	ProfileID    string                `json:"profile_id"`
+	Database     string                `json:"database"`
+	Table        string                `json:"table"`
+	Columns      []savedDatabaseColumn `json:"columns"`
+	NumberFormat string                `json:"number_format,omitempty"`
+	DateFormat   string                `json:"date_format,omitempty"`
+	UpdatedAt    int64                 `json:"updated_at"`
+}
+
+func databaseProfileRecordKey(fields map[string]json.RawMessage) string {
+	return fieldText(fields, "id")
+}
+
+func databaseSecretName(id string) string { return "database:" + id + ":password" }
+
+func freshDatabaseProfileID(taken func(string) bool) string {
+	for {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			panic("workbench: no randomness for a database profile id: " + err.Error())
+		}
+		if id := "database_" + hex.EncodeToString(random[:]); !taken(id) {
+			return id
+		}
+	}
+}
+
+func (state *State) snapshotDatabase(saved *savedState) {
+	saved.DatabaseProfiles = state.savedDatabaseProfiles()
+	saved.DatabaseHistory = append([]savedDatabaseHistoryEntry(nil), state.database.history...)
+	saved.DatabaseFavorites = append([]savedDatabaseFavorite(nil), state.database.favorites...)
+	saved.DatabaseFolders = append([]savedDatabaseQueryFolder(nil), state.database.folders...)
+	saved.DatabaseColumnViews = cloneSavedDatabaseColumnViews(state.database.columnViews)
+}
+
+func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {
+	var saved []savedDatabaseProfile
+	for _, entry := range state.database.profiles {
+		saved = append(saved, savedDatabaseProfile{
+			ID: entry.ID, Name: entry.Name, Kind: string(entry.Kind), Address: entry.Address,
+			Database: entry.Database, Username: entry.Username, CredentialID: entry.CredentialID,
+			HostID: entry.HostID, TLS: entry.TLS, ServerName: entry.ServerName,
+			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
+		})
+	}
+	return saved
+}
+
+func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
+	var profiles []databaseProfile
+	for _, entry := range saved {
+		kind := dbclient.Kind(strings.ToLower(strings.TrimSpace(entry.Kind)))
+		name := cleanSnippetText(entry.Name, maxDatabaseNameLength)
+		address := strings.TrimSpace(entry.Address)
+		if entry.ID == "" || !validCatalogID(entry.ID) || name == "" || len(profiles) >= maxDatabaseProfiles ||
+			(kind != dbclient.MySQL && kind != dbclient.Redis) || !validDatabaseAddress(address) ||
+			len(entry.Username) > 255 || len(entry.ServerName) > 253 ||
+			slices.ContainsFunc(profiles, func(have databaseProfile) bool { return have.ID == entry.ID }) {
+			continue
+		}
+		if kind == dbclient.Redis && entry.Database != "" {
+			number, err := strconv.Atoi(entry.Database)
+			if err != nil || number < 0 {
+				continue
+			}
+		}
+		profiles = append(profiles, databaseProfile{
+			ID: entry.ID, Name: name, Kind: kind, Address: address, Database: strings.TrimSpace(entry.Database),
+			Username: strings.TrimSpace(entry.Username), CredentialID: entry.CredentialID, HostID: entry.HostID,
+			TLS: entry.TLS, ServerName: strings.TrimSpace(entry.ServerName),
+			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
+		})
+	}
+	return profiles
+}
+
+func (state *State) restoreDatabaseProfiles(saved savedState) {
+	profiles := decodeDatabaseProfiles(saved.DatabaseProfiles)
+	for index := len(state.database.windows) - 1; index >= 0; index-- {
+		window := state.database.windows[index]
+		previous, hadPrevious := state.databaseProfileByID(window.profile.ID)
+		currentIndex := slices.IndexFunc(profiles, func(entry databaseProfile) bool { return entry.ID == window.profile.ID })
+		if !hadPrevious || currentIndex < 0 || previous != profiles[currentIndex] {
+			window.close()
+		}
+	}
+	state.database.profiles = profiles
+	state.restoreDatabaseColumnViews(saved.DatabaseColumnViews)
+	state.database.library.selected = ""
+}
+
+func databaseHistoryID(profileID string, kind dbclient.Kind, statement string) string {
+	sum := sha256.Sum256([]byte(profileID + "\x00" + string(kind) + "\x00" + statement))
+	return "database_history_" + hex.EncodeToString(sum[:12])
+}
+
+func databaseFavoriteID(profileID string, kind dbclient.Kind, statement string) string {
+	sum := sha256.Sum256([]byte(profileID + "\x00" + string(kind) + "\x00" + normalizeDatabaseHistoryStatement(statement)))
+	return "database_favorite_" + hex.EncodeToString(sum[:12])
+}
+
+func freshDatabaseLibraryID(prefix string, taken func(string) bool) string {
+	for {
+		var random [8]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			panic("workbench: no randomness for a database library id: " + err.Error())
+		}
+		if id := prefix + hex.EncodeToString(random[:]); !taken(id) {
+			return id
+		}
+	}
+}
+
+func (state *State) restoreDatabaseLibraryState(saved savedState) {
+	state.restoreDatabaseLibrary(saved.DatabaseHistory, saved.DatabaseFavorites, saved.DatabaseFolders)
+}
+
+func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, favorites []savedDatabaseFavorite, folders []savedDatabaseQueryFolder) {
+	state.database.history = state.database.history[:0]
+	seenHistory := make(map[string]bool)
+	for _, entry := range history {
+		value := databaseHistoryEntry(entry)
+		statement := normalizeDatabaseHistoryStatement(cleanDatabaseStatement(value.Statement))
+		kind := dbclient.Kind(value.Kind)
+		if value.ProfileID == "" || statement == "" || value.At.IsZero() || kind != dbclient.MySQL && kind != dbclient.Redis || seenHistory[value.ID] {
+			continue
+		}
+		value.ID = databaseHistoryID(value.ProfileID, kind, statement)
+		if seenHistory[value.ID] {
+			continue
+		}
+		value.Kind, value.Statement = string(kind), statement
+		seenHistory[value.ID] = true
+		state.database.history = append(state.database.history, value)
+		if len(state.database.history) == databaseHistoryLimit {
+			break
+		}
+	}
+	state.database.folders = state.database.folders[:0]
+	seenFolders := make(map[string]bool)
+	for _, entry := range folders {
+		value := databaseQueryFolder(entry)
+		kind := dbclient.Kind(value.Kind)
+		name := cleanDatabaseLibraryName(value.Name)
+		if !validCatalogID(value.ID) || value.ProfileID == "" || name == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFolders[value.ID] {
+			continue
+		}
+		if slices.ContainsFunc(state.database.folders, func(have databaseQueryFolder) bool {
+			return have.ProfileID == value.ProfileID && have.Kind == value.Kind && strings.EqualFold(have.Name, name)
+		}) {
+			continue
+		}
+		value.Kind, value.Name = string(kind), name
+		seenFolders[value.ID] = true
+		state.database.folders = append(state.database.folders, value)
+		if len(state.database.folders) == databaseFolderLimit {
+			break
+		}
+	}
+	state.database.favorites = state.database.favorites[:0]
+	seenFavorites := make(map[string]bool)
+	for _, entry := range favorites {
+		value := databaseFavorite(entry)
+		name := cleanDatabaseLibraryName(value.Name)
+		kind := dbclient.Kind(value.Kind)
+		if value.ProfileID == "" || name == "" || strings.TrimSpace(value.Statement) == "" || len(value.Statement) > databaseStatementMaxBytes || kind != dbclient.MySQL && kind != dbclient.Redis {
+			continue
+		}
+		if value.ID == "" || !validCatalogID(value.ID) {
+			value.ID = freshDatabaseLibraryID("database_favorite_", state.databaseLibraryIDTaken)
+		}
+		if seenFavorites[value.ID] || slices.ContainsFunc(state.database.folders, func(folder databaseQueryFolder) bool { return folder.ID == value.ID }) {
+			continue
+		}
+		if _, ok := state.databaseFolderByID(value.FolderID); !ok {
+			value.FolderID = ""
+		}
+		value.Kind, value.Name = string(kind), name
+		seenFavorites[value.ID] = true
+		state.database.favorites = append(state.database.favorites, value)
+		if len(state.database.favorites) == databaseFavoriteLimit {
+			break
+		}
+	}
+	state.trimDatabaseLibrary()
+	for _, window := range state.database.windows {
+		window.syncDatabaseLibraryChoices()
+	}
+}
+
+func savedDatabaseColumnViewKey(entry savedDatabaseColumnView) databaseColumnViewKey {
+	return databaseColumnViewKey{profileID: entry.ProfileID, database: entry.Database, table: entry.Table}
+}
+
+func databaseColumnViewToSaved(entry databaseColumnViewKey, view databaseColumnView, updatedAt int64) savedDatabaseColumnView {
+	saved := savedDatabaseColumnView{
+		ProfileID: entry.profileID, Database: entry.database, Table: entry.table,
+		NumberFormat: view.numberFormat, DateFormat: view.dateFormat, UpdatedAt: updatedAt,
+		Columns: make([]savedDatabaseColumn, len(view.columns)),
+	}
+	for index, column := range view.columns {
+		saved.Columns[index] = savedDatabaseColumn{Name: column.name, Width: column.width, Hidden: column.hidden, Frozen: column.frozen}
+	}
+	return saved
+}
+
+func databaseColumnViewFromSaved(saved savedDatabaseColumnView) databaseColumnView {
+	view := databaseColumnView{
+		columns:      make([]databaseViewColumn, len(saved.Columns)),
+		numberFormat: saved.NumberFormat, dateFormat: saved.DateFormat,
+	}
+	for index, column := range saved.Columns {
+		view.columns[index] = databaseViewColumn{name: column.Name, width: column.Width, hidden: column.Hidden, frozen: column.Frozen}
+	}
+	return view
+}
+
+func (state *State) restoreDatabaseColumnViews(saved []savedDatabaseColumnView) {
+	state.database.columnViews = nil
+	seen := make(map[databaseColumnViewKey]bool)
+	for _, entry := range saved {
+		key := savedDatabaseColumnViewKey(entry)
+		profile, ok := state.databaseProfileByID(entry.ProfileID)
+		if !ok || profile.Kind != dbclient.MySQL || seen[key] || entry.Database == "" || entry.Table == "" ||
+			entry.UpdatedAt <= 0 || len([]byte(entry.Database)) > databaseMaxColumnNameBytes ||
+			len([]byte(entry.Table)) > databaseMaxColumnNameBytes || !utf8.ValidString(entry.Database) ||
+			!utf8.ValidString(entry.Table) || databaseValidateColumnView(databaseColumnViewFromSaved(entry)) != nil {
+			continue
+		}
+		view := databaseColumnViewFromSaved(entry)
+		view.numberFormat, _ = databaseValidateNumberFormat(view.numberFormat)
+		view.dateFormat, _ = databaseValidateDateFormat(view.dateFormat)
+		entry = databaseColumnViewToSaved(key, view, entry.UpdatedAt)
+		state.database.columnViews = append(state.database.columnViews, entry)
+		seen[key] = true
+	}
+	for _, profile := range state.database.profiles {
+		state.trimDatabaseColumnViews(profile.ID)
+	}
+}
+
+func cloneSavedDatabaseColumnViews(views []savedDatabaseColumnView) []savedDatabaseColumnView {
+	cloned := slices.Clone(views)
+	for index := range cloned {
+		cloned[index].Columns = slices.Clone(cloned[index].Columns)
+	}
+	return cloned
+}

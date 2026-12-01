@@ -123,7 +123,6 @@ type Messages struct {
 	// Navigation.
 	NavHosts                  string
 	NavWorkspaces             string
-	NavDatabases              string
 	NavKeychain               string
 	NavProxies                string
 	NavSnippets               string
@@ -672,7 +671,6 @@ type Messages struct {
 	HostDeleteBlockedProxyFmt            string
 	HostDeleteBlockedForwardFmt          string
 	HostDeleteBlockedSessionFmt          string
-	HostDeleteBlockedDatabaseFmt         string
 	HostDeletedFmt                       string
 	HostUpdated                          string
 	HostCopied                           string
