@@ -122,7 +122,10 @@ func normalizeDatabaseDraft(draft *databaseProfileDraft, m i18n.DatabaseMessages
 	if len(profile.Database) > 255 || len(profile.ServerName) > 253 {
 		return m.ErrorDatabase
 	}
-	if profile.Kind == dbclient.Redis && profile.Database != "" {
+	// The capability carries the kind a new bookmark is being created as; the
+	// profile's own Kind is only assigned below, so reading it here would skip
+	// the Redis index check for every draft the dialog builds.
+	if draft.Capability.Kind == dbclient.Redis && profile.Database != "" {
 		number, err := strconv.Atoi(profile.Database)
 		if err != nil || number < 0 {
 			return m.ErrorRedisDatabase
