@@ -66,6 +66,15 @@ func (form *databaseProfileForm) fingerprint() string {
 	}, "\x00")
 }
 
+// requestDatabaseFormRepaint asks for the frame a test state change needs. A
+// click that runs through c.After repaints by itself; the key and shortcut
+// paths do not, and a form that never repaints reads as a dead button.
+func (state *State) requestDatabaseFormRepaint() {
+	if invalidate := state.options.Invalidate; invalidate != nil {
+		invalidate()
+	}
+}
+
 func (state *State) cancelDatabaseTest() {
 	form := &state.database.form
 	if form.testSession == nil {
@@ -80,6 +89,7 @@ func (state *State) cancelDatabaseTest() {
 		Serial:   form.testSerial,
 		Revision: form.Revision,
 	}
+	state.requestDatabaseFormRepaint()
 }
 
 func (state *State) startDatabaseTest() {
@@ -87,9 +97,10 @@ func (state *State) startDatabaseTest() {
 	if form.testing {
 		return
 	}
-	draft, problem := state.databaseDraftFromForm()
+	draft, problem := state.databaseDraftFromForm(false)
 	if problem != "" {
 		form.dialogError = problem
+		state.requestDatabaseFormRepaint()
 		return
 	}
 	form.dialogError = ""
@@ -111,6 +122,7 @@ func (state *State) startDatabaseTest() {
 			Serial:   form.testSerial,
 			Revision: form.Revision,
 		}
+		state.requestDatabaseFormRepaint()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), databaseTestTimeout)
@@ -129,6 +141,7 @@ func (state *State) startDatabaseTest() {
 	started := make(chan struct{})
 	go state.runDatabaseTest(session, config, started)
 	<-started
+	state.requestDatabaseFormRepaint()
 }
 
 func (state *State) databaseTestConfig(draft databaseProfileDraft) (dbclient.Config, Connection, string) {

@@ -143,6 +143,17 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 		Scope: dialogScope, CloseID: hitDatabaseClose, InitialFocusID: hitDatabaseName,
 	})
 	dialog.Body(func() {
+		// What a test found, and why a save was refused, sit above the scrolling
+		// fields: this form is taller than its body, so a message at the end of
+		// the column would open below the fold and a click would report nothing.
+		if form.testing || form.testResult.Status != databaseTestNone || form.dialogError != "" {
+			ui.Column(c).FillWidth().Gap(2).PadSides(2, 4, 6, 4).Children(func() {
+				state.databaseTestResultLine(c)
+				if form.dialogError != "" {
+					state.problemLineC(c, form.dialogError)
+				}
+			})
+		}
 		scroll := ui.Scroll(c).Fill()
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().PadSides(2, 4, 0, 4).Gap(4).Children(func() {
@@ -169,12 +180,12 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 				})
 				state.databaseProfileAddressRow(c)
 				state.databaseProfileField(c, hitDatabaseUsername, &form.usernameField, m.Username, m.UsernamePlaceholder, false, true)
-				passwordPlaceholder := m.PasswordKeep
-				if form.editing == "" {
-					passwordPlaceholder = ""
+				passwordPlaceholder := ""
+				if form.editing != "" && form.passwordSaved {
+					passwordPlaceholder = m.PasswordKeep
 				}
 				state.databaseProfileField(c, hitDatabasePassword, &form.passwordField, m.Password, passwordPlaceholder, true, form.credentialChoice == "")
-				if form.editing != "" {
+				if form.editing != "" && form.passwordSaved {
 					if ui.Button(c, m.RemoveSavedPassword).Secondary().Small().Hit(hitDatabaseRemovePassword, m.RemoveSavedPassword).Clicked() {
 						c.After(func() { state.clickDatabaseLibrary(hitDatabaseRemovePassword) })
 					}
@@ -220,10 +231,6 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 				if form.dialogWarning != "" {
 					ui.Wrap(c, form.dialogWarning).FontSize(metrics.FontSizeS).LineHeight(18).Color(state.pal.warning)
 				}
-				state.databaseTestResultLine(c)
-				if form.dialogError != "" {
-					state.problemLineC(c, form.dialogError)
-				}
 			})
 		})
 	})
@@ -235,16 +242,11 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 		if form.testing {
 			testLabel = m.TestCancel
 		}
-		if dialogButton(c, testLabel, components.ButtonSecondary, form.saving).
-			Hit(hitDatabaseTestConnection, testLabel).Clicked() {
-			c.After(func() {
-				if form.testing {
-					state.cancelDatabaseTest()
-					return
-				}
-				state.clickDatabaseLibrary(hitDatabaseTestConnection)
-			})
-		}
+		// The hit alone dispatches this one, as the host form's test button does:
+		// it is a toggle, so the second delivery of the same click that a
+		// Clicked/c.After pair adds would cancel the test it just started.
+		_ = dialogButton(c, testLabel, components.ButtonSecondary, form.saving).
+			Hit(hitDatabaseTestConnection, testLabel)
 		if dialogButton(c, m.SaveBookmark, components.ButtonDefault, form.testing || form.saving).
 			Hit(hitDatabaseSubmit, m.SaveBookmark).Clicked() {
 			c.After(func() { state.clickDatabaseLibrary(hitDatabaseSubmit) })

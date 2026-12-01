@@ -67,6 +67,7 @@ type databaseProfileForm struct {
 	productionProtection           bool
 	passwordShown                  bool
 	removePassword                 bool
+	passwordSaved                  bool
 	openAfterSave                  bool
 	saving                         bool
 	testing                        bool
@@ -144,6 +145,7 @@ func (state *State) openDatabaseProfileDialog(id string) {
 		form.serverName.Insert(profile.ServerName)
 		form.hostChoice = profile.HostID
 		form.credentialChoice = state.databaseCredentialChoice(profile.CredentialID)
+		form.passwordSaved = state.databaseHasSavedPassword(profile)
 		if tabs := state.databaseOpenTabCountForProfile(id); tabs > 0 {
 			form.dialogWarning = fmt.Sprintf(m.EditClosesTabsFmt, tabs)
 		}
@@ -246,7 +248,10 @@ func (state *State) databaseCredentialID(choice string) string {
 	return state.databaseCredentialChoice(choice)
 }
 
-func (state *State) databaseDraftFromForm() (databaseProfileDraft, string) {
+// databaseDraftFromForm reads the dialog into a draft. requireName separates
+// saving, where a bookmark needs a name, from testing a connection, where the
+// name is a save-time field and an empty one must not refuse the test.
+func (state *State) databaseDraftFromForm(requireName bool) (databaseProfileDraft, string) {
 	form, m := &state.database.form, state.messages.Database
 	draft := databaseDefaultDraft(form.kind)
 	draft.ProfileID = form.editing
@@ -281,7 +286,7 @@ func (state *State) databaseDraftFromForm() (databaseProfileDraft, string) {
 	draft.PasswordTouched = draft.Password != ""
 	draft.RemovePassword = form.removePassword
 	draft.OpenAfterSave = form.openAfterSave
-	if draft.Profile.Name == "" {
+	if requireName && draft.Profile.Name == "" {
 		return draft, m.ErrorName
 	}
 	if problem := normalizeDatabaseDraft(&draft, m); problem != "" {
@@ -295,9 +300,10 @@ func (state *State) submitDatabaseProfile() {
 	if form.saving || form.testing {
 		return
 	}
-	draft, problem := state.databaseDraftFromForm()
+	draft, problem := state.databaseDraftFromForm(true)
 	if problem != "" {
 		form.dialogError = problem
+		state.requestDatabaseFormRepaint()
 		return
 	}
 	if draft.Profile.ID == "" {
@@ -364,10 +370,16 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		case hitDatabaseSubmit:
 			state.submitDatabaseProfile()
 		case hitDatabaseTestConnection:
-			state.startDatabaseTest()
+			if state.database.form.testing {
+				state.cancelDatabaseTest()
+			} else {
+				state.startDatabaseTest()
+			}
 		case hitDatabaseRemovePassword:
 			state.database.form.removePassword = true
+			state.database.form.passwordSaved = false
 			state.database.form.dialogError = ""
+			state.requestDatabaseFormRepaint()
 		case hitDatabaseCancel, hitDatabaseClose:
 			state.cancelDatabaseTest()
 			state.closeModal()
@@ -409,6 +421,21 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		return false
 	}
 	return true
+}
+
+// databaseHasSavedPassword reports whether the vault actually holds this
+// bookmark's own password. Only the names are read: the form asks whether a
+// secret exists, never what it is, so the keep-placeholder and the removal
+// button follow the store instead of the editing mode.
+func (state *State) databaseHasSavedPassword(profile databaseProfile) bool {
+	if profile.ID == "" || profile.CredentialID != "" || state.secrets.vault == nil {
+		return false
+	}
+	names, err := state.secrets.vault.Names()
+	if err != nil {
+		return false
+	}
+	return slices.Contains(names, databaseSecretName(profile.ID))
 }
 
 func (state *State) databasePassword(profile databaseProfile) (string, error) {
