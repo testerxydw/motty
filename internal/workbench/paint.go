@@ -909,7 +909,6 @@ func (state *State) declareProbeBar(c ui.C) {
 // window. With probe set only the places are declared, for windowBarGeometry.
 func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop bool, geometry barGeometry, scroll float32) {
 	m, pal, chrome := state.messages, state.pal, &state.chrome
-	leading, _ := state.windowTitlebarInsets()
 	visibleFileTabs := state.fileTabCount()
 	settingsPlace := state.settingsTabPlace()
 	settingsDeclared := false
