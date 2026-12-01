@@ -30,18 +30,27 @@ func (w *databaseWindow) declareWindow(c ui.C) {
 	w.declareBrowserWindow(c)
 }
 
-func (w *databaseWindow) declareToolbar(c ui.C) {
+// connectionStatus names what the window's connection is doing. The probe's
+// outcome decides it: a failed attempt installs no client, and an error is
+// reported as such even if a client is still winding down, so the label can
+// never claim a connection the window does not have.
+func (w *databaseWindow) connectionStatus() (string, gfx.Color) {
 	m, pal := w.owner.messages.Database, w.owner.pal
+	switch {
+	case w.connecting || w.clientStarting:
+		return m.Connecting, pal.accent
+	case w.connectError != "":
+		return m.ConnectFailed, pal.danger
+	case w.client != nil:
+		return m.Connected, pal.success
+	}
+	return m.Disconnected, pal.muted
+}
+
+func (w *databaseWindow) declareToolbar(c ui.C) {
+	m := w.owner.messages.Database
 	ui.Row(c).Height(38).Shrink(0).Gap(8).Items(ui.Center).MarginSides(0, 0, 0, 12).Children(func() {
-		status, tint := m.Disconnected, pal.muted
-		switch {
-		case w.connecting:
-			status, tint = m.Connecting, pal.accent
-		case w.client != nil:
-			status, tint = m.Connected, pal.success
-		case w.connectError != "":
-			status, tint = m.ConnectFailed, pal.danger
-		}
+		status, tint := w.connectionStatus()
 		ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
 		if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowReconnect) })

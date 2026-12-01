@@ -616,6 +616,10 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 			w.clientStarting, w.connecting = false, false
 			w.client, w.connectError = client, ""
 			if err != nil {
+				// A failed attempt installs no client: every status surface reads an
+				// installed client as a live connection, so a client returned beside
+				// an error is closed and dropped instead of left behind.
+				w.client = nil
 				w.connectError = w.databaseErrorText(err)
 				if client != nil {
 					_ = client.Close()

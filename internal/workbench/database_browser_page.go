@@ -135,17 +135,9 @@ func (w *databaseWindow) declareBrowserSidebar(c ui.C) {
 }
 
 func (w *databaseWindow) declareBrowserToolbar(c ui.C) {
-	m, pal := w.owner.messages.Database, w.owner.pal
+	m := w.owner.messages.Database
 	ui.Row(c).Height(42).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 6, 6, 16).Children(func() {
-		status, tint := m.Disconnected, pal.muted
-		switch {
-		case w.connecting:
-			status, tint = m.Connecting, pal.accent
-		case w.client != nil:
-			status, tint = m.Connected, pal.success
-		case w.connectError != "":
-			status, tint = m.ConnectFailed, pal.danger
-		}
+		status, tint := w.connectionStatus()
 		ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
 		if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowReconnect) })

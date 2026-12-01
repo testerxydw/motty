@@ -18,12 +18,7 @@ func (w *databaseWindow) bindSessionSources() {
 func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	w.bindSessionSources()
-	status := m.Disconnected
-	if w.client != nil {
-		status = m.Connected
-	} else if w.connecting {
-		status = m.Connecting
-	}
+	status, _ := w.connectionStatus()
 	transport := m.Direct
 	if w.profile.HostID != "" {
 		transport = m.Credential
@@ -31,7 +26,7 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 	rows := [][2]string{
 		{m.Name, w.profile.Name}, {m.Kind, string(w.profile.Kind)}, {m.Address, w.profile.Address},
 		{m.Database, w.profile.Database}, {m.Username, w.profile.Username}, {m.Transport, transport},
-		{m.TLS, strconvBool(w.profile.TLS)}, {m.Connected, status},
+		{m.TLS, strconvBool(w.profile.TLS)}, {m.ConnectionState, status},
 		{m.ReadOnly, strconvBool(w.profile.ReadOnly)}, {m.ProductionProtection, strconvBool(w.profile.ProductionProtection)},
 	}
 	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(6).Children(func() {

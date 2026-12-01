@@ -58,6 +58,7 @@ type DatabaseMessages struct {
 	Query, QueryPlaceholder                         string
 	Run, CancelRun, Running                         string
 	Connected, Connecting, ConnectFailed            string
+	ConnectionState                                 string
 	QueryFailed                                     string
 	RowsFmt, AffectedFmt, ElapsedFmt                string
 	Truncated                                       string
@@ -238,8 +239,9 @@ var englishDatabase = DatabaseMessages{
 	Query: "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
 	Run: "Run", CancelRun: "Cancel", Running: "Running…",
 	Connected: "Connected", Connecting: "Connecting…", ConnectFailed: "Connection failed",
-	QueryFailed: "Query failed",
-	RowsFmt:     "%d rows", AffectedFmt: "%d affected", ElapsedFmt: "%s elapsed",
+	ConnectionState: "Connection",
+	QueryFailed:     "Query failed",
+	RowsFmt:         "%d rows", AffectedFmt: "%d affected", ElapsedFmt: "%s elapsed",
 	Truncated:                   "Results were truncated",
 	SessionResetAfterTruncation: "The MySQL connection was reset to stop reading the remaining result; any transaction or session state was discarded.",
 	DestructiveTitle:            "Run destructive query?", DestructiveMessage: "This query may modify or delete data. Run it anyway?",
@@ -399,8 +401,9 @@ var chineseDatabase = DatabaseMessages{
 	Query: "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
 	Run: "运行", CancelRun: "取消运行", Running: "正在运行…",
 	Connected: "已连接", Connecting: "正在连接…", ConnectFailed: "连接失败",
-	QueryFailed: "查询失败",
-	RowsFmt:     "%d 行", AffectedFmt: "影响 %d 行", ElapsedFmt: "耗时 %s",
+	ConnectionState: "连接状态",
+	QueryFailed:     "查询失败",
+	RowsFmt:         "%d 行", AffectedFmt: "影响 %d 行", ElapsedFmt: "耗时 %s",
 	Truncated:                   "结果已截断",
 	SessionResetAfterTruncation: "为停止读取剩余结果，MySQL 连接已重置；事务或会话状态已丢弃。",
 	DestructiveTitle:            "运行破坏性查询？", DestructiveMessage: "此查询可能会修改或删除数据。仍要运行吗？",
@@ -560,8 +563,9 @@ var traditionalDatabase = DatabaseMessages{
 	Query: "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",
 	Run: "執行", CancelRun: "取消執行", Running: "正在執行…",
 	Connected: "已連線", Connecting: "正在連線…", ConnectFailed: "連線失敗",
-	QueryFailed: "查詢失敗",
-	RowsFmt:     "%d 行", AffectedFmt: "影響 %d 行", ElapsedFmt: "耗時 %s",
+	ConnectionState: "連線狀態",
+	QueryFailed:     "查詢失敗",
+	RowsFmt:         "%d 行", AffectedFmt: "影響 %d 行", ElapsedFmt: "耗時 %s",
 	Truncated:                   "結果已截斷",
 	SessionResetAfterTruncation: "為停止讀取其餘結果，MySQL 連線已重設；交易或工作階段狀態已捨棄。",
 	DestructiveTitle:            "執行破壞性查詢？", DestructiveMessage: "此查詢可能會修改或刪除資料。仍要執行嗎？",
