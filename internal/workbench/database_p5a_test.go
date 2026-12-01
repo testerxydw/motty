@@ -674,6 +674,11 @@ func TestDatabaseEditSaveKeepsIdentityAndClosesItsTabs(t *testing.T) {
 // cancels a test: the button never reads "取消测试", no connection is dialled and
 // the result line keeps saying the test was canceled, which is what the deb
 // acceptance run observed as a dead button.
+//
+// The gate below holds connectDatabaseClient, not startDatabaseTest: the start
+// path waits for a "started" signal that runDatabaseTest closes before it
+// dials. Keep that order — signalling after the dial would deadlock this test
+// instead of failing it.
 func TestDatabaseTestButtonDispatchesOncePerClick(t *testing.T) {
 	options := testOptions(t)
 	repaints := 0
