@@ -291,7 +291,9 @@ type savedState struct {
 	CommandsRows int `json:"commands_rows,omitempty"`
 
 	// DatabaseProfiles are shared connection definitions. Their passwords stay
-	// in the vault, under the profile id rather than in these records.
+	// in the vault, under the profile id rather than in these records. The
+	// profile record schema (host, port, jump host and organization arrays)
+	// lives in database_persist.go and is guarded by config epoch 31.
 	DatabaseProfiles    []savedDatabaseProfile      `json:"database_profiles,omitempty"`
 	DatabaseHistory     []savedDatabaseHistoryEntry `json:"database_history,omitempty"`
 	DatabaseFavorites   []savedDatabaseFavorite     `json:"database_favorites,omitempty"`

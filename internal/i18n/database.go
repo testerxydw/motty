@@ -13,10 +13,22 @@ type DatabaseMessages struct {
 	Direct, ProfilePassword                                string
 	Kind, Name, NamePlaceholder                            string
 	Address, AddressPlaceholder                            string
+	HostAddress, HostAddressPlaceholder                    string
+	Port, PortPlaceholder                                  string
 	Database, DatabasePlaceholder                          string
 	Username, UsernamePlaceholder                          string
 	Password, PasswordKeep                                 string
 	Credential, Transport                                  string
+	RemoveSavedPassword, OpenAfterSave, SaveBookmark       string
+	TypePlannedFmt, CustomPortKeptFmt                      string
+	ReadOnlyWarning, TLSWarning                            string
+	ErrorPort, ErrorHost, ErrorKindPlanned                 string
+	ErrorSaveFmt, EditClosesTabsFmt                        string
+	TestConnection, Testing, TestCancel                    string
+	TestSuccessFmt, TestCanceled, TestTimeout, TestStale   string
+	TestErrorNetwork, TestErrorAuth, TestErrorDatabase     string
+	TestErrorTLS, TestErrorSSH, TestErrorProtocol          string
+	TestErrorPermission, TestErrorUnknown                  string
 	TLS, ServerName                                        string
 	ServerNamePlaceholder                                  string
 	ReadOnly, ProductionProtection                         string
@@ -174,11 +186,31 @@ var englishDatabase = DatabaseMessages{
 	Direct: "Direct", ProfilePassword: "Profile password",
 	Kind: "Database type", Name: "Name", NamePlaceholder: "e.g. Production database",
 	Address: "Address (host:port)", AddressPlaceholder: "127.0.0.1:3306",
+	HostAddress: "Host address", HostAddressPlaceholder: "127.0.0.1 or ::1",
+	Port: "Port", PortPlaceholder: "3306",
 	Database: "Database", DatabasePlaceholder: "Database name or Redis index (0–15)",
 	Username: "Username", UsernamePlaceholder: "e.g. root",
-	Password: "Password", PasswordKeep: "Leave empty to keep the saved password",
+	Password: "Password", PasswordKeep: "Saved; leave empty to keep it",
 	Credential: "Identity", Transport: "Transport",
-	TLS: "Use TLS", ServerName: "TLS server name",
+	RemoveSavedPassword: "Remove saved password", OpenAfterSave: "Open connection after saving", SaveBookmark: "Save connection",
+	TypePlannedFmt: "Planned types: %s", CustomPortKeptFmt: "Kept the custom port %s.",
+	ReadOnlyWarning: "Read-only does not replace database permissions. It applies to this connection's interface and execution gate.",
+	TLSWarning:      "TLS server name and certificate options apply only when TLS is on.",
+	ErrorPort:       "Enter a port from 1 to 65535.", ErrorHost: "Enter a valid IPv4, IPv6 or host name.",
+	ErrorKindPlanned:  "%s is planned and cannot be saved or connected yet.",
+	ErrorSaveFmt:      "Could not save the connection: %s",
+	EditClosesTabsFmt: "Saving closes %d open tab(s) for this connection. Reopen it explicitly if needed.",
+	TestConnection:    "Test connection", Testing: "Testing…", TestCancel: "Cancel test",
+	TestSuccessFmt: "%s reachable · %d ms", TestCanceled: "Test canceled", TestTimeout: "Test timed out after 5 seconds", TestStale: "Configuration changed; test again.",
+	TestErrorNetwork:    "Network error: check the host, port and reachability.",
+	TestErrorAuth:       "Authentication failed: check the user and password.",
+	TestErrorDatabase:   "The database or logical index is not available.",
+	TestErrorTLS:        "TLS or certificate verification failed.",
+	TestErrorSSH:        "The SSH jump host could not be used.",
+	TestErrorProtocol:   "The server protocol did not match the selected type.",
+	TestErrorPermission: "The account lacks permission for this check.",
+	TestErrorUnknown:    "The connection could not be verified.",
+	TLS:                 "Use TLS", ServerName: "TLS server name",
 	ServerNamePlaceholder: "Optional; defaults to the address host",
 	ReadOnly:              "Read-only", ProductionProtection: "Production protection",
 	UnlockWrites: "Unlock writes", LockWrites: "Lock writes", UnlockWriteTitle: "Temporarily unlock writes?",
@@ -315,11 +347,31 @@ var chineseDatabase = DatabaseMessages{
 	Direct: "直连", ProfilePassword: "连接密码",
 	Kind: "数据库类型", Name: "名称", NamePlaceholder: "例如：生产数据库",
 	Address: "地址（主机：端口）", AddressPlaceholder: "127.0.0.1:3306",
+	HostAddress: "主机地址", HostAddressPlaceholder: "127.0.0.1 或 ::1",
+	Port: "端口", PortPlaceholder: "3306",
 	Database: "数据库", DatabasePlaceholder: "数据库名称或 Redis 编号（0–15）",
 	Username: "用户名", UsernamePlaceholder: "例如：root",
-	Password: "密码", PasswordKeep: "留空则保留已保存的密码",
+	Password: "密码", PasswordKeep: "已保存，留空不修改",
 	Credential: "身份", Transport: "传输方式",
-	TLS: "使用 TLS", ServerName: "TLS 服务器名称",
+	RemoveSavedPassword: "移除已保存密码", OpenAfterSave: "保存后打开连接", SaveBookmark: "保存连接",
+	TypePlannedFmt: "规划中的类型：%s", CustomPortKeptFmt: "已保留自定义端口 %s。",
+	ReadOnlyWarning: "只读模式不能替代数据库权限设置，仅对此连接的界面与执行门禁生效。",
+	TLSWarning:      "仅在开启 TLS 时才会使用 TLS 服务器名称与证书选项。",
+	ErrorPort:       "请输入 1 到 65535 之间的端口。", ErrorHost: "请输入有效的 IPv4、IPv6 或主机名。",
+	ErrorKindPlanned:  "%s 尚在规划中，暂不能保存或连接。",
+	ErrorSaveFmt:      "保存连接失败：%s",
+	EditClosesTabsFmt: "保存后将关闭此连接的 %d 个标签页，需要时请显式重新打开。",
+	TestConnection:    "测试连接", Testing: "正在测试…", TestCancel: "取消测试",
+	TestSuccessFmt: "%s 可连接 · %d 毫秒", TestCanceled: "测试已取消", TestTimeout: "测试超过 5 秒，已超时", TestStale: "配置已更改，请重新测试。",
+	TestErrorNetwork:    "网络错误：请检查主机、端口与可达性。",
+	TestErrorAuth:       "认证失败：请检查用户名与密码。",
+	TestErrorDatabase:   "数据库或逻辑库编号不可用。",
+	TestErrorTLS:        "TLS 或证书校验失败。",
+	TestErrorSSH:        "无法使用所选 SSH 跳板机。",
+	TestErrorProtocol:   "服务端协议与所选类型不匹配。",
+	TestErrorPermission: "账号权限不足，无法完成检查。",
+	TestErrorUnknown:    "无法验证此连接。",
+	TLS:                 "使用 TLS", ServerName: "TLS 服务器名称",
 	ServerNamePlaceholder: "可选；默认使用地址中的主机名",
 	ReadOnly:              "只读", ProductionProtection: "生产保护",
 	UnlockWrites: "临时解锁写入", LockWrites: "重新锁定", UnlockWriteTitle: "临时解锁写入？",
@@ -456,11 +508,31 @@ var traditionalDatabase = DatabaseMessages{
 	Direct: "直接連線", ProfilePassword: "連線密碼",
 	Kind: "資料庫類型", Name: "名稱", NamePlaceholder: "例如：正式資料庫",
 	Address: "位址（主機：連接埠）", AddressPlaceholder: "127.0.0.1:3306",
+	HostAddress: "主機位址", HostAddressPlaceholder: "127.0.0.1 或 ::1",
+	Port: "連接埠", PortPlaceholder: "3306",
 	Database: "資料庫", DatabasePlaceholder: "資料庫名稱或 Redis 編號（0–15）",
 	Username: "使用者名稱", UsernamePlaceholder: "例如：root",
-	Password: "密碼", PasswordKeep: "留空則保留已儲存的密碼",
+	Password: "密碼", PasswordKeep: "已儲存，留空不修改",
 	Credential: "身分", Transport: "傳輸方式",
-	TLS: "使用 TLS", ServerName: "TLS 伺服器名稱",
+	RemoveSavedPassword: "移除已儲存的密碼", OpenAfterSave: "儲存後開啟連線", SaveBookmark: "儲存連線",
+	TypePlannedFmt: "規劃中的類型：%s", CustomPortKeptFmt: "已保留自訂連接埠 %s。",
+	ReadOnlyWarning: "唯讀模式不能取代資料庫權限設定，僅對此連線的介面與執行門禁生效。",
+	TLSWarning:      "僅在開啟 TLS 時才會使用 TLS 伺服器名稱與憑證選項。",
+	ErrorPort:       "請輸入 1 到 65535 之間的連接埠。", ErrorHost: "請輸入有效的 IPv4、IPv6 或主機名稱。",
+	ErrorKindPlanned:  "%s 仍在規劃中，暫無法儲存或連線。",
+	ErrorSaveFmt:      "儲存連線失敗：%s",
+	EditClosesTabsFmt: "儲存後將關閉此連線的 %d 個分頁，需要時請明確重新開啟。",
+	TestConnection:    "測試連線", Testing: "正在測試…", TestCancel: "取消測試",
+	TestSuccessFmt: "%s 可連線 · %d 毫秒", TestCanceled: "測試已取消", TestTimeout: "測試超過 5 秒，已逾時", TestStale: "設定已變更，請重新測試。",
+	TestErrorNetwork:    "網路錯誤：請檢查主機、連接埠與可達性。",
+	TestErrorAuth:       "驗證失敗：請檢查使用者名稱與密碼。",
+	TestErrorDatabase:   "資料庫或邏輯資料庫編號無法使用。",
+	TestErrorTLS:        "TLS 或憑證驗證失敗。",
+	TestErrorSSH:        "無法使用所選 SSH 跳板。",
+	TestErrorProtocol:   "服務端協定與所選類型不符。",
+	TestErrorPermission: "帳號權限不足，無法完成檢查。",
+	TestErrorUnknown:    "無法驗證此連線。",
+	TLS:                 "使用 TLS", ServerName: "TLS 伺服器名稱",
 	ServerNamePlaceholder: "選填；預設使用位址中的主機名稱",
 	ReadOnly:              "唯讀", ProductionProtection: "正式環境保護",
 	UnlockWrites: "暫時解鎖寫入", LockWrites: "重新鎖定", UnlockWriteTitle: "暫時解鎖寫入？",

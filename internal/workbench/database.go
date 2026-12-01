@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"fmt"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,14 +22,23 @@ type databaseProfile struct {
 	Name                 string
 	Kind                 dbclient.Kind
 	Address              string
+	Host                 string
+	Port                 uint16
 	Database             string
 	Username             string
 	CredentialID         string
 	HostID               string
+	JumpHostID           string
 	TLS                  bool
 	ServerName           string
 	ReadOnly             bool
 	ProductionProtection bool
+	Groups               []string
+	Tags                 []string
+	Color                string
+	IconStyle            string
+	Favorite             bool
+	LastOpenedAt         int64
 }
 
 func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
@@ -41,35 +49,6 @@ func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
 	return state.database.profiles[index], true
 }
 
-func validDatabaseAddress(address string) bool {
-	host, port, err := net.SplitHostPort(address)
-	return err == nil && host != "" && port != "" && func() bool {
-		number, err := strconv.Atoi(port)
-		return err == nil && number > 0 && number <= 65535
-	}()
-}
-
-var databaseHits = tree.Feature("databases")
-
-var (
-	hitDatabaseAdd          = tree.ID(databaseHits, "add")
-	hitDatabaseOpenList     = tree.Sub(databaseHits, tree.Name("open"))
-	hitDatabaseEditList     = tree.Sub(databaseHits, tree.Name("edit"))
-	hitDatabaseDeleteList   = tree.Sub(databaseHits, tree.Name("delete"))
-	hitDatabaseSubmit       = tree.ID(databaseHits, "submit")
-	hitDatabaseCancel       = tree.ID(databaseHits, "cancel")
-	hitDatabaseClose        = tree.ID(databaseHits, "close")
-	hitDatabaseName         = tree.ID(databaseHits, "name")
-	hitDatabaseAddress      = tree.ID(databaseHits, "address")
-	hitDatabaseNameField    = tree.ID(databaseHits, "database")
-	hitDatabaseUsername     = tree.ID(databaseHits, "username")
-	hitDatabasePassword     = tree.ID(databaseHits, "password")
-	hitDatabaseServerName   = tree.ID(databaseHits, "server-name")
-	hitDatabaseReadOnly     = tree.ID(databaseHits, "read-only")
-	hitDatabaseProduction   = tree.ID(databaseHits, "production-protection")
-	hitDatabaseDeleteAccept = tree.ID(databaseHits, "delete-accept")
-)
-
 type databaseLibraryUI struct {
 	selected string
 	search   text.Editor
@@ -78,7 +57,7 @@ type databaseLibraryUI struct {
 type databaseProfileForm struct {
 	open                           bool
 	editing                        string
-	name, address, database        text.Editor
+	name, address, port, database  text.Editor
 	username, password, serverName text.Editor
 	kind                           dbclient.Kind
 	kindChoice, hostChoice         string
@@ -87,20 +66,31 @@ type databaseProfileForm struct {
 	readOnly                       bool
 	productionProtection           bool
 	passwordShown                  bool
+	removePassword                 bool
+	openAfterSave                  bool
+	saving                         bool
+	testing                        bool
+	testSerial                     uint64
+	Revision                       uint64
+	testFingerprint                string
+	testResult                     databaseTestResult
+	testSession                    *databaseTestSession
 	dialogError                    string
+	dialogWarning                  string
 	nameField, addressField        ui.Field
-	databaseField, usernameField   ui.Field
-	passwordField, serverField     ui.Field
+	portField, databaseField       ui.Field
+	usernameField, passwordField   ui.Field
+	serverField                    ui.Field
 }
 
-// editorFor names the field the profile dialog has focused, so the window's
-// EditorFor only forwards the hit.
 func (form *databaseProfileForm) editorFor(hit gfx.ID) *text.Editor {
 	switch hit {
 	case hitDatabaseName:
 		return &form.name
 	case hitDatabaseAddress:
 		return &form.address
+	case hitDatabasePort:
+		return &form.port
 	case hitDatabaseNameField:
 		return &form.database
 	case hitDatabaseUsername:
@@ -113,8 +103,6 @@ func (form *databaseProfileForm) editorFor(hit gfx.ID) *text.Editor {
 	return nil
 }
 
-// databaseProfileSubmitsOn reports that Enter in one of the profile dialog's
-// fields, with no composition in progress, is the dialog's submit.
 func (state *State) databaseProfileSubmitsOn(event gfx.KeyEvent) bool {
 	if state.modal != modalDatabaseProfile || event.Key != gfx.KeyEnter || event.Repeat {
 		return false
@@ -129,43 +117,55 @@ func (state *State) databaseProfileSubmitsOn(event gfx.KeyEvent) bool {
 
 func (state *State) openDatabaseProfileDialog(id string) {
 	form, m := &state.database.form, state.messages.Database
+	state.cancelDatabaseTest()
+	testSerial, revision := form.testSerial, form.Revision
 	*form = databaseProfileForm{open: true, editing: id, kind: dbclient.MySQL}
+	form.testSerial, form.Revision = testSerial, revision
+	capability := databaseCapabilityFor(form.kind)
+	form.address = *text.NewEditor("127.0.0.1")
+	form.port = *text.NewEditor(strconv.FormatUint(uint64(capability.DefaultPort), 10))
 	if profile, ok := state.databaseProfileByID(id); ok {
-		form.kind, form.tls = profile.Kind, profile.TLS
-		form.readOnly, form.productionProtection = profile.ReadOnly, profile.ProductionProtection
+		form.kind = profile.Kind
+		form.port = *text.NewEditor(strconv.FormatUint(uint64(profile.Port), 10))
+		if profile.Port == 0 {
+			if _, port, parsed := databaseSplitAddress(profile.Address); parsed {
+				form.port = *text.NewEditor(strconv.FormatUint(uint64(port), 10))
+			}
+		}
+		if profile.Host != "" {
+			form.address = *text.NewEditor(profile.Host)
+		} else if host, _, parsed := databaseSplitAddress(profile.Address); parsed {
+			form.address = *text.NewEditor(host)
+		}
+		form.tls, form.readOnly, form.productionProtection = profile.TLS, profile.ReadOnly, profile.ProductionProtection
 		form.name.Insert(profile.Name)
-		form.address.Insert(profile.Address)
 		form.database.Insert(profile.Database)
 		form.username.Insert(profile.Username)
 		form.serverName.Insert(profile.ServerName)
 		form.hostChoice = profile.HostID
 		form.credentialChoice = state.databaseCredentialChoice(profile.CredentialID)
-		if profile.CredentialID == "" && state.secrets.vault != nil {
-			if value, found, err := state.secrets.vault.Get(databaseSecretName(id)); err != nil {
-				form.dialogError = fmt.Sprintf(m.ErrorVaultFmt, state.vaultErrorText(err))
-			} else if found {
-				form.password.Insert(value)
-			}
-		}
-	} else {
-		if form.kind == dbclient.MySQL {
-			form.address.Insert("127.0.0.1:3306")
-		} else {
-			form.address.Insert("127.0.0.1:6379")
+		if tabs := state.databaseOpenTabCountForProfile(id); tabs > 0 {
+			form.dialogWarning = fmt.Sprintf(m.EditClosesTabsFmt, tabs)
 		}
 	}
+	form.kindChoice = state.databaseKindChoice(form.kind)
 	form.nameField.Bind(&form.name)
 	form.addressField.Bind(&form.address)
+	form.portField.Bind(&form.port)
 	form.databaseField.Bind(&form.database)
 	form.usernameField.Bind(&form.username)
 	form.passwordField.Bind(&form.password)
 	form.serverField.Bind(&form.serverName)
-	form.kindChoice = state.databaseKindChoice(form.kind)
 	state.modal = modalDatabaseProfile
 }
 
 func (state *State) databaseKindChoices() []string {
-	return []string{string(dbclient.MySQL), string(dbclient.Redis)}
+	kinds := databaseAvailableKinds()
+	choices := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		choices = append(choices, string(kind))
+	}
+	return choices
 }
 
 func (state *State) databaseKindChoice(kind dbclient.Kind) string {
@@ -246,98 +246,76 @@ func (state *State) databaseCredentialID(choice string) string {
 	return state.databaseCredentialChoice(choice)
 }
 
-func (state *State) databaseProfileFromForm() (databaseProfile, bool) {
+func (state *State) databaseDraftFromForm() (databaseProfileDraft, string) {
 	form, m := &state.database.form, state.messages.Database
-	address := strings.TrimSpace(form.address.String())
-	database := strings.TrimSpace(form.database.String())
-	username := strings.TrimSpace(form.username.String())
-	serverName := strings.TrimSpace(form.serverName.String())
-	kind := dbclient.Kind(form.kindChoice)
-	switch {
-	case !validDatabaseAddress(address):
-		form.dialogError = m.ErrorAddress
-		return databaseProfile{}, false
-	case len(username) > 255 || len(form.password.String()) > 4096:
-		form.dialogError = m.ErrorLogin
-		return databaseProfile{}, false
-	case len(database) > 255 || len(serverName) > 253:
-		form.dialogError = m.ErrorDatabase
-		return databaseProfile{}, false
-	case form.hostChoice != "" && state.databaseHostChoice(form.hostChoice) != form.hostChoice:
-		form.dialogError = m.ErrorHostUnavailable
-		return databaseProfile{}, false
-	case kind == dbclient.Redis && database != "":
-		number, err := strconv.Atoi(database)
-		if err != nil || number < 0 {
-			form.dialogError = m.ErrorRedisDatabase
-			return databaseProfile{}, false
-		}
+	draft := databaseDefaultDraft(form.kind)
+	draft.ProfileID = form.editing
+	draft.Editing = form.editing != ""
+	if previous, ok := state.databaseProfileByID(form.editing); ok {
+		draft.Profile.Favorite = previous.Favorite
+		draft.Profile.Groups = slices.Clone(previous.Groups)
+		draft.Profile.Tags = slices.Clone(previous.Tags)
+		draft.Profile.Color = previous.Color
+		draft.Profile.IconStyle = previous.IconStyle
+		draft.Profile.LastOpenedAt = previous.LastOpenedAt
 	}
-	return databaseProfile{
-		ID: form.editing, Kind: kind, Address: address, Database: database, Username: username,
-		CredentialID: state.databaseCredentialID(form.credentialChoice), HostID: state.databaseHostID(form.hostChoice),
-		TLS: form.tls, ServerName: serverName,
-		ReadOnly: form.readOnly, ProductionProtection: form.productionProtection,
-	}, true
+	draft.Profile.Name = cleanSnippetText(form.name.String(), maxDatabaseNameLength)
+	draft.Profile.Database = strings.TrimSpace(form.database.String())
+	draft.Profile.Username = strings.TrimSpace(form.username.String())
+	draft.Profile.CredentialID = state.databaseCredentialID(form.credentialChoice)
+	draft.Profile.HostID = state.databaseHostID(form.hostChoice)
+	draft.Profile.JumpHostID = draft.Profile.HostID
+	draft.Profile.TLS = form.tls
+	draft.Profile.ServerName = strings.TrimSpace(form.serverName.String())
+	draft.Profile.ReadOnly = form.readOnly
+	draft.Profile.ProductionProtection = form.productionProtection
+	draft.Host = strings.TrimSpace(form.address.String())
+	if portText := strings.TrimSpace(form.port.String()); portText != "" {
+		number, err := strconv.ParseUint(portText, 10, 16)
+		if err != nil || number == 0 {
+			return draft, m.ErrorPort
+		}
+		draft.Port = uint16(number)
+	}
+	draft.Password = form.password.String()
+	draft.PasswordTouched = draft.Password != ""
+	draft.RemovePassword = form.removePassword
+	draft.OpenAfterSave = form.openAfterSave
+	if draft.Profile.Name == "" {
+		return draft, m.ErrorName
+	}
+	if problem := normalizeDatabaseDraft(&draft, m); problem != "" {
+		return draft, problem
+	}
+	return draft, ""
 }
 
 func (state *State) submitDatabaseProfile() {
-	form, m := &state.database.form, state.messages.Database
-	name := cleanSnippetText(form.name.String(), maxDatabaseNameLength)
-	switch {
-	case name == "":
-		form.dialogError = m.ErrorName
-		return
-	case slices.ContainsFunc(state.database.profiles, func(entry databaseProfile) bool {
-		return entry.ID != form.editing && strings.EqualFold(entry.Name, name)
-	}):
-		form.dialogError = m.ErrorNameTaken
-		return
-	case form.editing == "" && len(state.database.profiles) >= maxDatabaseProfiles:
-		form.dialogError = m.ErrorTooMany
+	form := &state.database.form
+	if form.saving || form.testing {
 		return
 	}
-	profile, ok := state.databaseProfileFromForm()
-	if !ok {
+	draft, problem := state.databaseDraftFromForm()
+	if problem != "" {
+		form.dialogError = problem
 		return
 	}
-	profile.Name = name
-	if profile.ID == "" {
-		profile.ID = freshDatabaseProfileID(func(candidate string) bool {
+	if draft.Profile.ID == "" {
+		draft.Profile.ID = freshDatabaseProfileID(func(candidate string) bool {
 			_, taken := state.databaseProfileByID(candidate)
 			return taken
 		})
 	}
-	vaultFile := state.secrets.vault
-	value := form.password.String()
-	if profile.CredentialID == "" && value != "" {
-		if vaultFile == nil {
-			form.dialogError = fmt.Sprintf(m.ErrorVaultFmt, state.messages.VaultUnavailable)
-			return
-		}
-		if err := vaultFile.Prepare(); err != nil {
-			form.dialogError = fmt.Sprintf(m.ErrorVaultFmt, state.vaultErrorText(err))
-			return
-		}
-		if err := vaultFile.Set(databaseSecretName(profile.ID), value); err != nil {
-			form.dialogError = fmt.Sprintf(m.ErrorVaultFmt, state.vaultErrorText(err))
-			return
-		}
-	} else if profile.CredentialID != "" && vaultFile != nil {
-		if err := vaultFile.Delete(databaseSecretName(profile.ID)); err != nil {
-			form.dialogError = fmt.Sprintf(m.ErrorVaultFmt, state.vaultErrorText(err))
-			return
-		}
+	form.saving = true
+	coordinator := state.newDatabaseSaveCoordinator(draft)
+	problem = coordinator.run()
+	form.saving = false
+	if problem != "" {
+		form.dialogError = problem
+		return
 	}
-	if index := slices.IndexFunc(state.database.profiles, func(entry databaseProfile) bool { return entry.ID == profile.ID }); index >= 0 {
-		state.database.profiles[index] = profile
-	} else {
-		state.database.profiles = append(state.database.profiles, profile)
-	}
-	state.database.library.selected = profile.ID
-	state.closeDatabaseWindowsForProfile(profile.ID)
+	form.password, form.removePassword = text.Editor{}, false
 	state.closeModal()
-	state.save()
 }
 
 func (state *State) askDeleteDatabaseProfile(id string) {
@@ -385,7 +363,13 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		switch id {
 		case hitDatabaseSubmit:
 			state.submitDatabaseProfile()
+		case hitDatabaseTestConnection:
+			state.startDatabaseTest()
+		case hitDatabaseRemovePassword:
+			state.database.form.removePassword = true
+			state.database.form.dialogError = ""
 		case hitDatabaseCancel, hitDatabaseClose:
+			state.cancelDatabaseTest()
 			state.closeModal()
 		}
 		return true

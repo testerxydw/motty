@@ -16,18 +16,27 @@ import (
 const kindDatabaseProfile = "database-profile"
 
 type savedDatabaseProfile struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	Kind                 string `json:"kind"`
-	Address              string `json:"address"`
-	Database             string `json:"database,omitempty"`
-	Username             string `json:"username,omitempty"`
-	CredentialID         string `json:"credential_id,omitempty"`
-	HostID               string `json:"host_id,omitempty"`
-	TLS                  bool   `json:"tls,omitempty"`
-	ServerName           string `json:"server_name,omitempty"`
-	ReadOnly             bool   `json:"read_only,omitempty"`
-	ProductionProtection bool   `json:"production_protection,omitempty"`
+	ID                   string   `json:"id"`
+	Name                 string   `json:"name"`
+	Kind                 string   `json:"kind"`
+	Address              string   `json:"address,omitempty"`
+	Host                 string   `json:"host,omitempty"`
+	Port                 uint16   `json:"port,omitempty"`
+	Database             string   `json:"database,omitempty"`
+	Username             string   `json:"username,omitempty"`
+	CredentialID         string   `json:"credential_id,omitempty"`
+	HostID               string   `json:"host_id,omitempty"`
+	JumpHostID           string   `json:"jump_host_id,omitempty"`
+	TLS                  bool     `json:"tls,omitempty"`
+	ServerName           string   `json:"server_name,omitempty"`
+	ReadOnly             bool     `json:"read_only,omitempty"`
+	ProductionProtection bool     `json:"production_protection,omitempty"`
+	Groups               []string `json:"groups,omitempty"`
+	Tags                 []string `json:"tags,omitempty"`
+	Color                string   `json:"color,omitempty"`
+	IconStyle            string   `json:"icon_style,omitempty"`
+	Favorite             bool     `json:"favorite,omitempty"`
+	LastOpenedAt         int64    `json:"last_opened_at,omitempty"`
 }
 
 type savedDatabaseHistoryEntry = databaseHistoryEntry
@@ -82,12 +91,22 @@ func (state *State) snapshotDatabase(saved *savedState) {
 func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {
 	var saved []savedDatabaseProfile
 	for _, entry := range state.database.profiles {
-		saved = append(saved, savedDatabaseProfile{
+		record := savedDatabaseProfile{
 			ID: entry.ID, Name: entry.Name, Kind: string(entry.Kind), Address: entry.Address,
 			Database: entry.Database, Username: entry.Username, CredentialID: entry.CredentialID,
 			HostID: entry.HostID, TLS: entry.TLS, ServerName: entry.ServerName,
 			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
-		})
+			Groups: slices.Clone(entry.Groups), Tags: slices.Clone(entry.Tags),
+			Color: entry.Color, IconStyle: entry.IconStyle,
+			Favorite: entry.Favorite, LastOpenedAt: entry.LastOpenedAt,
+		}
+		if entry.Host != "" && entry.Port != 0 {
+			record.Host, record.Port = entry.Host, entry.Port
+		}
+		if entry.JumpHostID != "" {
+			record.JumpHostID = entry.JumpHostID
+		}
+		saved = append(saved, record)
 	}
 	return saved
 }
@@ -98,6 +117,9 @@ func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
 		kind := dbclient.Kind(strings.ToLower(strings.TrimSpace(entry.Kind)))
 		name := cleanSnippetText(entry.Name, maxDatabaseNameLength)
 		address := strings.TrimSpace(entry.Address)
+		if strings.TrimSpace(entry.Host) != "" && entry.Port != 0 {
+			address = databaseAddressFor(strings.TrimSpace(entry.Host), entry.Port)
+		}
 		if entry.ID == "" || !validCatalogID(entry.ID) || name == "" || len(profiles) >= maxDatabaseProfiles ||
 			(kind != dbclient.MySQL && kind != dbclient.Redis) || !validDatabaseAddress(address) ||
 			len(entry.Username) > 255 || len(entry.ServerName) > 253 ||
@@ -110,12 +132,22 @@ func decodeDatabaseProfiles(saved []savedDatabaseProfile) []databaseProfile {
 				continue
 			}
 		}
-		profiles = append(profiles, databaseProfile{
+		profile := databaseProfile{
 			ID: entry.ID, Name: name, Kind: kind, Address: address, Database: strings.TrimSpace(entry.Database),
 			Username: strings.TrimSpace(entry.Username), CredentialID: entry.CredentialID, HostID: entry.HostID,
 			TLS: entry.TLS, ServerName: strings.TrimSpace(entry.ServerName),
 			ReadOnly: entry.ReadOnly, ProductionProtection: entry.ProductionProtection,
-		})
+			Groups: slices.Clone(entry.Groups), Tags: slices.Clone(entry.Tags),
+			Color: entry.Color, IconStyle: entry.IconStyle,
+			Favorite: entry.Favorite, LastOpenedAt: entry.LastOpenedAt,
+		}
+		if strings.TrimSpace(entry.Host) != "" && entry.Port != 0 {
+			profile.Host, profile.Port = strings.TrimSpace(entry.Host), entry.Port
+		}
+		if strings.TrimSpace(entry.JumpHostID) != "" {
+			profile.HostID, profile.JumpHostID = strings.TrimSpace(entry.JumpHostID), strings.TrimSpace(entry.JumpHostID)
+		}
+		profiles = append(profiles, profile)
 	}
 	return profiles
 }

@@ -17,6 +17,16 @@ func (state *State) databaseTabCount() int {
 	return count
 }
 
+func (state *State) databaseOpenTabCountForProfile(id string) int {
+	count := 0
+	for _, window := range state.database.windows {
+		if window != nil && window.embedded && !window.closed && window.profile.ID == id {
+			count++
+		}
+	}
+	return count
+}
+
 func (state *State) databaseTabIndex(id uint32) int {
 	index := 0
 	for _, window := range state.database.windows {

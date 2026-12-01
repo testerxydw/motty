@@ -94,9 +94,12 @@ import (
 // other's array records, so the merged build uses 30.
 // Version 30 preserves database profile records and highlight names, switches
 // and ordering; older writers would drop fields or reorder those arrays.
+// Version 31 preserves the database profile's split host and port, its jump
+// host reference and its organization arrays: database profiles are array
+// records, so an older writer would drop the fields when it edits one.
 // Toolbar preferences use optional setting records. Older clients preserve
 // unknown setting IDs, so promoting them from local state needs no new epoch.
-const configFormat = 30
+const configFormat = 31
 
 const (
 	kindSetting             = "setting"

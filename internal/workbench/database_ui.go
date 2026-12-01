@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/components"
@@ -79,6 +80,58 @@ func (state *State) declareDatabaseRows(c ui.C) {
 	})
 }
 
+func (state *State) databaseProfileTypeContext(c ui.C) {
+	m := state.messages.Database
+	planned := make([]string, 0, len(databaseCapabilities))
+	for _, capability := range databaseCapabilities {
+		if !capability.Available {
+			planned = append(planned, strings.ToUpper(string(capability.Kind)))
+		}
+	}
+	ui.Column(c).Height(38).Gap(2).Children(func() {
+		ui.Row(c).Height(18).Gap(6).Items(ui.Center).Children(func() {
+			ui.Icon(c, lucideIcons[databaseCapabilityFor(state.database.form.kind).Icon]).Size(14, 14).Color(state.pal.muted).Shrink(0)
+			ui.Text(c, m.Kind).FontSize(metrics.FontSizeS).Color(state.pal.muted)
+		})
+		ui.Text(c, fmt.Sprintf(m.TypePlannedFmt, strings.Join(planned, " / "))).FontSize(metrics.FontSizeS).Color(state.pal.muted).Ellipsis()
+	})
+}
+
+func (state *State) databaseProfileAddressRow(c ui.C) {
+	form, m := &state.database.form, state.messages.Database
+	form.addressField.Disabled = form.testing || form.saving
+	form.portField.Disabled = form.testing || form.saving
+	ui.Row(c).Height(62).Gap(8).Children(func() {
+		ui.Column(c).Grow(1).Shrink(1).Children(func() {
+			ui.Text(c, m.HostAddress).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4).Ellipsis()
+			ui.TextField(c, &form.addressField, m.HostAddress, m.HostAddressPlaceholder, ui.WithID(hitDatabaseAddress)).Height(metrics.ControlHeight)
+		})
+		ui.Column(c).Width(96).Shrink(0).Children(func() {
+			ui.Text(c, m.Port).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4).Ellipsis()
+			ui.TextField(c, &form.portField, m.Port, m.PortPlaceholder, ui.WithID(hitDatabasePort)).Height(metrics.ControlHeight)
+		})
+	})
+}
+
+func (state *State) databaseTestResultLine(c ui.C) {
+	form, m := &state.database.form, state.messages.Database
+	result := form.testResult
+	if result.Status == databaseTestNone && !form.testing {
+		return
+	}
+	line := ""
+	switch result.Status {
+	case databaseTestRunning:
+		line = m.Testing
+	case databaseTestSucceeded, databaseTestFailed, databaseTestCanceled, databaseTestStale:
+		line = result.Message
+	}
+	if line == "" {
+		return
+	}
+	ui.Wrap(c, line).FontSize(metrics.FontSizeS).LineHeight(18).Color(databaseTestResultColor(state, result.Status))
+}
+
 func (state *State) declareDatabaseProfileDialog(c ui.C) {
 	form, m := &state.database.form, state.messages.Database
 	title := m.DialogAddTitle
@@ -93,44 +146,64 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 		scroll := ui.Scroll(c).Fill()
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().PadSides(2, 4, 0, 4).Gap(4).Children(func() {
+				state.databaseProfileTypeContext(c)
+				state.databaseProfileField(c, hitDatabaseName, &form.nameField, m.Name, m.NamePlaceholder, false, true)
 				ui.Column(c).Height(58).Children(func() {
 					ui.Text(c, m.Kind).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4)
-					form.kindChoice = state.databaseKindChoice(form.kind)
-					if ui.Choice(c, &form.kindChoice, state.databaseKindChoices(), func(value string) string { return strings.ToUpper(value) }).Fill().Changed() {
-						form.kind = dbclient.Kind(form.kindChoice)
-						if form.address.String() == "" || form.address.String() == "127.0.0.1:3306" || form.address.String() == "127.0.0.1:6379" {
-							address := "127.0.0.1:3306"
-							if form.kind == dbclient.Redis {
-								address = "127.0.0.1:6379"
-							}
-							form.address = *text.NewEditor(address)
+					if form.editing != "" {
+						ui.Text(c, strings.ToUpper(string(form.kind))).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground)
+					} else if ui.Choice(c, &form.kindChoice, state.databaseKindChoices(), func(value string) string { return strings.ToUpper(value) }).Fill().Changed() {
+						previous := databaseCapabilityFor(form.kind)
+						next := dbclient.Kind(form.kindChoice)
+						capability := databaseCapabilityFor(next)
+						portText := strings.TrimSpace(form.port.String())
+						if portText == strconv.FormatUint(uint64(previous.DefaultPort), 10) {
+							form.port = *text.NewEditor(strconv.FormatUint(uint64(capability.DefaultPort), 10))
+							form.portField.Bind(&form.port)
+							form.dialogWarning = ""
+						} else {
+							form.dialogWarning = fmt.Sprintf(m.CustomPortKeptFmt, portText)
 						}
+						form.kind, form.kindChoice = next, string(next)
 					}
 				})
-				state.databaseProfileField(c, hitDatabaseName, &form.nameField, m.Name, m.NamePlaceholder, false, true)
-				state.databaseProfileField(c, hitDatabaseAddress, &form.addressField, m.Address, m.AddressPlaceholder, false, true)
+				state.databaseProfileAddressRow(c)
+				state.databaseProfileField(c, hitDatabaseUsername, &form.usernameField, m.Username, m.UsernamePlaceholder, false, true)
+				passwordPlaceholder := m.PasswordKeep
+				if form.editing == "" {
+					passwordPlaceholder = ""
+				}
+				state.databaseProfileField(c, hitDatabasePassword, &form.passwordField, m.Password, passwordPlaceholder, true, form.credentialChoice == "")
+				if form.editing != "" {
+					if ui.Button(c, m.RemoveSavedPassword).Secondary().Small().Hit(hitDatabaseRemovePassword, m.RemoveSavedPassword).Clicked() {
+						c.After(func() { state.clickDatabaseLibrary(hitDatabaseRemovePassword) })
+					}
+				}
+				state.databaseProfileField(c, hitDatabaseNameField, &form.databaseField, m.Database, m.DatabasePlaceholder, false, true)
 				ui.Column(c).Height(58).Children(func() {
 					ui.Text(c, m.Transport).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4)
 					if ui.Choice(c, &form.hostChoice, state.databaseHostChoices(), state.databaseHostLabel).Fill().Changed() {
 						form.dialogError = ""
 					}
 				})
-				state.databaseProfileField(c, hitDatabaseNameField, &form.databaseField, m.Database, m.DatabasePlaceholder, false, true)
-				state.databaseProfileField(c, hitDatabaseUsername, &form.usernameField, m.Username, m.UsernamePlaceholder, false, true)
 				ui.Column(c).Height(58).Children(func() {
 					ui.Text(c, m.Credential).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4)
 					if ui.Choice(c, &form.credentialChoice, state.databaseCredentialChoices(), state.databaseCredentialLabel).Fill().Changed() {
 						form.password = text.Editor{}
+						form.removePassword = false
 					}
 				})
-				placeholder := m.PasswordKeep
-				if form.editing == "" {
-					placeholder = ""
-				}
-				state.databaseProfileField(c, hitDatabasePassword, &form.passwordField, m.Password, placeholder, true, form.credentialChoice == "")
 				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
 					ui.Text(c, m.TLS).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
-					ui.Switch(c, &form.tls, "").Label(m.TLS)
+					if ui.Switch(c, &form.tls, "").Label(m.TLS).Changed() {
+						form.dialogError = ""
+					}
+				})
+				form.serverField.Disabled = !form.tls
+				state.databaseProfileField(c, hitDatabaseServerName, &form.serverField, m.ServerName, m.ServerNamePlaceholder, false, form.tls)
+				ui.Column(c).Gap(2).PadSides(0, 0, 6, 0).Children(func() {
+					ui.Wrap(c, m.ReadOnlyWarning).FontSize(metrics.FontSizeS).LineHeight(18).Color(state.pal.warning)
+					ui.Wrap(c, m.TLSWarning).FontSize(metrics.FontSizeS).LineHeight(18).Color(state.pal.warning)
 				})
 				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
 					ui.Text(c, m.ReadOnly).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
@@ -140,7 +213,14 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 					ui.Text(c, m.ProductionProtection).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
 					ui.Switch(c, &form.productionProtection, "").Label(m.ProductionProtection).Hit(hitDatabaseProduction, m.ProductionProtection)
 				})
-				state.databaseProfileField(c, hitDatabaseServerName, &form.serverField, m.ServerName, m.ServerNamePlaceholder, false, form.tls)
+				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
+					ui.Text(c, m.OpenAfterSave).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
+					ui.Switch(c, &form.openAfterSave, "").Label(m.OpenAfterSave).Hit(hitDatabaseOpenAfterSave, m.OpenAfterSave)
+				})
+				if form.dialogWarning != "" {
+					ui.Wrap(c, form.dialogWarning).FontSize(metrics.FontSizeS).LineHeight(18).Color(state.pal.warning)
+				}
+				state.databaseTestResultLine(c)
 				if form.dialogError != "" {
 					state.problemLineC(c, form.dialogError)
 				}
@@ -148,10 +228,25 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false).Clicked() {
+		if dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseCancel, state.messages.Cancel).Clicked() {
 			c.After(func() { state.clickDatabaseLibrary(hitDatabaseCancel) })
 		}
-		if dialogButton(c, m.Save, components.ButtonDefault, false).Clicked() {
+		testLabel := m.TestConnection
+		if form.testing {
+			testLabel = m.TestCancel
+		}
+		if dialogButton(c, testLabel, components.ButtonSecondary, form.saving).
+			Hit(hitDatabaseTestConnection, testLabel).Clicked() {
+			c.After(func() {
+				if form.testing {
+					state.cancelDatabaseTest()
+					return
+				}
+				state.clickDatabaseLibrary(hitDatabaseTestConnection)
+			})
+		}
+		if dialogButton(c, m.SaveBookmark, components.ButtonDefault, form.testing || form.saving).
+			Hit(hitDatabaseSubmit, m.SaveBookmark).Clicked() {
 			c.After(func() { state.clickDatabaseLibrary(hitDatabaseSubmit) })
 		}
 	})
@@ -164,7 +259,7 @@ func (state *State) databaseProfileField(c ui.C, id gfx.ID, field *ui.Field, tit
 	form, theme := &state.database.form, c.Theme()
 	metrics := theme.Metrics
 	field.Secure = secret && !form.passwordShown
-	field.Disabled = !enabled
+	field.Disabled = !enabled || form.testing || form.saving
 	ui.Column(c).Height(62).MarginSides(0, 0, 6, 0).Children(func() {
 		ui.Text(c, title).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(theme.Foreground).LineHeight(metrics.FontSizeM + 4).Ellipsis()
 		box := ui.TextField(c, field, title, placeholder, ui.WithID(id)).Height(metrics.ControlHeight).MarginSides(metrics.GapItem/2, 0, 0, 0)
