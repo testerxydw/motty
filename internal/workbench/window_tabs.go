@@ -54,6 +54,7 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 	if id, ok := state.databaseWindowIDAt(index); ok {
 		return windowTab{kind: windowTabDatabase, id: id}, true
 	}
+	index -= state.databaseTabCount()
 	for _, tab := range state.sftpTabs {
 		if tab == nil || tab.closed {
 			continue
