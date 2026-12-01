@@ -364,20 +364,26 @@ func (state *State) openSFTP(session *Session) {
 	}
 	if session.files != nil {
 		if session.files.worker == nil {
+			// The worker outlives this panel: closing it stops the loop, but a
+			// request already in flight still calls openFiles once more. Hold
+			// the view rather than the session, whose files field the teardown
+			// clears, so that last call reads a transport and reports an error
+			// instead of walking into a nil view.
+			files := session.files
 			connection, transfer := session.conn, session.host.Transfer
-			session.files.transport = &filesTransport{conn: connection}
-			session.files.resetSharedFiles()
-			session.files.openFiles = func() (sftpclient.Remote, error) {
-				return openRemoteFiles(session.files.transport.connection(), transfer)
+			files.transport = &filesTransport{conn: connection}
+			files.resetSharedFiles()
+			files.openFiles = func() (sftpclient.Remote, error) {
+				return openRemoteFiles(files.transport.connection(), transfer)
 			}
-			session.files.worker = sftpclient.NewWorker(session.files.openFiles, state.notifyFor(session))
-			session.files.adoptSFTPFilenameEncoding(session.host.Encoding)
-			state.configureSFTPWorker(session.files)
+			files.worker = sftpclient.NewWorker(files.openFiles, state.notifyFor(session))
+			files.adoptSFTPFilenameEncoding(session.host.Encoding)
+			state.configureSFTPWorker(files)
 			// The folders the panel listed while it was away are still on
 			// screen; read the shown one again in the background so the rows
 			// catch up without taking the listing off screen.
-			if !session.files.local && session.files.path != "" {
-				state.refreshSFTPDirectory(session.files, session.files.path)
+			if !files.local && files.path != "" {
+				state.refreshSFTPDirectory(files, files.path)
 			}
 		}
 		return
