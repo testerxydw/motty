@@ -143,17 +143,6 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 		Scope: dialogScope, CloseID: hitDatabaseClose, InitialFocusID: hitDatabaseName,
 	})
 	dialog.Body(func() {
-		// What a test found, and why a save was refused, sit above the scrolling
-		// fields: this form is taller than its body, so a message at the end of
-		// the column would open below the fold and a click would report nothing.
-		if form.testing || form.testResult.Status != databaseTestNone || form.dialogError != "" {
-			ui.Column(c).FillWidth().Gap(2).PadSides(2, 4, 6, 4).Children(func() {
-				state.databaseTestResultLine(c)
-				if form.dialogError != "" {
-					state.problemLineC(c, form.dialogError)
-				}
-			})
-		}
 		scroll := ui.Scroll(c).Fill()
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().PadSides(2, 4, 0, 4).Gap(4).Children(func() {
@@ -233,6 +222,18 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 				}
 			})
 		})
+		// What a test found, and why a save was refused, sit below the scrolling
+		// fields, outside the scroll: the column shares its leftover room with the
+		// scroll, so a block declared last moves nothing while a block declared
+		// first would push every field down the moment it appeared.
+		if form.testing || form.testResult.Status != databaseTestNone || form.dialogError != "" {
+			ui.Column(c).FillWidth().Gap(2).PadSides(2, 4, 6, 4).Children(func() {
+				state.databaseTestResultLine(c)
+				if form.dialogError != "" {
+					state.problemLineC(c, form.dialogError)
+				}
+			})
+		}
 	})
 	dialog.Footer(func() {
 		if dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseCancel, state.messages.Cancel).Clicked() {
