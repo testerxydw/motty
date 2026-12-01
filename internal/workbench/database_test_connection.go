@@ -210,12 +210,6 @@ func (state *State) runDatabaseTest(session *databaseTestSession, config dbclien
 	close(started)
 	start := time.Now()
 	client, err := connectDatabaseClient(session.Ctx, config)
-	if client != nil {
-		defer func() { _ = client.Close() }()
-	}
-	if session.connection != nil {
-		defer session.connection.Cancel()
-	}
 	if err == nil && session.Ctx.Err() == nil && config.Kind == dbclient.MySQL && client != nil {
 		if _, probeErr := client.Query(session.Ctx, "SELECT VERSION()", 1); probeErr != nil && session.Ctx.Err() == nil {
 			err = probeErr
@@ -237,6 +231,15 @@ func (state *State) runDatabaseTest(session *databaseTestSession, config dbclien
 	default:
 		result.Status = databaseTestSucceeded
 		result.Message = fmt.Sprintf(m.TestSuccessFmt, strings.ToUpper(string(config.Kind)), result.Elapsed.Milliseconds())
+	}
+	// The probe is released before its outcome is delivered: a result on screen
+	// must not stand in front of a socket or a tunnel that is still open, and
+	// whoever reads the result never races the teardown.
+	if client != nil {
+		_ = client.Close()
+	}
+	if session.connection != nil {
+		session.connection.Cancel()
 	}
 	session.Result = result
 	state.postDatabaseTestResult(result)
