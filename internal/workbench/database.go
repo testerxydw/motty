@@ -269,6 +269,13 @@ func (state *State) databaseDraftFromForm(requireName bool) (databaseProfileDraf
 	draft.Profile.Username = strings.TrimSpace(form.username.String())
 	draft.Profile.CredentialID = state.databaseCredentialID(form.credentialChoice)
 	draft.Profile.HostID = state.databaseHostID(form.hostChoice)
+	if form.hostChoice != "" && draft.Profile.HostID == "" {
+		// The form points at an SSH host that has since been removed or has
+		// stopped being usable. Dropping the reference here would quietly
+		// rewrite the bookmark into a direct connection, so the draft is
+		// refused while the form still shows the host the user picked.
+		return draft, m.ErrorHostUnavailable
+	}
 	draft.Profile.JumpHostID = draft.Profile.HostID
 	draft.Profile.TLS = form.tls
 	draft.Profile.ServerName = strings.TrimSpace(form.serverName.String())
