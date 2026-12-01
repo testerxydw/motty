@@ -142,6 +142,8 @@ const (
 	iconScissors
 	// iconShield marks what runs with an administrator's rights.
 	iconShield
+	// iconPanelsTopLeft is the terminal multiplexer panel's glyph.
+	iconPanelsTopLeft
 )
 
 // terminalPage reports whether the window shows the panes of a workspace rather
@@ -261,7 +263,12 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 		state.windowPage().Draw(canvas, bounds, state.declareShell)
 		state.paintDesktopDetails(canvas, session, bounds)
 		state.endMenus()
-		state.tooltip.Paint(canvas, state.Theme(), state.windowRect(), components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
+		state.transfers.recordHoverPointer(canvas)
+		// The transfer tooltip is replaced by its hover preview. Keep the hit's
+		// Hint for assistive technology, but never paint a second label over it.
+		if canvas.Hovered() != hitTransferCenter {
+			state.tooltip.Paint(canvas, state.Theme(), state.windowRect(), components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
+		}
 		state.fileNotices.paintAt(canvas, state.Theme(), state.windowRect(), state.toastPlacement.position())
 		return
 	}
@@ -294,16 +301,10 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 		}
 	}
 	// The section and assistant are sibling cards, separated by the same margin
-	// the cards keep from the window's edges. The assistant stands on the side
-	// its tool is on (panel_side.go).
-	cardRight, cardAssistant := sectionCardMargin, float32(0)
-	if reserve := state.aiSectionReserve(size); reserve > 0 {
-		if state.panelOnLeft(sidePanelAssistant) {
-			cardAssistant = reserve - sectionCardMargin
-		} else {
-			cardRight = reserve
-		}
-	}
+	// the cards keep from the window's edges. The assistant stands on the edge it
+	// is docked to (dock_plan.go).
+	section := state.aiSection(size)
+	cardRight, cardAssistant, cardBottom := section.right, section.left, section.bottom
 	cardRight += state.toolbarDockSideReserveFor(false, false)
 	chrome.workspaceSlot, chrome.lockup = ui.Box{}, ui.Box{}
 	chrome.shellBackdrop = picture || (terminal && state.desktopTransparency() > 0)
@@ -313,6 +314,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	chrome.shellFullPage = fullPage
 	chrome.shellCardRight = cardRight
 	chrome.shellCardAssistant = cardAssistant
+	chrome.shellCardBottom = cardBottom
 	// The files panel is declared in the page and asks for its More menu as it
 	// paints, so the menu lifecycle starts before the page. The embedded file
 	// header also paints a popup: starting before workspace content keeps its
@@ -332,7 +334,6 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 
 	if terminal {
 		state.paintWorkspacePanes(canvas, size)
-		state.paintIndependentMonitor(canvas, size)
 		state.paintWorkspaceSideRail(canvas, size)
 		// Assistant popovers may intentionally extend to the window edge; paint
 		// the rail first so they can remain above it and nothing is clipped.
@@ -379,8 +380,9 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.requestInjectionFrames(canvas)
 	state.requestIdleKeepAliveFrames(canvas)
 	state.paintLocalProxyFocus(canvas)
+	state.transfers.recordHoverPointer(canvas)
 	// Last, so a tooltip is never covered by what it describes.
-	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting {
+	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting && canvas.Hovered() != hitTransferCenter {
 		state.tooltip.Paint(canvas, state.Theme(), viewport, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	}
 	state.fileNotices.paintAt(canvas, state.Theme(), gfx.Rect{Y: windowBarHeight, Width: size.Width, Height: max(size.Height-windowBarHeight, 0)}, state.toastPlacement.position())
@@ -409,21 +411,24 @@ func (state *State) fileManagerPixelBounds(size gfx.Size) gfx.Rect {
 	if state.verticalTabsInRail() {
 		left = state.verticalTabsReserve(size)
 	}
-	right := sectionCardMargin
-	if reserve := state.aiSectionReserve(size); reserve > 0 {
-		if state.panelOnLeft(sidePanelAssistant) {
-			left += reserve - sectionCardMargin
-		} else {
-			right = reserve
-		}
-	}
+	section := state.aiSection(size)
+	right := section.right
+	left += section.left
 	left += state.toolbarDockSideReserveFor(true, false)
 	right += state.toolbarDockSideReserveFor(false, false)
 	return gfx.Rect{
 		X: left, Y: windowBarHeight,
 		Width:  max(size.Width-left-right, 0),
-		Height: max(size.Height-windowBarHeight-state.toolbarDockBottomReserve(false), 0),
+		Height: max(size.Height-windowBarHeight-state.toolbarDockBottomReserve(false)-(section.bottom-sectionCardMargin), 0),
 	}
+}
+
+// sectionCardBottom is the margin under the section card.
+func (state *State) sectionCardBottom() float32 {
+	if state.chrome.shellCardBottom > 0 {
+		return state.chrome.shellCardBottom
+	}
+	return sectionCardMargin
 }
 
 // tooltipGap is the space between a control and the tooltip that names it. The
@@ -506,7 +511,7 @@ type barGeometry struct {
 	numbers           bool
 	orientation       tabOrientation
 	leading, trailing float32
-	padRight          float32
+	padLeft, padRight float32
 	valid             bool
 	area, row         gfx.Rect
 	tabWidth          float32
@@ -698,6 +703,20 @@ func (state *State) windowFrameColor() gfx.Color {
 	return state.pal.shell
 }
 
+// windowBarLeftPad keeps the bar's first control centred over the left side
+// rail's column, as windowBarRightPad does at the other end, so the home button
+// and the tools under it read as one line. Where the platform draws the window
+// buttons at the start of the strip (macOS's traffic lights) their inset owns
+// the space and the bar keeps its own margin.
+func (state *State) windowBarLeftPad() float32 {
+	leading, _ := state.windowTitlebarInsets()
+	centred := state.terminalToolbarMetrics().railExtent/2 - barButtonSize/2
+	if centred <= leading {
+		return leading + barMargin
+	}
+	return centred
+}
+
 // windowBarRightPad keeps the bar's last control centred over the side rail's
 // column, where that rail puts its tools. The rail comes and goes with the
 // session, so the pad follows the toolbar size rather than the rail itself:
@@ -746,7 +765,7 @@ func (state *State) declareShell(c ui.C) {
 			} else {
 				cardLeft = chrome.shellCardRight
 			}
-			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, sectionCardMargin, cardLeft+chrome.shellCardAssistant).
+			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, chrome.shellCardBottom, cardLeft+chrome.shellCardAssistant).
 				Radius(radius.surface).Border(workspaceBorder, pal.windowStroke).Background(pal.workspace)
 			// The hosts page is part of this page like the panes: its header is a
 			// slot the window paints, and its Tree names, scrolls and routes its
@@ -768,6 +787,7 @@ func (state *State) declareShell(c ui.C) {
 			state.declareRemoteLogs(c)
 			state.declareContextPanel(c)
 			state.declareHostsPanel(c)
+			state.declareMuxPanel(c)
 			state.declareNoteSidebar(c)
 		} else {
 			// The file-manager tab is part of the page like the panes, and so is
@@ -826,6 +846,7 @@ func (state *State) declareShell(c ui.C) {
 	state.declareWorkspaceFocusDragOverlay(c)
 	state.declareWorkspaceCardDragOverlay(c)
 	state.declareToolbarDockDragOverlay(c)
+	state.declarePanelDockDragOverlay(c)
 	state.declareTransferProgressCards(c)
 }
 
@@ -835,7 +856,7 @@ func (state *State) declareShell(c ui.C) {
 func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeometry {
 	chrome := &state.chrome
 	leading, trailing := state.windowTitlebarInsets()
-	padRight := state.windowBarRightPad()
+	padLeft, padRight := state.windowBarLeftPad(), state.windowBarRightPad()
 	buttons := state.windowBarButtons()
 	tabCount := state.windowTabCount()
 	locked := false
@@ -849,7 +870,7 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 		geometry.locked == locked &&
 		geometry.numbers == state.tabNumbers &&
 		geometry.leading == leading && geometry.trailing == trailing &&
-		geometry.padRight == padRight {
+		geometry.padLeft == padLeft && geometry.padRight == padRight {
 		return *geometry
 	}
 	chrome.probeInput = barGeometry{locked: locked, numbers: state.tabNumbers}
@@ -859,7 +880,7 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 	}
 	chrome.probePage.Draw(canvas, gfx.Rect{Width: width, Height: windowBarHeight}, chrome.probeView)
 	*geometry = barGeometry{
-		width: width, tabCount: tabCount, barButtons: buttons, leading: leading, trailing: trailing, padRight: padRight, valid: true,
+		width: width, tabCount: tabCount, barButtons: buttons, leading: leading, trailing: trailing, padLeft: padLeft, padRight: padRight, valid: true,
 		locked:      locked,
 		numbers:     state.tabNumbers,
 		orientation: state.tabOrientation,
@@ -898,7 +919,7 @@ func (state *State) declareWindowBar(c ui.C, bar *windowBar, probe, backdrop boo
 	if probe {
 		chrome.probeTabs = chrome.probeTabs[:0]
 	}
-	row := ui.Row(c).Height(windowBarHeight).PadSides(0, state.windowBarRightPad(), 0, leading+barMargin).Items(ui.Center)
+	row := ui.Row(c).Height(windowBarHeight).PadSides(0, state.windowBarRightPad(), 0, state.windowBarLeftPad()).Items(ui.Center)
 	if !probe {
 		// The bar is where the window is moved from; its buttons and tabs, declared
 		// after it, take their own presses.
@@ -1425,9 +1446,12 @@ type chromeLayout struct {
 	// shellCardAssistant is the room left of the section card that the
 	// assistant's card takes when it docks at the left.
 	shellCardAssistant float32
-	probePage          *ui.Page
-	probeView          func(ui.C)
-	probeInput         barGeometry
+	// shellCardBottom is the margin under the section card, which grows by the
+	// assistant's room when it is docked at the bottom.
+	shellCardBottom float32
+	probePage       *ui.Page
+	probeView       func(ui.C)
+	probeInput      barGeometry
 	// tabDragDropDraw, tabDragGhostDraw, tabDragHintDraw and tabDragEdgeDraw
 	// paint the hitless elements of a tab drag. They are made once, so a warm
 	// repaint declares the overlays without allocating a method value.
@@ -1512,6 +1536,8 @@ type hostsHeaderAction struct {
 type hostsHeaderPlan struct {
 	condensed                    bool
 	connectWidth, importWidth    float32
+	localWidth                   float32
+	localIcon                    uint8
 	newHostWidth                 float32
 	connectIcon, importIcon      uint8
 	newHostIcon                  uint8
@@ -1723,10 +1749,12 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 	// buttons keep only their icons, whose tooltips name them, and the search box
 	// keeps the least width it works at.
 	labeled := searchLeast + buttonGap + toolbarButtonWidth(canvas, m.Connect, false) +
+		buttonGap + toolbarButtonWidth(canvas, m.LocalTerminal, true) +
 		buttonGap + toolbarButtonWidth(canvas, m.ImportMenu, true) +
 		buttonGap + toolbarButtonWidth(canvas, m.NewHost, true)
 	plan.condensed = labeled > layout.pageWidth-2*toolbarMargin
 	plan.connectWidth, plan.connectIcon = toolbarButtonLayout(canvas, m.Connect, 0, iconPlug, plan.condensed)
+	plan.localWidth, plan.localIcon = toolbarButtonLayout(canvas, m.LocalTerminal, iconTerminal, iconTerminal, plan.condensed)
 	plan.importWidth, plan.importIcon = toolbarButtonLayout(canvas, m.ImportMenu, iconDownload, iconDownload, plan.condensed)
 	plan.newHostWidth, plan.newHostIcon = toolbarButtonLayout(canvas, m.NewHost, iconPlus, iconPlus, plan.condensed)
 	plan.anySelected = layout.anySelected
@@ -1830,6 +1858,8 @@ func (state *State) declareHostsToolbar(c ui.C, width float32, plan hostsHeaderP
 		})
 		b.connect = state.declareButtonSized(c, hitConnect, m.Connect, plan.connectIcon, false, false, state.typedQuery() != "", toolbarFont, plan.condensed).Size(plan.connectWidth, toolbarHeight).MarginSides(0, buttonGap, 0, 0)
 		ui.Spacer(c)
+		state.declareButtonSized(c, hitHostsLocalTerminal, m.LocalTerminal, plan.localIcon, false, false, true, toolbarFont, plan.condensed).Size(plan.localWidth, toolbarHeight).MarginSides(0, buttonGap, 0, 0)
+		state.openLocalShellPickerOn(c.Canvas(), hitHostsLocalTerminal, false)
 		b.importButton = state.declareButtonSized(c, hitImportMenu, m.ImportMenu, plan.importIcon, false, false, true, toolbarFont, plan.condensed).Size(plan.importWidth, toolbarHeight).MarginSides(0, buttonGap, 0, 0)
 		state.declareImportMenu(c, b.importButton)
 		b.newHost = state.declareButtonSized(c, hitAddHost, m.NewHost, plan.newHostIcon, true, false, true, toolbarFont, plan.condensed).Size(plan.newHostWidth, toolbarHeight)
@@ -2181,7 +2211,7 @@ func (state *State) declareFilterChip(c ui.C, chip filterChip) ui.Box {
 	chipBox := ui.ButtonBase(c, chip.label).Radius(999).Shrink(0).PadSides(0, 14, 0, 12).Gap(6).Items(ui.Center).
 		Background(fill).
 		HitWith(chip.id, chip.label, gfx.HitOptions{Role: gfx.RoleButton, Selected: chip.chosen}).
-		Focus(ui.Look{}.Ring(1.5, pal.accent))
+		Focus(ui.Look{}.Ring(1.5, pal.focus))
 	if !chip.chosen {
 		chipBox = chipBox.Hover(ui.Look{}.Background(pal.surfaceSoft)).
 			Pressed(ui.Look{}.Background(pal.surfaceHot))
@@ -2993,6 +3023,7 @@ var lucideIcons = [...]gfx.Icon{
 	iconTrash:           icons.Trash2,
 	iconLock:            icons.Lock,
 	iconShield:          icons.Shield,
+	iconPanelsTopLeft:   icons.PanelsTopLeft,
 	iconRefresh:         icons.RotateCw,
 	iconArrowUp:         icons.ArrowUp,
 	iconFolderOpen:      icons.FolderOpen,
@@ -3177,6 +3208,8 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareLocalProxyDialog(c)
 	case modalSessionLink:
 		state.declareSessionLinkDialog(c)
+	case modalCopyCredentialConfirm:
+		state.declareCopyCredentialConfirmDialog(c)
 	case modalDeleteRule:
 		state.declareDeleteRuleDialog(c)
 	case modalUpdate:
@@ -3385,6 +3418,7 @@ func (state *State) declareHostFormBody(c ui.C, title string) {
 	// algorithm mode they were laid out for.
 	form.layoutProtocol = editor.protocol
 	form.algoLayout = editor.algoMode
+	form.loginPasswordLayout = editor.loginPasswordShown()
 	*b = hostFormBody{}
 	// The page controls this form declared last paint are stale now; a box is
 	// valid only until the end of the paint that made it.

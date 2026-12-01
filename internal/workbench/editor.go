@@ -36,6 +36,11 @@ type hostEditor struct {
 	// passwordSaved says the password field was filled from the vault when the
 	// dialog opened, so that emptying it means taking the password away.
 	passwordSaved bool
+	// loginPassword answers the password prompt of the host's login command
+	// (su, enable). Like password it is read back from the vault when the dialog
+	// opens, and loginPasswordSaved lets an emptied field take it away.
+	loginPassword      text.Editor
+	loginPasswordSaved bool
 	// keyLostError is the dialog error a failed save put up because the vault's key
 	// is gone. The recovery button shows only while that error is still the one
 	// on screen, so a later, unrelated error does not keep offering it.
@@ -142,11 +147,12 @@ type hostEditor struct {
 	// backspace is the byte the Backspace key of a host that asks for it sends.
 	backspace backspaceKey
 	// viaSSH, clipboard and chromeless are the switches of a VNC or RDP host;
-	// console, noAudio, microphone, standardSecurity and legacyTLS are RDP's
-	// own: the server's console (administrative) session, muting remote sound,
-	// forwarding the local microphone, Standard RDP Security without TLS or NLA,
+	// console, noAudio, microphone, allMonitors, standardSecurity and legacyTLS
+	// are RDP's own: the server's console (administrative) session, muting
+	// remote sound, forwarding the local microphone, covering every monitor
+	// when fullscreen, Standard RDP Security without TLS or NLA,
 	// and the RSA key exchange TLS suites an old server needs.
-	viaSSH, clipboard, console, noAudio, microphone, standardSecurity, legacyTLS, chromeless bool
+	viaSSH, clipboard, console, noAudio, microphone, allMonitors, standardSecurity, legacyTLS, chromeless bool
 	// colorDepth, desktopEncoding and effects are a desktop host's quality
 	// choices: the bits per pixel (zero is 32), the VNC encoding listed first,
 	// and the visual effects an RDP server may render.
@@ -176,6 +182,7 @@ const (
 	fieldColor
 	fieldAlgorithms
 	fieldOTP
+	fieldLoginPassword
 	fieldPassphrase
 	fieldLoginCommand
 	fieldIdleInterval
@@ -206,6 +213,8 @@ func (editor *hostEditor) field(field hostField) *text.Editor {
 		return &editor.algorithms
 	case fieldOTP:
 		return &editor.otp
+	case fieldLoginPassword:
+		return &editor.loginPassword
 	case fieldPassphrase:
 		return &editor.passphrase
 	case fieldLoginCommand:
@@ -404,6 +413,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.loadIdleKeepAlive(host)
 	editor.remoteLogPaths = host.RemoteLogPaths
 	editor.otp, editor.otpSaved, editor.otpRemove = text.Editor{}, false, false
+	editor.loginPassword, editor.loginPasswordSaved = text.Editor{}, false
 	editor.algoMode = host.algoMode()
 	editor.auth, editor.identity, editor.credential = host.Auth, host.Identity, host.Credential
 	editor.sshOptions = host.SSHOptions.Clone()
@@ -443,6 +453,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.console = host.Protocol == protocolRDP && host.Console
 	editor.noAudio = host.Protocol == protocolRDP && host.NoAudio
 	editor.microphone = host.Protocol == protocolRDP && host.Microphone
+	editor.allMonitors = host.Protocol == protocolRDP && host.AllMonitors
 	editor.standardSecurity = host.Protocol == protocolRDP && host.StandardSecurity
 	editor.legacyTLS = host.Protocol == protocolRDP && host.LegacyTLS
 	editor.colorDepth, editor.desktopEncoding, editor.effects = 0, desktop.EncodingAuto, desktop.DefaultEffects()
@@ -518,6 +529,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		host.Console = editor.console
 		host.NoAudio = editor.noAudio
 		host.Microphone = editor.microphone
+		host.AllMonitors = editor.allMonitors
 		host.StandardSecurity = editor.standardSecurity
 		host.LegacyTLS = editor.legacyTLS
 		host.ColorDepth = rdpColorDepth(editor.colorDepth)
@@ -605,6 +617,7 @@ func (editor *hostEditor) reset() {
 	editor.resetIdleKeepAlive()
 	editor.remoteLogPaths = nil
 	editor.otp, editor.otpSaved, editor.otpRemove = text.Editor{}, false, false
+	editor.loginPassword, editor.loginPasswordSaved = text.Editor{}, false
 	editor.algoMode, editor.auth, editor.identity, editor.credential = algoDefault, authAutomatic, "", ""
 	editor.sshOptions = nil
 	editor.identitiesOnly = false
@@ -618,7 +631,7 @@ func (editor *hostEditor) reset() {
 	editor.port.Insert(strconv.Itoa(defaultPort))
 	editor.protocol, editor.terminal, editor.flow = protocolSSH, terminalSSH, serial.FlowNone
 	editor.backspace = backspaceDEL
-	editor.viaSSH, editor.clipboard, editor.console, editor.noAudio, editor.microphone, editor.standardSecurity, editor.legacyTLS, editor.chromeless = false, false, false, false, false, false, false, false
+	editor.viaSSH, editor.clipboard, editor.console, editor.noAudio, editor.microphone, editor.allMonitors, editor.standardSecurity, editor.legacyTLS, editor.chromeless = false, false, false, false, false, false, false, false, false
 	editor.colorDepth, editor.desktopEncoding, editor.effects = 0, desktop.EncodingAuto, desktop.DefaultEffects()
 }
 

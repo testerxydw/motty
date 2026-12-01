@@ -87,7 +87,6 @@ type sftpEmptyScratch struct {
 	canConnect   bool
 	header       ui.Box
 	closeButton  ui.Box
-	sideButton   ui.Box
 	sessionTitle ui.Box
 	openButton   ui.Box
 }
@@ -190,18 +189,13 @@ func (state *State) declareSFTPPanel(c ui.C) {
 	if !local && !view.localOnly {
 		addHeader(hitSFTPLocateTerminal, iconTerminal, messages.Tools.FilesLocateTerminal, !state.canLocateSFTPTerminal(view))
 	}
-	moveIcon, moveHint := state.sftpPanelMoveAction()
 	headerTools = state.orderToolbarTools(toolbarSFTP, headerTools, false)
 	// Reserve More and the gaps on either side of the flexible spacer before
-	// fitting actions. The eye that reports hidden entries on screen keeps its
-	// slot too: it is their status affordance, not just another action.
+	// fitting actions. The hidden-files toggle keeps its slot too: a toggle
+	// stays where it was pressed, and its highlight is the state.
 	const gap = float32(4)
-	hidden := folder.showHidden
 	width := max(s.bounds.Width-2*sftpPad, 0)
-	capacity := max(int((width-sftpHeaderButton-gap)/(sftpHeaderButton+gap)), 0)
-	if hidden {
-		capacity = max(capacity-1, 0)
-	}
+	capacity := max(int((width-sftpHeaderButton-gap)/(sftpHeaderButton+gap))-1, 0)
 	visible := min(len(headerTools), capacity)
 	count := len(headerTools) - visible
 	for i := 0; i < count; i++ {
@@ -209,9 +203,11 @@ func (state *State) declareSFTPPanel(c ui.C) {
 	}
 	s.overflowTools = s.overflow[:count]
 	headerTools = headerTools[:visible]
-	if hidden {
-		headerTools = append(headerTools, barTool{id: hitSFTPHiddenToggle, icon: iconEye, hint: messages.Tools.FilesHideHidden, style: iconButtonActive})
+	hiddenStyle := iconButtonQuiet
+	if folder.showHidden {
+		hiddenStyle = iconButtonActive
 	}
+	headerTools = append(headerTools, barTool{id: hitSFTPHiddenToggle, icon: iconEye, hint: messages.Tools.FilesShowHidden, style: hiddenStyle})
 
 	// icon declares an icon button where it goes; it is painted after Draw.
 	icon := func(side float32, id gfx.ID, glyph uint8, hint string, disabled bool, style iconButtonStyle) {
@@ -239,7 +235,6 @@ func (state *State) declareSFTPPanel(c ui.C) {
 				if session.hasServer() {
 					headerIcon(hitSFTPDetachPanel, iconSFTPTransfer, messages.SFTPWindow.Open, session.phase != sshconn.PhaseConnected || !state.sftpManagersAvailable(), iconButtonQuiet)
 				}
-				headerIcon(hitSFTPPanelSide, moveIcon, moveHint, false, iconButtonQuiet)
 				headerIcon(hitSFTPClose, iconClose, messages.TipSFTPClose, false, iconButtonQuiet)
 			})
 		})
@@ -463,7 +458,9 @@ func (state *State) declareSFTPPanel(c ui.C) {
 			if view.busy || local && view.localBusy {
 				ui.Spinner(c).Size(16, 16)
 			}
-			if folder.searching() {
+			if view.errorText != "" {
+				state.declareSFTPError(c, view, status)
+			} else if folder.searching() {
 				ui.Paragraph(c, status, 3).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(statusColor).Grow(1).MarginSides(4, 0, 4, 0)
 			} else {
 				ui.Text(c, status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(statusColor).Ellipsis().Grow(1)
@@ -794,7 +791,7 @@ func (state *State) declareSFTPListRow(row ui.ListRow, folder *sftpFolder, view 
 	box.Children(func() {
 		inner := ui.Row(c).Fill().Items(ui.Center).PadX(8).Background(background).Radius(radius.control)
 		if focused {
-			inner.Border(1.5, pal.accent)
+			inner.Border(1.5, pal.focus)
 		}
 		inner.Children(contents)
 	})
@@ -1026,7 +1023,11 @@ func (state *State) declareSFTPEditor(c ui.C) {
 			if view.busy {
 				ui.Spinner(c).Size(16, 16)
 			}
-			ui.Text(c, status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(statusColor).Ellipsis().Grow(1)
+			if view.errorText != "" {
+				state.declareSFTPError(c, view, status)
+			} else {
+				ui.Text(c, status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(statusColor).Ellipsis().Grow(1)
+			}
 			if view.busy {
 				// With the file list's own place for it: in the header it did not
 				// fit beside the other three in a panel this narrow.
@@ -1037,6 +1038,31 @@ func (state *State) declareSFTPEditor(c ui.C) {
 			}
 		})
 	})
+}
+
+// declareSFTPError declares the error line of the files panel. An error names
+// the path and the system's reason, which a panel this narrow cuts short, so
+// the line's tooltip shows it whole and a click copies it whole.
+func (state *State) declareSFTPError(c ui.C, view *sftpView, message string) {
+	m := state.messages
+	line := ui.Text(c, message).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.danger).Ellipsis().Grow(1).
+		HitWith(hitSFTPErrorCopy, message, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, Hint: m.SFTPErrorCopyHint}).
+		Tooltip(message + "\n" + m.SFTPErrorCopyHint)
+	if line.Clicked() {
+		state.copySFTPError(view, message)
+	}
+}
+
+// copySFTPError puts the error line on the clipboard and says that it did.
+func (state *State) copySFTPError(view *sftpView, message string) {
+	if state.options.SetClipboardText == nil {
+		return
+	}
+	if err := state.options.SetClipboardText(message); err != nil {
+		state.fileOpenNotice(view.detached, state.messages.SFTPFiles, err.Error(), components.ToastError)
+		return
+	}
+	state.fileOpenNotice(view.detached, state.messages.SFTPFiles, state.messages.SFTPErrorCopied, components.ToastSuccess)
 }
 
 // declareSFTPDialog declares the open file dialog in the page that hosts the
@@ -1516,16 +1542,6 @@ func (state *State) panelHeaderMenuRows(folder *sftpFolder, view *sftpView) menu
 		}
 	}
 	rows.add(components.ContextMenuItem{ID: hitSFTPHeaderFilter, Label: tools.FilesFilterLabel, Icon: lucideIcons[iconSearch], Kind: components.ContextMenuCheckbox, Checked: folder.filterOpen || folder.filterInputEditor().String() != ""})
-	// A toggle with a button on the bar is not repeated here: the menu carries
-	// it only while the bar does not. The eye is on the bar while hidden entries
-	// show, so the row is how they are turned on.
-	if !state.sftpHeaderToolShown(hitSFTPHiddenToggle) {
-		hiddenIcon, hiddenLabel := uint8(iconEyeOff), tools.FilesShowHidden
-		if folder.showHidden {
-			hiddenIcon, hiddenLabel = iconEye, tools.FilesHideHidden
-		}
-		rows.add(components.ContextMenuItem{ID: hitSFTPHeaderHidden, Label: hiddenLabel, Icon: lucideIcons[hiddenIcon], Kind: components.ContextMenuCheckbox, Checked: folder.showHidden})
-	}
 	if !state.sftpHeaderToolShown(hitSFTPFollowToggle) {
 		rows.add(components.ContextMenuItem{ID: hitSFTPHeaderFollow, Label: tools.FilesFollow, Icon: lucideIcons[iconFollowFolder], Kind: components.ContextMenuCheckbox, Checked: !state.sftpFollowOff})
 	}

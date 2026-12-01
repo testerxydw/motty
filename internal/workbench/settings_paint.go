@@ -130,7 +130,7 @@ func (state *State) settingsWorkspaceBounds(window gfx.Rect) gfx.Rect {
 		X:      left + rail,
 		Y:      windowBarHeight,
 		Width:  max(window.Width-left-rail-chrome.shellCardRight, 0),
-		Height: max(window.Height-windowBarHeight-state.toolbarDockBottomReserve(false)-sectionCardMargin, 0),
+		Height: max(window.Height-windowBarHeight-state.toolbarDockBottomReserve(false)-state.sectionCardBottom(), 0),
 	}.Inset(gfx.All(workspaceBorder))
 }
 
@@ -309,6 +309,8 @@ func (page *settingsPage) header(title string, searching bool) {
 			return
 		}
 		switch page.state.settingsCategory {
+		case settingsGeneral, settingsAppearance, settingsTerminal, settingsConnection, settingsFiles:
+			page.headerButtons(components.ButtonAction{ID: hitSettingsRestoreDefaults, Label: page.state.messages.SettingsRestoreDefaults, Variant: components.ButtonOutline})
 		case settingsShortcuts:
 			messages := page.state.messages
 			page.headerButtons(
@@ -449,7 +451,8 @@ func (state *State) paintAppearanceSettings(page *settingsPage) {
 func (state *State) paintTerminalTransparencySetting(page *settingsPage) {
 	c, slider := page.c, &state.terminalTransparency
 	label := state.messages.SettingsTransparency
-	page.lineFor(hitTerminalTransparency, label, state.messages.SettingsTransparencyDescription, 182, func() {
+	// No label association: a slider is dragged, so the row's blank space must not press it.
+	page.lineFor(gfx.ID{}, label, state.messages.SettingsTransparencyDescription, 182, func() {
 		ui.Row(c).Grow(1).Gap(8).Items(ui.Center).Children(func() {
 			wasDragging := slider.Dragging()
 			control := ui.Slider(c, slider).Range(0, 100).Step(1).Label(label).Hit(hitTerminalTransparency, label).Grow(1).Shrink(1)

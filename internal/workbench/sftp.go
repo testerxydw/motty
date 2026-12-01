@@ -156,6 +156,10 @@ type sftpView struct {
 	detached  *sftpWindow // optional native dual-pane owner; transport/navigation stay per view
 	worker    *sftpclient.Worker
 	openFiles func() (sftpclient.Remote, error) // the server's files again, outside the worker's queue; nil when unavailable
+	// shared is the one subsystem this panel's documents read through (see
+	// sftpclient.Shared): a window with eight documents holds one SSH channel,
+	// not eight, on servers that bound the sessions one connection may carry.
+	shared *sftpclient.Shared
 	// transport is the SSH connection this panel's worker opens files on: the
 	// session's own or, when the server refused another channel there, the
 	// panel's separate connection (see sftp_connection.go).
@@ -315,6 +319,9 @@ type sftpView struct {
 	downloadPending       []sftpDownloadRequest
 	downloadConflictName  string
 	downloadConflictCount int
+
+	// revealed is what the latest reveal came to, until settleReveal reads it.
+	revealed sftpRevealed
 }
 
 // sftpListing is one folder as it was last read.
@@ -359,6 +366,7 @@ func (state *State) openSFTP(session *Session) {
 		if session.files.worker == nil {
 			connection, transfer := session.conn, session.host.Transfer
 			session.files.transport = &filesTransport{conn: connection}
+			session.files.resetSharedFiles()
 			session.files.openFiles = func() (sftpclient.Remote, error) {
 				return openRemoteFiles(session.files.transport.connection(), transfer)
 			}
@@ -456,6 +464,29 @@ func (state *State) closeSFTP(session *Session) {
 	session.files = nil
 }
 
+// acquireFiles is the opener a document window's worker uses: a lease on the
+// subsystem every document of this panel shares, opened on first use. The pool
+// is created against openFiles at the moment the first document opens, so it
+// follows the transport the panel is using then.
+func (view *sftpView) acquireFiles() func() (sftpclient.Remote, error) {
+	if view.shared == nil {
+		view.shared = sftpclient.NewShared(view.openFiles)
+	}
+	return view.shared.Acquire
+}
+
+// resetSharedFiles drops the subsystem the documents share. A caller that
+// replaces openFiles with one on another transport or privilege calls it so the
+// next document opens where the panel now reads, never on the connection it
+// left.
+func (view *sftpView) resetSharedFiles() {
+	shared := view.shared
+	view.shared = nil
+	if shared != nil {
+		_ = shared.Close()
+	}
+}
+
 // filesPanelShown reports whether the file panel is open in the active
 // workspace.
 func (state *State) filesPanelShown() bool {
@@ -532,10 +563,6 @@ func (state *State) clickSFTP(id gfx.ID) {
 	}
 	if id == hitSFTPClose || id == hitSFTPDrawerClose {
 		state.hideFilesPanel(session)
-		return
-	}
-	if id == hitSFTPPanelSide {
-		state.toggleSFTPPanelSide()
 		return
 	}
 	view := session.files
@@ -649,7 +676,7 @@ func (state *State) clickSFTP(id gfx.ID) {
 			state.navigateSFTPDirectory(view, view.crumbs[index].path)
 		}
 	case id.Scope() == hitSFTPEntryList && view.searching():
-		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), 1)
+		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), false)
 	case id.Scope() == hitSFTPEntryList && !view.busy:
 		index := view.first + item(id)
 		if index < len(view.rows) {
@@ -1225,6 +1252,7 @@ func (state *State) applySFTPListingNavigation(view *sftpView, remotePath string
 		return
 	}
 	changed := !sameDirectoryTreePath(false, view.path, remotePath)
+	defer state.settleReveal(view)
 	place, restore := view.sftpFolder.acceptNavigation(remotePath, nav)
 	if changed {
 		view.sftpFolder.leaveFilter()
@@ -3414,7 +3442,7 @@ func (state *State) sftpListActivateKey(event gfx.KeyEvent) (gfx.EventResult, bo
 		return gfx.EventResult{}, false
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, 2)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if index >= len(folder.rows) {
@@ -3562,7 +3590,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			index := folder.first + item(event.Target)
 			if folder.searching() {
 				// Enter on a result is a double click on it.
-				state.pressSFTPSearchResult(view, folder, index, 2)
+				state.pressSFTPSearchResult(view, folder, index, true)
 				return gfx.EventResult{Handled: true, Repaint: true}, true
 			}
 			if index < len(folder.rows) {
@@ -3596,7 +3624,9 @@ func (state *State) sftpPathPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 
 // sftpRowPointer opens the row that was double-clicked: a folder is entered, a
 // file is opened for editing. The first click of the pair has already selected
-// the row, so what opens is what was pointed at.
+// the row, so what opens is what was pointed at. The press after a double click
+// is a new single click, so a triple click enters the folder and then selects the
+// row that is now under the pointer.
 func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, bool) {
 	if event.Kind != gfx.PointerDown || event.Button == gfx.PointerButtonSecondary || event.ClickCount < 1 {
 		return gfx.EventResult{}, false
@@ -3618,7 +3648,7 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true}, true
 	}
 	var preSelect []int
-	if event.Button == gfx.PointerButtonPrimary && event.ClickCount == 1 && !folder.searching() &&
+	if event.Button == gfx.PointerButtonPrimary && !event.DoubleClick() && !folder.searching() &&
 		folder.rows[index].selected && event.Modifiers == 0 && selectedSFTPCount(view) > 1 {
 		for i := range folder.rows {
 			if folder.rows[i].selected {
@@ -3626,11 +3656,11 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 			}
 		}
 	}
-	if listRow && event.ClickCount == 1 {
+	if listRow && !event.DoubleClick() {
 		// The List's embedded canvas does not receive ClickInfo, so the panel
 		// keeps applying the click modifiers itself, as before the List.
 		if folder.searching() {
-			state.pressSFTPSearchResult(view, folder, index, 1)
+			state.pressSFTPSearchResult(view, folder, index, false)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 		folder.selectRow(index, event.Modifiers)
@@ -3647,10 +3677,10 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, event.ClickCount)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
-	if event.ClickCount == 1 {
+	if !event.DoubleClick() {
 		// A press, not yet half of a double click. Handling it here keeps the
 		// runtime from also sending a click that would toggle the row again.
 		folder.selectRow(index, event.Modifiers)
@@ -3689,8 +3719,6 @@ func (state *State) clickSFTPPanelHeaderAction(session *Session, view *sftpView,
 		state.clickSFTPFilter(view, hitSFTPFilterToggle)
 	case hitSFTPHeaderEditor:
 		state.openSFTPInEditor(view)
-	case hitSFTPHeaderHidden:
-		state.clickSFTPFilter(view, hitSFTPHiddenToggle)
 	case hitSFTPHeaderFollow:
 		state.toggleSFTPFollow(session)
 	case hitSFTPCalculateDirectorySize:

@@ -46,6 +46,7 @@ var (
 	hitSearch                  = tree.ID(shellHits, "search")
 	hitConnect                 = tree.ID(shellHits, "connect")
 	hitAddHost                 = tree.ID(shellHits, "add-host")
+	hitHostsLocalTerminal      = tree.ID(shellHits, "hosts-local-terminal")
 	hitAddHostEmpty            = tree.ID(shellHits, "add-host-empty")
 	hitImportSSHConfig         = tree.ID(shellHits, "import-ssh-config")
 	hitEditHost                = tree.ID(shellHits, "edit-host")
@@ -517,6 +518,9 @@ type State struct {
 	config         *configstore.Store
 	configBase     *configBase
 	configDefaults configDefaults
+	// pristine is what a state with nothing saved holds, read before any profile
+	// is: the values Restore defaults puts back.
+	pristine savedState
 	// lastSaved is the last state written, to skip a save that would write the
 	// same bytes. hasSaved tells a zero value from no save yet.
 	lastSaved savedState
@@ -651,12 +655,26 @@ type State struct {
 	hostSide           hostCatalogSide
 	systemUserHint     systemUserHintCache
 	hostsPanel         hostsPanel
-	hostSideRows       []hostSideRow
-	hostTreeRows       []hostTreeRow
-	hostList           hostCatalogList
-	hostGridDrag       hostGridDrag
-	hostsScroll        float32
-	tabDrag            tabDrag
+	// panelDocks is the edge each side panel is docked to (dock_plan.go), and
+	// dockDragPanel is 1 plus the panel whose divider the pointer holds.
+	panelDocks    [sidePanelCount]panelDock
+	dockDragPanel uint8
+	panelDockMenu panelDockMenu
+	panelDockDrag panelDockDrag
+	panelDockDraw func(*ui.DrawContext)
+	// dockDragFrom and dockDragStart are the pointer's position along the drag
+	// and the panel's size across its edge when the press began.
+	dockDragFrom, dockDragStart float32
+	// dockDragWorkspace is the workspace whose panel the drag sizes; a drag does
+	// not follow the user into another one.
+	dockDragWorkspace layoutcore.WorkspaceID
+	mux               muxPanel
+	hostSideRows      []hostSideRow
+	hostTreeRows      []hostTreeRow
+	hostList          hostCatalogList
+	hostGridDrag      hostGridDrag
+	hostsScroll       float32
+	tabDrag           tabDrag
 	// tabGhost is where the dragged tab was last drawn, and tabLanding the tab
 	// just dropped, which slides from there to its slot on the next paint.
 	tabGhost      gfx.Point
@@ -828,6 +846,9 @@ type State struct {
 	// It is this computer's own: another computer runs other shells, and the
 	// commands set up its character set and the like.
 	localStartupCommands map[string]string
+	// localShellArgs is the line of launch arguments each local shell program
+	// starts with, by the same key; this computer's own, like the commands.
+	localShellArgs map[string]string
 	// localStartupDialog is the popup that edits one shell's startup command.
 	localStartupDialog localStartupDialog
 	// desktopResolution is the popup that types a custom remote resolution for
@@ -932,7 +953,7 @@ type State struct {
 	sftpWindowOrder     sftpWindowOrder
 	sftpOpenMode        sftpOpenMode
 
-	sftpClearUploads        bool
+	sftpClearCompleted      bool
 	sftpTransferAutoOpenOff bool
 	// filePreviewMB bounds what a document window loads, in megabytes. The Files
 	// settings choose it with a stepper that has no upper bound.
@@ -961,10 +982,6 @@ type State struct {
 	monitorRect             gfx.Rect
 	monitorUI               monitorPageUI
 	monitorMenu             bool
-	monitorResizing         bool
-	monitorResizeGrab       float32
-	monitorResizeWorkspace  layoutcore.WorkspaceID
-	monitorResizeSession    uint32
 	monitorMenuSession      uint32
 	monitorWidth            float32
 	sftpPanelWidth          float32
@@ -1161,6 +1178,7 @@ type State struct {
 	// broadcastTabs narrows broadcastAll to some tabs; nil is every tab.
 	broadcastTabs []layoutcore.WorkspaceID
 	broadcastMenu broadcastMenu
+	encodingMenu  encodingMenu
 
 	// wrapped is scratch for text broken into lines while painting.
 	wrapped [failureLines]string
@@ -1209,7 +1227,6 @@ type State struct {
 	paneSplitters                   []paneSplitterUI
 	terminalDrop                    terminalDrop // the terminal that files being dragged over would be uploaded from
 	terminalUploads                 []terminalUploadBatch
-	draggedContextDivider           bool
 	deck                            layoutcore.Deck
 	workspaceViewCacheID            layoutcore.WorkspaceID
 	workspaceViewRevision           uint64
@@ -1257,6 +1274,10 @@ type State struct {
 	localProxyUI       localProxyUI
 	localProxyOnce     sync.Once
 	localProxyFallback *localProxyManager
+	// Pending credential copy confirmation and clipboard auto-clear state.
+	copyCredentialConfirm copyCredentialConfirm
+	secretClipboard       secretClipboardState
+	secretClipboardTTL    time.Duration
 	// callbacksClosed prevents process-owned workers from reading UI-thread
 	// close state when they wake windows after their owner has gone away.
 	callbacksClosed atomic.Bool
@@ -1318,6 +1339,7 @@ func (state *State) Close() {
 	// save still waiting is dropped rather than fired after the store closes.
 	state.stopTerminalZoomSave()
 	state.stopInlineSnippetSave()
+	state.clearSecretClipboardNow()
 	state.closeAI()
 	state.closeHistory()
 	state.stopSyncTimer()
@@ -1467,7 +1489,8 @@ func (state *State) loadApplicationProfile() {
 	state.keysRows.records = &state.identities
 	state.initForwardList()
 	state.initProxyList()
-	state.configDefaults = defaultsOf(state.snapshot())
+	state.pristine = state.snapshot()
+	state.configDefaults = defaultsOf(state.pristine)
 	config, saved, configBase, report, err := state.openProfile()
 	state.config, state.configBase = config, configBase
 	if config != nil && state.secrets.vault != nil {
@@ -1717,6 +1740,9 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		if hit == hitDialogLoginCommand && state.editor.protocol == protocolSSH {
 			return &state.editor.loginCommand
 		}
+		if hit == hitDialogLoginPassword && state.editor.loginPasswordShown() {
+			return &state.editor.loginPassword
+		}
 		if hit == hitDialogOTP && state.editor.protocol == protocolSSH {
 			return &state.editor.otp
 		}
@@ -1743,8 +1769,11 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.desktopResolution.editor
 		}
 	case modalLocalStartupCommand:
-		if hit == hitLocalStartupField {
+		switch hit {
+		case hitLocalStartupField:
 			return &state.localStartupDialog.editor
+		case hitLocalStartupArgsField:
+			return &state.localStartupDialog.argsEditor
 		}
 	case modalAIRename:
 		if hit == hitAIRenameField {
@@ -2207,6 +2236,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalLocalProxy:
 		state.clickLocalProxy(id)
 		return
+	case modalCopyCredentialConfirm:
+		state.clickCopyCredentialConfirmDialog(id)
+		return
 	}
 	if state.clickHostOrder(id) || state.clickHostsPanel(id) || state.clickToolbarDockMenu(id) || state.clickWorkspaceTemplateManagement(id) ||
 		state.clickHostGroupActions(id) || state.clickTabMenu(id) {
@@ -2232,7 +2264,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.openLocalProxy(session)
 		return
 	}
-	if state.clickRemoteStats(id) {
+	if state.clickRemoteStats(id) || state.clickMux(id) {
 		return
 	}
 	if state.clickMonitor(id) {
@@ -2346,6 +2378,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case id == hitShortcutClearAll:
 		state.shortcuts.unbindAll()
 		state.save()
+	case id == hitSettingsRestoreDefaults:
+		state.confirmRestoreSettingsDefaults()
 	case id == hitShortcutReset:
 		state.shortcuts = defaultShortcuts()
 		state.dropSnippetChordsTaken()
@@ -2358,7 +2392,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.importSSHConfig()
 	case id == hitLocalTerminalElevated:
 		state.startElevatedTerminal("")
-	case id == hitLocalTerminal || id == hitWindowLocalTerminal:
+	case id == hitLocalTerminal || id == hitWindowLocalTerminal || id == hitHostsLocalTerminal:
 		state.openLocalTerminal()
 	case id == hitGitHub:
 		state.openExternal(aboutRepoURL)
@@ -2982,6 +3016,12 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 	if result := state.toolbarDockPointer(event); result.Handled {
 		return result
 	}
+	if result := state.dockHandlePointer(event); result.Handled {
+		return result
+	}
+	if result, handled := state.dockDividerPointer(event); handled {
+		return result
+	}
 	if result, handled := state.hostsPanelPointer(event); handled {
 		return result
 	}
@@ -3101,9 +3141,6 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		if result, handled := state.databaseTabPointer(event); handled {
 			return result
 		}
-	}
-	if result, handled := state.contextDividerPointer(event); handled {
-		return result
 	}
 	if result, handled := state.monitorPointer(event); handled {
 		return result
@@ -3360,6 +3397,9 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 			}
 		}
 	}
+	if event.Key == gfx.KeyEscape && !event.Release && state.cancelPanelDockDrag() {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if result := state.toolbarDockKey(event); result.Handled {
 		return result
 	}
@@ -3495,6 +3535,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 	if result := state.remoteSearchKey(event); result.Handled {
 		return result
 	}
+	if result, handled := state.dockDividerKey(event); handled {
+		return result
+	}
 	if result, handled := state.monitorKey(event); handled {
 		return result
 	}
@@ -3609,6 +3652,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.sessionLinkKey(event); handled {
+		return result
+	}
+	if result, handled := state.copyCredentialConfirmKey(event); handled {
 		return result
 	}
 	if result, handled := state.terminalFindKey(event); handled {
