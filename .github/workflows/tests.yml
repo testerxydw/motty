@@ -164,7 +164,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go build -o "$RUNNER_TEMP/transparency-sshd" ./tools/e2esshd
+          # e2esshd is a module of its own, like the patched x/crypto, so the
+          # root module cannot name it as a package: build it where it lives.
+          (cd tools/e2esshd && go build -o "$RUNNER_TEMP/transparency-sshd" .)
           "$RUNNER_TEMP/transparency-sshd" 2222 > "$RUNNER_TEMP/transparency-sshd.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
