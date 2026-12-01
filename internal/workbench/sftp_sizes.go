@@ -298,6 +298,11 @@ func (state *State) calculateSFTPSizes(view *sftpView, local bool, roots map[str
 	ctx, cancel := context.WithCancel(context.Background())
 	invalidate := state.options.Invalidate
 	channel := &sftpSizeChannel{open: view.openFiles}
+	// The window decides whether the walk may borrow its connection here, on the
+	// goroutine that owns the view. Doing it inside the walk would read the view
+	// from another goroutine while a closing window clears it, which the race
+	// detector reports as a conflict between this walk and onClosed.
+	connection := sftpSizeExecutor(state, view, local)
 	go func() {
 		defer channel.close()
 		if !local {
@@ -309,7 +314,7 @@ func (state *State) calculateSFTPSizes(view *sftpView, local bool, roots map[str
 			join = func(dir, name string) string { return path.Join(dir, name) }
 		}
 		task := &sftpSizeTask{
-			ctx: ctx, cancel: cancel, connection: sftpSizeExecutor(state, view, local),
+			ctx: ctx, cancel: cancel, connection: connection,
 			partial: m.FolderSizePartialFmt, apply: apply,
 			walker: &sftpSizeWalker{local: local, open: channel.reader, join: join, incomplete: m.FolderSizeIncompleteFmt},
 		}
