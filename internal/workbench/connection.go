@@ -216,6 +216,10 @@ type Options struct {
 	// NewWindow creates another independent workbench window through Viva's
 	// application lifecycle. Nil means the host did not enable multi-window.
 	NewWindow func() error
+	// InitialLocalTerminal asks this window to open a local shell after unlock.
+	InitialLocalTerminal *LocalTerminalLaunch
+	// NewLocalTerminalWindow opens a separate window for a command-line request.
+	NewLocalTerminalWindow func(LocalTerminalLaunch) error
 	// OpenContentWindow is Viva's reusable native content-window factory.
 	OpenContentWindow func(app.Config, *gfx.Canvas) (*app.ContentWindow, error)
 	// CloseWindow closes this window the way its close button does. Command+W
@@ -713,6 +717,7 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 	}
 	if session.term != nil {
 		session.term.recording.stop()
+		state.stopTerminalOutputLog(session.term)
 	}
 	if !automatic {
 		state.cancelReconnect(session)
@@ -771,7 +776,17 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 		// An SSH host whose terminal runs over mosh: the SSH connection is the
 		// bootstrap, and the session has no SSH server once it is up.
 		config, _ := state.sshConfigFor(session, host)
-		session.conn = state.newMoshConn(session, host, config)
+		session.conn = state.newBootConn(session, host, config, "mosh", launchMosh)
+		state.finishStartingConnection(session, automatic)
+		return
+	}
+	if host.et() {
+		// An SSH host whose terminal runs over Eternal Terminal: the SSH
+		// connection starts etterminal, and the session has no SSH server once
+		// the terminal is up.
+		config, _ := state.sshConfigFor(session, host)
+		launch := launchET(etDialer(host, state.proxyForHost(host)), session.jumpPath != "")
+		session.conn = state.newBootConn(session, host, config, "et", launch)
 		state.finishStartingConnection(session, automatic)
 		return
 	}
@@ -787,8 +802,8 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 	// terminal (ADR 0025).
 	config.PrimaryShell = true
 	if valid && state.shareConnections == shareConnectionsOn && !avoidShare {
-		if shared, _ := state.shareFrom(session, host); shared != nil {
-			session.conn, session.shared = shared, true
+		if shared, lender := state.shareFrom(session, host); shared != nil {
+			session.conn, session.shared, session.sharedFrom = shared, true, lender.ID
 			state.finishStartingConnection(session, automatic)
 			// Nothing will report that it is connected, so say so now: the shell
 			// starts here instead of on a wake nobody would send.
@@ -989,7 +1004,9 @@ func (state *State) Wake() {
 		// bound on how many connections one restore opens.
 		state.startRestoredLocalSessions()
 		state.connectRestoredSessions()
-		state.openStartupSessions()
+		if state.options.InitialLocalTerminal == nil {
+			state.openStartupSessions()
+		}
 	}
 	state.applyLinkChange()
 	state.advanceReconnects()
@@ -1138,6 +1155,11 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 	case sshconn.PhaseConnected:
 		session.tone = toneOK
 		session.filledSecret = ""
+		session.inheritedPasswordName, session.inheritedPassword = "", ""
+		if session.typedPendingValue != "" {
+			session.typedPasswordName, session.typedPassword = session.typedPendingName, session.typedPendingValue
+			session.typedPendingName, session.typedPendingValue = "", ""
+		}
 		if previousPhase != sshconn.PhaseConnected {
 			state.tell(session, toldBanner, status)
 			state.sayStreamOpened(session)
@@ -1161,6 +1183,8 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.sudoCommands, session.sudoPassword = false, ""
 		state.endDesktop(session)
 		session.pendingSecretName, session.pendingSecretValue = "", ""
+		session.pendingCredentialHostID, session.pendingCredentialID = 0, ""
+		session.forgetTypedPassword()
 		state.stopSessionForwards(session.ID, true)
 		state.closeCompletionPath(session)
 		state.closeSFTP(session)
@@ -1178,6 +1202,8 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.sudoCommands, session.sudoPassword = false, ""
 		state.endDesktop(session)
 		session.pendingSecretName, session.pendingSecretValue = "", ""
+		session.pendingCredentialHostID, session.pendingCredentialID = 0, ""
+		session.forgetTypedPassword()
 		state.stopSessionForwards(session.ID, true)
 		state.closeCompletionPath(session)
 		state.closeSFTP(session)
@@ -1247,6 +1273,7 @@ func (state *State) closeDisconnectedShell(session *Session) {
 		}
 		if len(output) > 0 {
 			terminal.recording.append(state.now(), terminalRecordingOutput, output)
+			state.appendTerminalOutputLog(terminal, output)
 			terminal.write(output)
 			state.goLive(session)
 		}
@@ -1261,6 +1288,7 @@ func (state *State) closeDisconnectedShell(session *Session) {
 	state.abortLoginOnDisconnect(session)
 	terminal.login = loginCommand{}
 	terminal.recording.stop()
+	state.stopTerminalOutputLog(terminal)
 	terminal.ended = true
 	terminal.pasteQueue = terminalPasteQueue{}
 	terminal.preedit = app.TextState{}
@@ -1673,6 +1701,9 @@ func (state *State) closeModal() {
 	state.passwordInputs = nil
 	state.passwordQuestions = nil
 	state.passwordError = ""
+	state.passwordCredential = ""
+	state.passwordCredentialOpen = false
+	state.passwordCredentialAnchor = gfx.Rect{}
 	state.keyPassphrase = text.Editor{}
 	state.keyPassphraseError = ""
 	state.secrets.unlock = text.Editor{}
@@ -1741,6 +1772,9 @@ func (state *State) clickHostKey(id gfx.ID) {
 // clickPassword handles the password dialog. Cancel and the close button
 // cancel the connection.
 func (state *State) clickPassword(id gfx.ID) {
+	if state.clickPasswordCredential(id) {
+		return
+	}
 	switch id {
 	case hitPasswordSave:
 		state.secrets.save = !state.secrets.save

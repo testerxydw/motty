@@ -97,7 +97,7 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		// Which navigation entries and cloud-sync categories this computer
 		// hides or excludes: restoreLocal applies both, and the sync scope test
 		// holds that one computer's selection never reaches another.
-		"hidden_nav": true, "sync_excluded": true,
+		"hidden_nav": true, "nav_order": true, "sync_excluded": true,
 		// SQL text, favorites and table projections belong to this computer, not the shared profiles.
 		"database_history": true, "database_favorites": true, "database_query_folders": true, "database_column_views": true,
 		// The multi-line paste confirmation belongs to this computer. Its
