@@ -192,14 +192,14 @@ func TestSidebarSettingsReorderMovesThePages(t *testing.T) {
 	last := len(pages) - 1
 	state.moveSidebarPage(last, 1)
 	rows := state.navPages()
-	if rows[1].page != navPageNotes {
-		t.Fatalf("the moved row is %v, want notes", rows[1].page)
+	if rows[1].page != navPageDatabases {
+		t.Fatalf("the moved row is %v, want databases", rows[1].page)
 	}
-	if got := state.sidebarEditor.pages[1].page; got != navPageNotes {
+	if got := state.sidebarEditor.pages[1].page; got != navPageDatabases {
 		t.Fatalf("the open dialog still lists %v at the new place", got)
 	}
 	keys := state.navOrderKeys()
-	if len(keys) != len(sidebarPages) || keys[1] != navPageNotes.key() {
+	if len(keys) != len(sidebarPages) || keys[1] != navPageDatabases.key() {
 		t.Fatalf("saved order %v does not name the moved row second", keys)
 	}
 
@@ -225,7 +225,7 @@ func TestSidebarOrderCleansASavedOrder(t *testing.T) {
 	for _, item := range state.navPages() {
 		got = append(got, item.page)
 	}
-	want := []navPage{navPageNotes, navPageHosts, navPageSnippets, navPageWorkspaces, navPageMonitor, navPageSessionLogs, navPageKeychain, navPageProxies, navPageForwards, navPageKnownHosts}
+	want := []navPage{navPageNotes, navPageHosts, navPageSnippets, navPageWorkspaces, navPageMonitor, navPageSessionLogs, navPageKeychain, navPageProxies, navPageForwards, navPageKnownHosts, navPageDatabases}
 	if !slices.Equal(got, want) {
 		t.Fatalf("cleaned order %v, want %v", got, want)
 	}
