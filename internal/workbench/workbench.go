@@ -376,7 +376,6 @@ var (
 	hitTerminalMenuClosePane      = tree.ID(terminalMenuHits, "terminal-menu-close-pane")
 	hitTerminalMenuFiles          = tree.ID(terminalMenuHits, "terminal-menu-files")
 	hitTerminalMenuStats          = tree.ID(terminalMenuHits, "terminal-menu-stats")
-	hitLocalTerminal              = tree.ID(terminalMenuHits, "local-terminal")
 	hitTerminalMenuReconnect      = tree.ID(terminalMenuHits, "terminal-menu-reconnect")
 	hitTerminalMenuRestart        = tree.ID(terminalMenuHits, "terminal-menu-restart")
 	hitTerminalMenuDisconnect     = tree.ID(terminalMenuHits, "terminal-menu-disconnect")
@@ -730,6 +729,11 @@ type State struct {
 	groupActions          hostGroupActions
 	tabRename             tabRename
 	tabInline             tabInline
+	// hostsSearchFocusDone records that the first paint of this window has
+	// decided where the keyboard goes; an empty window hands it to the hosts
+	// search box, where its first connection is named.
+	hostsSearchFocusDone bool
+
 	// pendingFocus asks the click that just ran for the keyboard, for a click
 	// that opened a field of its own and has no event result to carry it out.
 	pendingFocus      gfx.ID
@@ -974,15 +978,11 @@ type State struct {
 	// sftpTypeIcons is the system icon of each file extension, shared by every
 	// row and every listing. A nil map means none has been asked for yet.
 	sftpTypeIcons map[string]*fileIconSlot
-	// sftpColumnSizeWidth and sftpColumnModifiedWidth are the widths the user
-	// dragged the file lists' columns to; zero until a width was chosen, when
-	// the lists keep their width-based defaults. sftpColumnWidthsChosen says a
-	// drag or a double click has replaced those defaults.
+	// Column widths are keyed by their identity, so a reordered column keeps its width.
 	// sftpColumnModifiedText and sftpColumnShortText are what the modification
 	// time and its year-less form measure at the current interface font and
 	// text size, refreshed on every paint.
-	sftpColumnSizeWidth     float32
-	sftpColumnModifiedWidth float32
+	sftpColumnDraggedWidths sftpColumnMetrics
 	sftpColumnWidthsChosen  bool
 	sftpColumnModifiedText  float32
 	sftpColumnShortText     float32
@@ -1021,8 +1021,9 @@ type State struct {
 	terminalWordSeparators                        string
 	terminalWordEditor                            text.Editor
 	// hiddenHostTags are the keys of the built-in tag suggestions deleted in
-	// Settings; see host_tag_settings.go.
-	hiddenHostTags []string
+	// Settings, and customHostTags the tags added there, which are suggested
+	// whether or not a host has them; see host_tag_settings.go.
+	hiddenHostTags, customHostTags []string
 	// tabTitleMode selects the dynamic label without changing the stored name.
 	tabTitleMode           tabTitleMode
 	backgroundOutputAlerts bool
@@ -1236,7 +1237,8 @@ type State struct {
 	panes                           []Pane
 	paneSplits                      []PaneSplit
 	paneSplitters                   []paneSplitterUI
-	terminalDrop                    terminalDrop // the terminal that files being dragged over would be uploaded from
+	terminalDrop                    terminalDrop     // the terminal that files being dragged over would be uploaded from
+	terminalPathDrop                terminalPathDrop // the terminal a file window's drag would type the row's path into
 	terminalUploads                 []terminalUploadBatch
 	deck                            layoutcore.Deck
 	workspaceViewCacheID            layoutcore.WorkspaceID
@@ -1249,6 +1251,11 @@ type State struct {
 	// split from the directory of the pane it came from, taken by the session
 	// that opens in the new pane.
 	pendingDirectory string
+	// pendingContainerSudo is the sudo authorization the next command tab starts
+	// with: set by a container shell while the tools' switch holds one, taken by
+	// the session that opens. A tab clears it once its shell starts or fails.
+	pendingContainerSudo         bool
+	pendingContainerSudoPassword string
 
 	// Prompt state, filled when a connection asks a question.
 	hostKeyDescription          string
@@ -1256,6 +1263,7 @@ type State struct {
 	sudoSFTP                    sudoSFTPDialog
 	passwordInputs              []dialogField
 	passwordQuestions           []sshconn.Question
+	passwordContextScratch      []string
 	passwordError               string
 	passwordDescription         string
 	passwordCredential          string
@@ -1477,6 +1485,9 @@ func New(options Options) *State {
 		_ = json.Unmarshal(prefs, &saved)
 		if state.winChrome.remember {
 			window, _ := configstore.ReadLocal(context.Background(), state.options.StatePath, configFormat, windowKey(state.windowID, buildinfo.Development))
+			if len(window) == 0 && state.windowID == 1 {
+				window, _ = configstore.ReadLocal(context.Background(), state.options.StatePath, configFormat, discardedWindowPlacementKey())
+			}
 			state.restoreWindowPlacement(applyWindowState(saved, window, state.windowID))
 		}
 		state.restoreWindowAppearance(saved)
@@ -2415,7 +2426,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.importSSHConfig()
 	case id == hitLocalTerminalElevated:
 		state.startElevatedTerminal("")
-	case id == hitLocalTerminal || id == hitWindowLocalTerminal || id == hitHostsLocalTerminal:
+	case id == hitWindowLocalTerminal || id == hitHostsLocalTerminal:
 		state.openLocalTerminal()
 	case id == hitGitHub:
 		state.openExternal(aboutRepoURL)
@@ -2928,6 +2939,9 @@ func (state *State) connectParsed(parsed connection) {
 	}
 	adhoc.finish()
 	adhoc.Label = adhoc.target
+	if parsed.label != "" {
+		adhoc.Label = parsed.label
+	}
 	state.openParsedHost(adhoc, parsed.files)
 }
 
@@ -3920,6 +3934,8 @@ func (state *State) createHostSessionWithConnection(host Host, address string, c
 	state.pendingWorkspace, state.pendingPane = 0, 0
 	directory := state.pendingDirectory
 	state.pendingDirectory = ""
+	sudo, sudoPassword := state.pendingContainerSudo, state.pendingContainerSudoPassword
+	state.pendingContainerSudo, state.pendingContainerSudoPassword = false, ""
 	if pane, ok := state.deck.Pane(workspaceID, paneID); !ok || pane.SessionID != 0 {
 		var err error
 		workspaceID, paneID, err = state.deck.Create(title)
@@ -3932,6 +3948,9 @@ func (state *State) createHostSessionWithConnection(host Host, address string, c
 		return nil
 	}
 	session.setStartDirectory(directory)
+	if command != "" && sudo {
+		session.containerSudo, session.containerSudoPassword = true, sudoPassword
+	}
 	state.activeSessionID = session.ID
 	state.setActiveSection(sectionTerminal)
 	state.status = state.messages.StatusOpened + session.Title
@@ -4054,7 +4073,14 @@ func (state *State) hostsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	case gfx.KeyEnter:
 		switch {
 		case event.Target == hitSearch:
-			state.connectTyped()
+			if state.typedQuery() != "" {
+				state.connectTyped()
+				return handled, true
+			}
+			// The window opens with the keyboard in this box, so an empty box
+			// keeps the old no-focus meaning: connect the selected host,
+			// provided the search box has not hidden it.
+			state.connectSelectedHost()
 			return handled, true
 		case state.isHostRow(event.Target):
 			host, _ := state.hostForRow(event.Target)
@@ -4062,15 +4088,23 @@ func (state *State) hostsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			state.openHostSession(host)
 			return handled, true
 		case event.Target.IsZero():
-			// Nothing is focused: Enter connects the selected host, provided
-			// the search box has not hidden it.
-			if host, ok := state.selectedHost(); ok && state.hostIsVisible(host.ID) {
-				state.openHostSession(host)
+			if state.connectSelectedHost() {
 				return handled, true
 			}
 		}
 	}
 	return gfx.EventResult{}, false
+}
+
+// connectSelectedHost connects the selected host unless the search box hides
+// it, and reports whether a session started.
+func (state *State) connectSelectedHost() bool {
+	host, ok := state.selectedHost()
+	if !ok || !state.hostIsVisible(host.ID) {
+		return false
+	}
+	state.openHostSession(host)
+	return true
 }
 
 func (state *State) isHostRow(id gfx.ID) bool {

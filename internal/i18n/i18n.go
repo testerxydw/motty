@@ -526,6 +526,7 @@ type Messages struct {
 	ShortcutPreviousTab                  string
 	ShortcutTabNumber                    string
 	ShortcutClearScreen                  string
+	ShortcutSelectAll                    string
 	RecordingStart                       string
 	RecordingStop                        string
 	RecordingExport                      string
@@ -884,6 +885,7 @@ type Messages struct {
 	HostKeyForget                  string
 	HostKeyForgetHint              string
 	PasswordTitle                  string
+	VerificationTitle              string // a keyboard-interactive round with no password question
 	PasswordDescription            string
 	PasswordLabel                  string
 	PasswordHint                   string

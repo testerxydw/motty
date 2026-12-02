@@ -1105,6 +1105,7 @@ func (state *State) applyHostGroup(group string) bool {
 }
 
 func (state *State) hostDataChanged() {
+	state.indexHosts()
 	state.reconcileDashboard()
 	state.sshSyncMark()
 	state.visible = nil

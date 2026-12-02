@@ -247,6 +247,8 @@ type Options struct {
 	// OpenDirectory chooses one local directory for recursive transfers. Nil
 	// uses app.OpenDirectory.
 	OpenDirectory func(app.OpenDirectoryOptions) (string, error)
+	// OpenDirectories chooses local folders for a single batch upload.
+	OpenDirectories func(app.OpenDirectoryOptions) ([]string, error)
 	// Raise brings this window to the front, for a request from outside (a link,
 	// or a second launch). Nil leaves the window where it is.
 	Raise func()
@@ -475,6 +477,9 @@ func (options Options) withDefaults() Options {
 	}
 	if options.OpenDirectory == nil {
 		options.OpenDirectory = app.OpenDirectory
+	}
+	if options.OpenDirectories == nil {
+		options.OpenDirectories = app.OpenDirectories
 	}
 	if options.OpenPath == nil {
 		options.OpenPath = app.OpenPath
@@ -1245,6 +1250,12 @@ func (state *State) closeDisconnectedShell(session *Session) {
 	terminal := session.term
 	if terminal == nil || terminal.shell == nil {
 		return
+	}
+	// The transfer goroutine owns these bytes until it stops. Waiting here keeps
+	// a binary file off the screen; drawing it would ring the bell for every 0x07.
+	if session.transfer.loop != nil {
+		session.transfer.loop.stop()
+		session.transfer.ownsRead = false
 	}
 	pending := terminal.shell.Drain(terminal.rx[:0])
 	terminal.rx = terminal.rx[:0]
