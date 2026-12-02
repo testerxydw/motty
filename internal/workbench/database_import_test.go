@@ -136,7 +136,7 @@ func TestDatabaseImportMappingSkipsReordersAndPreservesValues(t *testing.T) {
 	if !reflect.DeepEqual(mapped.columns, []string{"name", "id"}) || !reflect.DeepEqual(mapped.rows[0], []any{long, "1"}) || !reflect.DeepEqual(mapped.rows[1], []any{nil, "2"}) {
 		t.Fatalf("mapped import = %#v", mapped)
 	}
-	header, rows := databaseImportPreview(dialog, mapped, "NULL")
+	header, rows := databaseImportPreview(dialog, mapped, "NULL", 5)
 	if header != "name | id" || len(rows) != 2 || !strings.Contains(rows[0], "…") || rows[1] != "NULL | 2" {
 		t.Fatalf("preview = %q, %#v", header, rows)
 	}
@@ -170,6 +170,7 @@ func databaseImportTestWindow() *databaseWindow {
 	state.messages.Database.WriteBlocked = "writes are blocked"
 	state.messages.Database.ProductionProtectionTitle = "production protection"
 	state.messages.Database.ProductionProtectionMessage = "confirm every production write"
+	state.messages.Database.ImportProductionAck = "confirm production import"
 	return &databaseWindow{
 		owner: state, profile: databaseProfile{Kind: dbclient.MySQL},
 		client: &fakeDatabaseClient{kind: dbclient.MySQL}, browseDatabase: "app", browseTable: "users",
@@ -198,6 +199,7 @@ func TestDatabaseImportRejectsStaleSnapshots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stale := databaseImportTestWindow()
 			stale.openDatabaseImport("rows.csv", databaseImportData{columns: []string{"id"}, rows: [][]any{{"1"}}})
+			stale.advanceDatabaseImport()
 			contextSnapshot := stale.importDialog.context
 			mutate(stale)
 			if stale.databaseImportContextCurrent(contextSnapshot) {
@@ -226,7 +228,13 @@ func TestDatabaseImportHonorsReadOnlyAndProductionProtection(t *testing.T) {
 	window.profile.ReadOnly = false
 	window.profile.ProductionProtection = true
 	window.openDatabaseImport("rows.csv", imported)
-	window.submitDatabaseImport()
+	window.advanceDatabaseImport()
+	window.advanceDatabaseImport()
+	if window.pendingWrite != nil || window.importDialog == nil || window.importDialog.error == "" {
+		t.Fatalf("production import executed without acknowledgement: pending=%v dialog=%+v ack=%t protection=%t", window.pendingWrite, window.importDialog, window.importDialog != nil && window.importDialog.productionAck, window.profile.ProductionProtection)
+	}
+	window.importDialog.productionAck = true
+	window.advanceDatabaseImport()
 	if window.pendingWrite == nil || window.pendingWrite.title != window.owner.messages.Database.ProductionProtectionTitle || !strings.Contains(window.pendingWrite.message, window.owner.messages.Database.ProductionProtectionMessage) {
 		t.Fatalf("production-protected import = %#v", window.pendingWrite)
 	}
@@ -236,7 +244,8 @@ func TestDatabaseImportSubmitBuildsParameterizedInsert(t *testing.T) {
 	window := databaseImportTestWindow()
 	payload := "1'); DROP TABLE users; --"
 	window.openDatabaseImport("rows.csv", databaseImportData{columns: []string{"name", "id"}, rows: [][]any{{payload, "7"}}})
-	window.submitDatabaseImport()
+	window.advanceDatabaseImport()
+	window.advanceDatabaseImport()
 	if window.importDialog != nil || !window.confirmQuery || window.pendingWrite == nil {
 		t.Fatal("valid mapping did not enter write confirmation")
 	}

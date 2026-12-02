@@ -40,6 +40,10 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 			}
 			ui.Text(c, fmt.Sprintf(m.AutoRefreshSecondsFmt, int(databaseSessionRefreshInterval/time.Second))).
 				FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Shrink(0)
+			if ui.Button(c, m.KillSession).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowSessionKill, m.KillSession).
+				Disabled(!w.canKillSession()).Shrink(0).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowSessionKill) })
+			}
 			ui.Spacer(c)
 			ui.Text(c, fmt.Sprintf(m.SessionLastOKFmt, w.sessionRefreshStatus())).
 				FontSize(c.Theme().Metrics.FontSizeS).Color(pal.faint).Shrink(1).Ellipsis()
@@ -59,7 +63,11 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 			ui.Text(c, m.Truncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning)
 		}
 		ui.Row(c).Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, m.SessionReadOnlyHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
+			hint := m.SessionReadOnlyHint
+			if w.client != nil && w.sessionProcessTable.Selected() < 0 {
+				hint = m.SelectSessionHint
+			}
+			ui.Text(c, hint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
 			if w.profile.ReadOnly {
 				button := w.declareUnlockButton(c)
 				if button.Clicked() {

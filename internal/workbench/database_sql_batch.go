@@ -21,6 +21,10 @@ const (
 	databaseSQLSkipped   = "skipped"
 )
 
+// databaseSQLBatchTabLimit is where the result strip stops using tabs and falls
+// back to a select: past ten statements the tabs would clip their labels.
+const databaseSQLBatchTabLimit = 10
+
 type databaseSQLStatement struct {
 	statement string
 	state     string
@@ -79,6 +83,7 @@ func (w *databaseWindow) startSQLBatch(statements []string) {
 		batch.statements[index] = databaseSQLStatement{statement: statement, state: databaseSQLPending}
 	}
 	w.sqlBatch, w.sqlBatchChoice = batch, ""
+	w.batchSelectedStatement = ""
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.batchResultError = ""
 	w.clearResultProjection()
@@ -232,6 +237,7 @@ func (w *databaseWindow) resetSQLBatch() {
 		w.sqlBatch.cancel()
 	}
 	w.sqlBatch, w.sqlBatchChoice = nil, ""
+	w.batchSelectedStatement = ""
 	w.sqlBatchSerial++
 }
 
@@ -245,6 +251,7 @@ func (w *databaseWindow) showSQLBatchResult(batch *databaseSQLBatch, index int) 
 	}
 	entry := batch.statements[index]
 	w.sqlBatchChoice = strconv.Itoa(index)
+	w.batchSelectedStatement = entry.statement
 	w.result, w.resultColumns, w.resultError, w.elapsed = entry.result, append([]string(nil), entry.result.Columns...), entry.err, entry.elapsed
 	w.clearResultProjection()
 	w.schemaMode = false
@@ -267,7 +274,7 @@ func (w *databaseWindow) sqlBatchOptions(m i18n.DatabaseMessages) ([]string, fun
 	return ids, func(id string) string {
 		index, _ := strconv.Atoi(id)
 		entry := w.sqlBatch.statements[index]
-		return fmt.Sprintf("%d/%d · %s · %s", index+1, len(w.sqlBatch.statements), w.sqlBatchStateText(entry.state, m), databaseChoiceSnippet(entry.statement, 32))
+		return fmt.Sprintf("#%d · %s", index+1, w.sqlBatchStateText(entry.state, m))
 	}
 }
 
@@ -292,11 +299,22 @@ func (w *databaseWindow) declareSQLBatchResults(c ui.C) {
 	if w.sqlBatch == nil {
 		return
 	}
-	ids, label := w.sqlBatchOptions(w.owner.messages.Database)
+	m := w.owner.messages.Database
+	ids, label := w.sqlBatchOptions(m)
 	ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(w.owner.messages.Database.SQLBatchProgressFmt, w.sqlBatchProgress(), len(w.sqlBatch.statements))).
+		ui.Text(c, fmt.Sprintf(m.SQLBatchProgressFmt, w.sqlBatchProgress(), len(w.sqlBatch.statements))).
 			FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(0)
-		if ui.Select(c, &w.sqlBatchChoice, ids, label, ui.WithID(hitDatabaseWindowSQLResults)).Label(w.owner.messages.Database.Query).Grow(1).Shrink(1).FillHeight().Changed() {
+		if len(ids) <= databaseSQLBatchTabLimit {
+			// Short statements read better as tabs; the hit keeps the historical
+			// selector identity so input routing and tests still find the strip.
+			ui.Row(c).Grow(1).Shrink(1).FillHeight().Hit(hitDatabaseWindowSQLResults, m.Query).Children(func() {
+				if ui.Tabs(c, &w.sqlBatchChoice, ids, label).FillWidth().FillHeight().Changed() {
+					w.selectSQLBatchResult(w.sqlBatchChoice)
+				}
+			})
+			return
+		}
+		if ui.Select(c, &w.sqlBatchChoice, ids, label, ui.WithID(hitDatabaseWindowSQLResults)).Label(m.Query).Grow(1).Shrink(1).FillHeight().Changed() {
 			w.selectSQLBatchResult(w.sqlBatchChoice)
 		}
 	})

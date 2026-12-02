@@ -16,6 +16,9 @@ func (w *databaseWindow) syncBrowserTab(previous, current databaseBrowserTab) {
 	if previous == current {
 		return
 	}
+	if previous == databaseBrowserMonitor {
+		w.stopRedisMonitor()
+	}
 	if previous == databaseBrowserSessions {
 		w.stopSessionRefresh()
 		return
@@ -38,6 +41,16 @@ func (w *databaseWindow) refreshSessions() {
 	w.invalidate()
 	go func() {
 		process, status, err := w.loadSessionSnapshot(ctx, client, kind)
+		connectionID := w.sessionConnectionID
+		if err == nil && connectionID == "" {
+			if provider, ok := client.(interface {
+				ConnectionID(context.Context) (string, error)
+			}); ok {
+				if id, idErr := provider.ConnectionID(ctx); idErr == nil {
+					connectionID = id
+				}
+			}
+		}
 		w.post(generation, func() {
 			if serial != w.sessionRefreshSerial {
 				return
@@ -48,6 +61,7 @@ func (w *databaseWindow) refreshSessions() {
 			} else {
 				w.sessionProcessResult, w.sessionStatusResult = process, status
 				w.sessionProcessRows, w.sessionStatusRows = process.Rows, status.Rows
+				w.sessionConnectionID = connectionID
 				w.sessionLastRefresh = time.Now()
 				w.sessionRefreshError = ""
 			}

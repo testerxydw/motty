@@ -86,6 +86,20 @@ var (
 	hitDatabaseWindowImport                       = tree.ID(databaseWindowHits, "import")
 	hitDatabaseWindowImportColumn                 = tree.Feature("database-window-import-column")
 	hitDatabaseWindowImportNext                   = tree.ID(databaseWindowHits, "import-next")
+	hitDatabaseWindowImportBack                   = tree.ID(databaseWindowHits, "import-back")
+	hitDatabaseWindowImportAck                    = tree.ID(databaseWindowHits, "import-ack")
+	hitDatabaseWindowSessionKill                  = tree.ID(databaseWindowHits, "session-kill")
+	hitDatabaseWindowSessionKillConfirm           = tree.ID(databaseWindowHits, "session-kill-confirm")
+	hitDatabaseWindowSessionKillCancel            = tree.ID(databaseWindowHits, "session-kill-cancel")
+	hitDatabaseWindowCompare                      = tree.ID(databaseWindowHits, "compare")
+	hitDatabaseWindowCompareClose                 = tree.ID(databaseWindowHits, "compare-close")
+	hitDatabaseWindowCompareTable                 = tree.ID(databaseWindowHits, "compare-table")
+	hitDatabaseWindowRelations                    = tree.ID(databaseWindowHits, "relations")
+	hitDatabaseWindowRelationsClose               = tree.ID(databaseWindowHits, "relations-close")
+	hitDatabaseWindowAISQL                        = tree.ID(databaseWindowHits, "ai-sql")
+	hitDatabaseWindowAISQLClose                   = tree.ID(databaseWindowHits, "ai-sql-close")
+	hitDatabaseWindowAISQLGenerate                = tree.ID(databaseWindowHits, "ai-sql-generate")
+	hitDatabaseWindowAISQLPrompt                  = tree.ID(databaseWindowHits, "ai-sql-prompt")
 	hitDatabaseWindowAddRow                       = tree.ID(databaseWindowHits, "add-row")
 	hitDatabaseWindowBatchSet                     = tree.ID(databaseWindowHits, "batch-set")
 	hitDatabaseWindowBatchFindReplace             = tree.ID(databaseWindowHits, "batch-find-replace")
@@ -127,6 +141,26 @@ var (
 	hitDatabaseWindowStructureRows                = tree.Sub(databaseWindowHits, tree.Name("structure-rows"))
 	hitDatabaseWindowStructureScrollbar           = tree.ID(databaseWindowHits, "structure-scrollbar")
 	hitDatabaseWindowStructureHorizontalScrollbar = tree.ID(databaseWindowHits, "structure-horizontal-scrollbar")
+	hitDatabaseWindowDesigner                     = tree.ID(databaseWindowHits, "designer")
+	hitDatabaseWindowDesignerAdd                  = tree.ID(databaseWindowHits, "designer-add")
+	hitDatabaseWindowDesignerGenerate             = tree.ID(databaseWindowHits, "designer-generate")
+	hitDatabaseWindowDesignerClose                = tree.ID(databaseWindowHits, "designer-close")
+	hitDatabaseWindowDesignerName                 = tree.Sub(databaseWindowHits, tree.Name("designer-name"))
+	hitDatabaseWindowDesignerType                 = tree.Sub(databaseWindowHits, tree.Name("designer-type"))
+	hitDatabaseWindowDesignerDefault              = tree.Sub(databaseWindowHits, tree.Name("designer-default"))
+	hitDatabaseWindowDesignerComment              = tree.Sub(databaseWindowHits, tree.Name("designer-comment"))
+	hitDatabaseWindowDesignerRemove               = tree.Sub(databaseWindowHits, tree.Name("designer-remove"))
+	hitDatabaseWindowDesignerRestore              = tree.Sub(databaseWindowHits, tree.Name("designer-restore"))
+	hitDatabaseWindowDesignerIndexAdd             = tree.ID(databaseWindowHits, "designer-index-add")
+	hitDatabaseWindowDesignerIndexName            = tree.Sub(databaseWindowHits, tree.Name("designer-index-name"))
+	hitDatabaseWindowDesignerIndexColumns         = tree.Sub(databaseWindowHits, tree.Name("designer-index-columns"))
+	hitDatabaseWindowDesignerIndexRemove          = tree.Sub(databaseWindowHits, tree.Name("designer-index-remove"))
+	hitDatabaseWindowDesignerIndexRestore         = tree.Sub(databaseWindowHits, tree.Name("designer-index-restore"))
+	hitDatabaseWindowDuplicate                    = tree.ID(databaseWindowHits, "duplicate")
+	hitDatabaseWindowDuplicateClose               = tree.ID(databaseWindowHits, "duplicate-close")
+	hitDatabaseWindowDuplicateGenerate            = tree.ID(databaseWindowHits, "duplicate-generate")
+	hitDatabaseWindowDuplicateName                = tree.ID(databaseWindowHits, "duplicate-name")
+	hitDatabaseWindowDuplicateData                = tree.ID(databaseWindowHits, "duplicate-data")
 	hitDatabaseWindowSessionRefresh               = tree.ID(databaseWindowHits, "session-refresh")
 	hitDatabaseWindowSessionAutoRefresh           = tree.ID(databaseWindowHits, "session-auto-refresh")
 	hitDatabaseWindowSessionRows                  = tree.Sub(databaseWindowHits, tree.Name("session-rows"))
@@ -147,6 +181,14 @@ var (
 	hitDatabaseWindowRedisFormValue               = tree.ID(databaseWindowHits, "redis-form-value")
 	hitDatabaseWindowRedisFormTTL                 = tree.ID(databaseWindowHits, "redis-form-ttl")
 	hitDatabaseWindowSQLResults                   = tree.ID(databaseWindowHits, "sql-results")
+	hitDatabaseWindowRedisConsoleClear            = tree.ID(databaseWindowHits, "redis-console-clear")
+	hitDatabaseWindowRedisConsoleHistory          = tree.Sub(databaseWindowHits, tree.Name("redis-console-history"))
+	hitDatabaseWindowRedisMonitorStart            = tree.ID(databaseWindowHits, "redis-monitor-start")
+	hitDatabaseWindowRedisMonitorStop             = tree.ID(databaseWindowHits, "redis-monitor-stop")
+	hitDatabaseWindowRedisMonitorPause            = tree.ID(databaseWindowHits, "redis-monitor-pause")
+	hitDatabaseWindowRedisMonitorClear            = tree.ID(databaseWindowHits, "redis-monitor-clear")
+	hitDatabaseWindowRedisMonitorCopy             = tree.ID(databaseWindowHits, "redis-monitor-copy")
+	hitDatabaseWindowRedisMonitorChannel          = tree.ID(databaseWindowHits, "redis-monitor-channel")
 )
 
 type databaseClient interface {
@@ -202,79 +244,86 @@ type databaseWindow struct {
 	closed     bool
 	connecting bool
 
-	clientStarting         bool
-	generation             uint64
-	commandSerial          uint64
-	connectCtx             context.Context
-	connectCancel          context.CancelFunc
-	connectDiscard         func()
-	connectError           string
-	readOnlyUntil          time.Time
-	unlockDialog           bool
-	unlockChoice           string
-	query                  text.Editor
-	queryField             ui.Field
-	favoriteName           text.Editor
-	favoriteField          ui.Field
-	favoriteStatement      text.Editor
-	favoriteStatementField ui.Field
-	favoriteDialog         bool
-	favoriteError          string
-	favoriteEditing        string
-	favoriteFolderChoice   string
-	library                databaseQueryLibraryUI
-	folderNameField        ui.Field
-	exportFormat           string
-	result                 dbclient.Result
-	resultColumns          []string
-	resultView             databaseColumnView
-	displayColumns         []string
-	columnIndexes          []int
-	displayRows            [][]string
-	resultFromBrowser      bool
-	resultError            string
-	actionError            string
-	running                bool
-	commandCancel          context.CancelFunc
-	elapsed                time.Duration
-	sqlBatch               *databaseSQLBatch
-	sqlBatchSerial         uint64
-	sqlBatchChoice         string
-	sqlCompletion          databaseSQLCompletionUI
-	sqlAssistNotice        string
-	schemaMode             bool
-	schemaKind             string
-	schemaDatabase         string
-	redisCursor            string
-	redisBrowser           *databaseRedisBrowser
-	redisMatchField        ui.Field
-	redisJumpField         ui.Field
-	redisFormKeyField      ui.Field
-	redisFormValueField    ui.Field
-	redisFormTTLField      ui.Field
-	pendingQuery           string
-	confirmQuery           bool
-	confirmTitle           string
-	confirmMessage         string
-	pendingWrite           *databasePendingWrite
-	importDialog           *databaseImportDialog
-	editDialog             bool
-	editError              string
-	editRow                int
-	inserting              bool
-	editFields             []databaseEditField
-	batchDialog            bool
-	batchMode              string
-	batchError             string
-	batchEditor            databaseBatchEditor
-	batchResultError       string
-	redisEditor            *databaseRedisEditor
-	browseDatabase         string
-	browseTable            string
-	table                  ui.TableState
-	resultSelection        ui.Selection
-	columns                []components.TableColumn
-	rows                   databaseResultSource
+	clientStarting           bool
+	generation               uint64
+	commandSerial            uint64
+	connectCtx               context.Context
+	connectCancel            context.CancelFunc
+	connectDiscard           func()
+	connectError             string
+	readOnlyUntil            time.Time
+	unlockDialog             bool
+	unlockChoice             string
+	query                    text.Editor
+	queryField               ui.Field
+	favoriteName             text.Editor
+	favoriteField            ui.Field
+	favoriteStatement        text.Editor
+	favoriteStatementField   ui.Field
+	favoriteDialog           bool
+	favoriteError            string
+	favoriteEditing          string
+	favoriteFolderChoice     string
+	library                  databaseQueryLibraryUI
+	folderNameField          ui.Field
+	exportFormat             string
+	exportScope              string
+	exportLoading            bool
+	result                   dbclient.Result
+	resultColumns            []string
+	resultView               databaseColumnView
+	displayColumns           []string
+	columnIndexes            []int
+	displayRows              [][]string
+	resultFromBrowser        bool
+	resultError              string
+	actionError              string
+	running                  bool
+	commandCancel            context.CancelFunc
+	elapsed                  time.Duration
+	sqlBatch                 *databaseSQLBatch
+	sqlBatchSerial           uint64
+	sqlBatchChoice           string
+	batchSelectedStatement   string
+	sqlCompletion            databaseSQLCompletionUI
+	sqlAssistNotice          string
+	schemaMode               bool
+	schemaKind               string
+	schemaDatabase           string
+	redisCursor              string
+	redisBrowser             *databaseRedisBrowser
+	redisMatchField          ui.Field
+	redisJumpField           ui.Field
+	redisFormKeyField        ui.Field
+	redisFormValueField      ui.Field
+	redisFormTTLField        ui.Field
+	redisMonitor             *databaseRedisMonitor
+	redisMonitorMode         string
+	redisMonitorChannel      text.Editor
+	redisMonitorChannelField ui.Field
+	pendingQuery             string
+	confirmQuery             bool
+	confirmTitle             string
+	confirmMessage           string
+	pendingWrite             *databasePendingWrite
+	importDialog             *databaseImportDialog
+	editDialog               bool
+	editError                string
+	editRow                  int
+	inserting                bool
+	editFields               []databaseEditField
+	batchDialog              bool
+	batchMode                string
+	batchError               string
+	batchEditor              databaseBatchEditor
+	batchResultError         string
+	redisEditor              *databaseRedisEditor
+	browseDatabase           string
+	browseTable              string
+	table                    ui.TableState
+	resultSelection          ui.Selection
+	columns                  []components.TableColumn
+	rows                     databaseResultSource
 
 	browserTab             databaseBrowserTab
 	browserSidebar         ui.SplitterState
@@ -311,6 +360,9 @@ type databaseWindow struct {
 	sortError              string
 	columnError            string
 	columnWidthSliders     []ui.SliderState
+	headerSort             databaseGridSort
+	designer               databaseTableDesigner
+	duplicate              databaseDuplicateTable
 	pageJump               text.Editor
 	pagination             pagination.State
 	resultTotal            int
@@ -331,12 +383,20 @@ type databaseWindow struct {
 	structureIndexError    string
 	structureText          string
 	structureError         string
+	compare                databaseCompareDialog
+	compareSerial          uint64
+	relations              databaseRelationsDialog
+	relationsSerial        uint64
+	aiSQL                  databaseAISQLDialog
+	aiSQLSerial            uint64
 
 	sessionProcessResult  dbclient.Result
 	sessionStatusResult   dbclient.Result
 	sessionProcessRows    [][]string
 	sessionStatusRows     [][]string
 	sessionProcessTable   ui.TableState
+	sessionConnectionID   string
+	sessionKill           databaseSessionKill
 	sessionStatusTable    ui.TableState
 	sessionProcessSource  databaseResultSource
 	sessionStatusSource   databaseResultSource
@@ -416,6 +476,7 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 	w.redisFormKeyField.Bind(&w.redisBrowser.formKey)
 	w.redisFormValueField.Bind(&w.redisBrowser.formValue)
 	w.redisFormTTLField.Bind(&w.redisBrowser.formTTL)
+	w.redisMonitorChannelField.Bind(&w.redisMonitorChannel)
 	w.clearMySQLStructure()
 	w.queryField.Bind(&w.query)
 	w.favoriteField.Bind(&w.favoriteName)
@@ -497,6 +558,7 @@ func (w *databaseWindow) connect() {
 	w.closeDatabaseImport()
 	w.resetSessionState()
 	w.resetRedisBrowser()
+	w.resetRedisMonitor()
 	w.cancelCommand()
 	w.resetSQLBatch()
 	if w.client != nil {
@@ -952,10 +1014,43 @@ func (w *databaseWindow) act(id gfx.ID) {
 		}
 		return
 	}
+	if w.aiSQL.open {
+		switch id {
+		case hitDatabaseWindowAISQLClose, hitDatabaseWindowClose:
+			w.closeAISQL()
+		case hitDatabaseWindowAISQLGenerate:
+			w.generateAISQL()
+		}
+		return
+	}
+	if w.compare.open {
+		if id == hitDatabaseWindowCompareClose || id == hitDatabaseWindowClose {
+			w.closeCompareTable()
+		}
+		return
+	}
+	if w.relations.open {
+		if id == hitDatabaseWindowRelationsClose || id == hitDatabaseWindowClose {
+			w.closeRelations()
+		}
+		return
+	}
+	if w.sessionKill.open {
+		switch id {
+		case hitDatabaseWindowSessionKillConfirm:
+			w.submitSessionKill()
+		case hitDatabaseWindowSessionKillCancel, hitDatabaseWindowClose:
+			w.closeSessionKill()
+			w.invalidate()
+		}
+		return
+	}
 	if w.importDialog != nil {
 		switch id {
 		case hitDatabaseWindowImportNext:
-			w.submitDatabaseImport()
+			w.advanceDatabaseImport()
+		case hitDatabaseWindowImportBack:
+			w.retreatDatabaseImport()
 		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
 			w.closeDatabaseImport()
 			w.invalidate()
@@ -1114,10 +1209,50 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.resetBrowserFilter()
 	case id == hitDatabaseWindowStructureOpen:
 		w.showBrowserStructure()
+	case id == hitDatabaseWindowDesigner:
+		w.openTableDesigner()
+	case id == hitDatabaseWindowDesignerAdd:
+		w.addDesignerField()
+	case id == hitDatabaseWindowDesignerGenerate:
+		w.generateDesignerSQL()
+	case id == hitDatabaseWindowDesignerClose:
+		w.closeTableDesigner()
+	case id.Scope() == hitDatabaseWindowDesignerRemove:
+		if index, ok := id.In(hitDatabaseWindowDesignerRemove); ok {
+			w.removeDesignerField(index)
+		}
+	case id.Scope() == hitDatabaseWindowDesignerRestore:
+		if index, ok := id.In(hitDatabaseWindowDesignerRestore); ok {
+			w.restoreDesignerField(index)
+		}
+	case id == hitDatabaseWindowDesignerIndexAdd:
+		w.addDesignerIndex()
+	case id.Scope() == hitDatabaseWindowDesignerIndexRemove:
+		if index, ok := id.In(hitDatabaseWindowDesignerIndexRemove); ok {
+			w.removeDesignerIndex(index)
+		}
+	case id.Scope() == hitDatabaseWindowDesignerIndexRestore:
+		if index, ok := id.In(hitDatabaseWindowDesignerIndexRestore); ok {
+			w.restoreDesignerIndex(index)
+		}
+	case id == hitDatabaseWindowDuplicate:
+		w.openDuplicateTable()
+	case id == hitDatabaseWindowDuplicateClose:
+		w.closeDuplicateTable()
+	case id == hitDatabaseWindowDuplicateGenerate:
+		w.generateDuplicateSQL()
 	case id == hitDatabaseWindowCopyCell:
 		w.copyPreviewCell()
 	case id == hitDatabaseWindowSessionRefresh:
 		w.refreshSessions()
+	case id == hitDatabaseWindowSessionKill:
+		w.openKillSession()
+	case id == hitDatabaseWindowCompare:
+		w.openCompareTable()
+	case id == hitDatabaseWindowRelations:
+		w.openRelations()
+	case id == hitDatabaseWindowAISQL:
+		w.openAISQL()
 	case id == hitDatabaseWindowSessionAutoRefresh:
 		w.toggleSessionAutoRefresh()
 	case id == hitDatabaseWindowRedisMatchApply:
@@ -1134,6 +1269,18 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.openRedisKeyForm("ttl")
 	case id == hitDatabaseWindowRedisFormSave:
 		w.submitRedisKeyForm()
+	case id == hitDatabaseWindowRedisConsoleClear:
+		w.clearRedisConsoleHistory()
+	case id == hitDatabaseWindowRedisMonitorStart:
+		w.startRedisMonitor()
+	case id == hitDatabaseWindowRedisMonitorStop:
+		w.stopRedisMonitor()
+	case id == hitDatabaseWindowRedisMonitorPause:
+		w.toggleRedisMonitorPause()
+	case id == hitDatabaseWindowRedisMonitorClear:
+		w.clearRedisMonitor()
+	case id == hitDatabaseWindowRedisMonitorCopy:
+		w.copyRedisMonitor()
 	}
 }
 
@@ -1423,6 +1570,7 @@ func (w *databaseWindow) dispose() {
 	w.closed = true
 	w.lockWrites()
 	w.resetSessionState()
+	w.resetRedisMonitor()
 	w.cancel()
 	w.invalidateConnectAttempt()
 	w.cancelCommand()

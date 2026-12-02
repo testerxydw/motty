@@ -422,6 +422,17 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 			t.Fatal(err)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowImportNext))
+		host.until(t, func() bool { return w.importDialog != nil && w.importDialog.step == 3 })
+		if w.confirmQuery || w.pendingWrite != nil {
+			t.Fatal("mapping step entered write confirmation")
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("import preview layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowImportNext))
 		host.until(t, func() bool { return w.confirmQuery && w.pendingWrite != nil })
 		wantMessage := fmt.Sprintf(state.messages.Database.ImportMessage, 2, "`app`.`users`")
 		if w.pendingWrite.message != wantMessage {

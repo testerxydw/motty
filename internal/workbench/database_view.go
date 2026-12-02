@@ -60,6 +60,15 @@ type databaseSortSpec struct {
 	descending bool
 }
 
+// databaseGridSort is the sort the grid's header last reported. The window
+// remembers it so a repaint of an already applied header sort does not start
+// another browse: ui.TableState.Sort keeps reporting the chosen column.
+type databaseGridSort struct {
+	active     bool
+	column     int
+	descending bool
+}
+
 type databaseViewColumn struct {
 	name   string
 	width  int

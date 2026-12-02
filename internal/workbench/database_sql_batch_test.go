@@ -324,6 +324,12 @@ func TestDatabaseSQLBatchNativeLayoutShowsProgressAndPartialFailure(t *testing.T
 		if !contains(painted, state.messages.Database.SQLBatchPartial) {
 			t.Fatalf("partial failure notice not painted: %v", painted)
 		}
+		if w.batchSelectedStatement != "SELECT 2" {
+			t.Fatalf("selected batch statement = %q", w.batchSelectedStatement)
+		}
+		if !contains(painted, "SELECT 2") || !contains(painted, "second failed") {
+			t.Fatalf("failed statement message not painted: %v", painted)
+		}
 		w.close()
 		cancel()
 	})

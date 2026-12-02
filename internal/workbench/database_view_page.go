@@ -255,7 +255,7 @@ func (w *databaseWindow) declareBrowserDataPanel(c ui.C) {
 		return
 	}
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(1).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+	ui.Column(c).Grow(1).Shrink(1).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
 		ui.Row(c).Height(38).Shrink(0).Gap(8).Items(ui.Center).PadSides(10, 0, 8, 10).Children(func() {
 			title := m.Filter
 			switch w.dataPanel {
@@ -360,14 +360,15 @@ func (w *databaseWindow) declareSorts(c ui.C) {
 	m := w.owner.messages.Database
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(c, m.AddSort).Small().Ghost().Disabled(w.running || len(w.sorts) >= databaseMaxSorts).Clicked() {
+			if ui.Button(c, m.AddSort).Small().Ghost().Icon(lucideIcons[iconPlus]).Disabled(w.running || len(w.sorts) >= databaseMaxSorts).Clicked() {
 				c.After(func() { w.addBrowserSort() })
 			}
+			if ui.Button(c, m.Reset).Small().Ghost().Disabled(w.running || len(w.sorts) == 0).Clicked() {
+				c.After(func() { w.resetBrowserSorts() })
+			}
+			ui.Spacer(c)
 			if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Disabled(w.running).Clicked() {
 				c.After(func() { w.applyBrowserSorts() })
-			}
-			if ui.Button(c, m.Reset).Small().Ghost().Disabled(w.running).Clicked() {
-				c.After(func() { w.resetBrowserSorts() })
 			}
 		})
 		if w.sortError != "" {
@@ -377,23 +378,31 @@ func (w *databaseWindow) declareSorts(c ui.C) {
 			sort := &w.sorts[index]
 			sortIndex := index
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, strconv.Itoa(index+1)).Width(24)
+				ui.Text(c, strconv.Itoa(index+1)).Width(24).Shrink(0)
 				column := sort.column
-				ui.Select(c, &column, w.resultColumns, func(value string) string { return value }).Width(240).Shrink(0)
+				ui.Select(c, &column, w.resultColumns, func(value string) string { return value }).Grow(1).Shrink(1)
 				if column != sort.column {
 					c.After(func() { w.sorts[sortIndex].column = column; w.invalidate() })
 				}
-				descending := sort.descending
-				ui.Select(c, &descending, []bool{false, true}, func(value bool) string {
-					if value {
-						return m.SortDescending
-					}
-					return m.SortAscending
-				}).Width(140).Shrink(0)
-				if descending != sort.descending {
-					c.After(func() { w.sorts[sortIndex].descending = descending; w.invalidate() })
+				ascending := ui.Button(c, m.SortAscending).Small()
+				if sort.descending {
+					ascending = ascending.Ghost()
+				} else {
+					ascending = ascending.Variant(components.ButtonSecondary)
 				}
-				if ui.Button(c, m.Remove).Small().Ghost().Clicked() {
+				if ascending.Clicked() {
+					c.After(func() { w.sorts[sortIndex].descending = false; w.invalidate() })
+				}
+				descending := ui.Button(c, m.SortDescending).Small()
+				if sort.descending {
+					descending = descending.Variant(components.ButtonSecondary)
+				} else {
+					descending = descending.Ghost()
+				}
+				if descending.Clicked() {
+					c.After(func() { w.sorts[sortIndex].descending = true; w.invalidate() })
+				}
+				if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Clicked() {
 					c.After(func() { w.removeBrowserSort(sortIndex) })
 				}
 			})

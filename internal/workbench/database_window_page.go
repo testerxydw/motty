@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,7 +90,7 @@ func (w *databaseWindow) declareToolbar(c ui.C) {
 		if w.exportFormat == "" {
 			w.exportFormat = "csv"
 		}
-		formats := []string{"csv", "json", "jsonl"}
+		formats := []string{"csv", "json", "jsonl", "tsv", "markdown"}
 		if w.profile.Kind == dbclient.MySQL {
 			formats = append(formats, "sql")
 		}
@@ -110,9 +111,17 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 	}
 	ui.Column(c).Fill().Gap(6).MarginSides(0, 0, 0, 10).Children(func() {
 		ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, "SQL").FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().MutedForeground)
+			title := "SQL"
+			if w.profile.Kind == dbclient.Redis {
+				title = m.Console
+			}
+			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().MutedForeground)
 			ui.Text(c, strings.ToUpper(string(w.profile.Kind))).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.accent)
 			ui.Spacer(c)
+			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.AISQL).Small().Ghost().Hit(hitDatabaseWindowAISQL, m.AISQL).
+				Disabled(w.client == nil).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowAISQL) })
+			}
 			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.SQLFormat).Small().Ghost().Hit(hitDatabaseWindowSQLFormat, m.SQLFormat).
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowSQLFormat) })
@@ -128,6 +137,9 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 		w.queryField.Disabled = w.client == nil || w.running
 		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Grow(1).Shrink(1).FillWidth()
 		w.declareSQLCompletion(c, queryBox)
+		if w.profile.Kind == dbclient.Redis {
+			w.declareRedisConsoleHistory(c)
+		}
 		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 			hint := m.QueryHint
 			if w.profile.ReadOnly {
@@ -190,6 +202,10 @@ func (w *databaseWindow) declareResult(c ui.C) {
 		ui.Divider(c).Background(pal.line)
 		w.declareSQLBatchResults(c)
 		if len(w.resultColumns) == 0 {
+			if w.sqlBatch != nil && w.batchSelectedStatement != "" {
+				w.declareSQLBatchMessage(c)
+				return
+			}
 			message := m.EmptyResult
 			if w.connectError != "" {
 				message = w.connectError
@@ -233,6 +249,38 @@ func (w *databaseWindow) declareResult(c ui.C) {
 				w.declareBrowserCellInspector(c)
 			})
 		}
+	})
+}
+
+// declareSQLBatchMessage shows a batch statement that returned no columns: the
+// original statement plus its outcome, so a failed or non-row statement stays
+// readable instead of collapsing into a bare "empty result".
+func (w *databaseWindow) declareSQLBatchMessage(c ui.C) {
+	m, pal := w.owner.messages.Database, w.owner.pal
+	status, tint := m.EmptyResult, pal.muted
+	if index, err := strconv.Atoi(w.sqlBatchChoice); err == nil && index >= 0 && index < len(w.sqlBatch.statements) {
+		entry := w.sqlBatch.statements[index]
+		switch entry.state {
+		case databaseSQLFailed:
+			status, tint = entry.err, pal.danger
+			if status == "" {
+				status = m.SQLStateFailed
+			}
+		case databaseSQLSucceeded:
+			status, tint = m.SQLStateSucceeded, pal.success
+			if entry.result.Affected > 0 {
+				status = fmt.Sprintf(m.AffectedFmt, entry.result.Affected)
+			}
+		default:
+			status = w.sqlBatchStateText(entry.state, m)
+		}
+	}
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).FillWidth().Gap(8).Pad(12).Children(func() {
+			ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Ellipsis()
+			ui.Divider(c).Background(pal.line)
+			ui.Paragraph(c, w.batchSelectedStatement, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(pal.muted).LineHeight(22)
+		})
 	})
 }
 

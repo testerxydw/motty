@@ -453,6 +453,69 @@ func TestDatabaseResultExportFormatsAndPrivateFile(t *testing.T) {
 	}
 }
 
+func TestDatabaseResultTSVAndMarkdownEscapeCells(t *testing.T) {
+	result := dbclient.Result{
+		Columns: []string{"id", "note", "tag"},
+		Rows:    [][]string{{"1", "", "a\tb"}, {"2", "x\ny", "a|b"}},
+		Nulls:   [][]bool{{false, true, false}, {false, false, false}},
+	}
+	tsvData, err := databaseResultTSVExport(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTSV := "id\tnote\ttag\n1\t\ta\\tb\n2\tx\\ny\ta|b\n"
+	if string(tsvData) != wantTSV {
+		t.Fatalf("TSV export = %q, want %q", tsvData, wantTSV)
+	}
+	markdownData, err := databaseResultMarkdownExport(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMarkdown := "| id | note | tag |\n| --- | --- | --- |\n| 1 |  | a\tb |\n| 2 | x<br>y | a\\|b |\n"
+	if string(markdownData) != wantMarkdown {
+		t.Fatalf("Markdown export = %q, want %q", markdownData, wantMarkdown)
+	}
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	for _, format := range []string{"tsv", "markdown"} {
+		var requested app.SaveFileOptions
+		state.options.SaveFile = func(options app.SaveFileOptions) (string, error) {
+			requested = options
+			return filepath.Join(t.TempDir(), "result."+format), nil
+		}
+		w := &databaseWindow{owner: state, result: result}
+		w.exportResult(format)
+		if w.actionError != "" || requested.DefaultExtension != format || !strings.HasSuffix(requested.SuggestedName, "."+format) {
+			t.Fatalf("%s export request=%+v error=%q", format, requested, w.actionError)
+		}
+	}
+}
+
+func TestDatabaseExportScopeStatement(t *testing.T) {
+	window := &databaseWindow{
+		profile: databaseProfile{Kind: dbclient.MySQL}, browseDatabase: "app", browseTable: "users",
+		resultColumns: []string{"id", "name"}, filterApplied: "Ada",
+		appliedSorts: []databaseSortSpec{{column: "id", descending: true}},
+	}
+	window.exportScope = "filtered"
+	statement, err := window.exportScopeStatement()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SELECT * FROM `app`.`users` WHERE CONCAT_WS(' ', `id`, `name`) LIKE CONCAT('%', CONVERT(0x416461 USING utf8mb4), '%') ORDER BY `id` DESC LIMIT 10001"
+	if statement != want {
+		t.Fatalf("filtered export statement = %q, want %q", statement, want)
+	}
+	window.exportScope = "table"
+	statement, err = window.exportScopeStatement()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statement != "SELECT * FROM `app`.`users` LIMIT 10001" {
+		t.Fatalf("table export statement = %q", statement)
+	}
+}
+
 func TestDatabaseResultNullFormatsPreserveValuesAndRoundTrip(t *testing.T) {
 	result := dbclient.Result{
 		Columns: []string{"id", "note", "tag", "note"},

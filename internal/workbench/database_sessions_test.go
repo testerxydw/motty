@@ -346,3 +346,46 @@ func TestDatabaseSessionsNativeMinimumWindow(t *testing.T) {
 		host.until(t, func() bool { return !w.sessionAutoRefresh })
 	})
 }
+
+func TestDatabaseSessionKillTargetsRowsAndProtectsCurrentConnection(t *testing.T) {
+	state := &State{}
+	state.messages.Database.WriteBlocked = "writes are blocked"
+	window := &databaseWindow{
+		owner:   state,
+		profile: databaseProfile{Kind: dbclient.MySQL, ID: "profile"},
+		client:  &fakeDatabaseClient{kind: dbclient.MySQL},
+		sessionProcessResult: dbclient.Result{
+			Columns: []string{"Id", "User", "Host", "db", "Command"},
+			Rows:    [][]string{{"7", "app", "10.0.0.1:5", "shop", "Sleep"}},
+		},
+		sessionProcessRows: [][]string{{"7", "app", "10.0.0.1:5", "shop", "Sleep"}},
+	}
+	window.sessionProcessTable.Select(0)
+	if !window.canKillSession() {
+		t.Fatal("selected session is not killable")
+	}
+	if statement := window.sessionKillStatement("7"); statement != "KILL 7" {
+		t.Fatalf("MySQL kill statement = %q", statement)
+	}
+	window.openKillSession()
+	if !window.sessionKill.open || window.sessionKill.id != "7" || window.sessionKill.user != "app" ||
+		window.sessionKill.host != "10.0.0.1:5" || window.sessionKill.database != "shop" || window.sessionKill.command != "Sleep" {
+		t.Fatalf("kill dialog = %+v", window.sessionKill)
+	}
+	window.closeSessionKill()
+	window.profile.Kind = dbclient.Redis
+	if statement := window.sessionKillStatement("7"); statement != "CLIENT KILL ID 7" {
+		t.Fatalf("Redis kill statement = %q", statement)
+	}
+	window.profile.Kind = dbclient.MySQL
+	window.sessionConnectionID = "7"
+	if window.canKillSession() {
+		t.Fatal("current connection is killable")
+	}
+	window.sessionConnectionID = "9"
+	window.profile.ReadOnly = true
+	window.openKillSession()
+	if window.sessionKill.open || window.actionError == "" {
+		t.Fatalf("read-only kill dialog opened: %+v error=%q", window.sessionKill, window.actionError)
+	}
+}

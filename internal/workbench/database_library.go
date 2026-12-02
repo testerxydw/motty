@@ -25,6 +25,7 @@ const (
 	databaseFavoriteNameLength = 80
 	databaseSQLExportMaxBytes  = 16 << 20
 	databaseSQLExportMaxRows   = 10000
+	databaseExportRowLimit     = databaseSQLExportMaxRows
 )
 
 type databaseHistoryEntry struct {
@@ -446,6 +447,76 @@ func databaseResultJSONL(result dbclient.Result) ([]byte, error) {
 	return data.Bytes(), nil
 }
 
+func databaseResultTSVExport(result dbclient.Result) ([]byte, error) {
+	var data bytes.Buffer
+	writeRow := func(cells []string) {
+		for index, cell := range cells {
+			if index > 0 {
+				data.WriteByte('\t')
+			}
+			data.WriteString(databaseTSVCell(cell))
+		}
+		data.WriteByte('\n')
+	}
+	writeRow(result.Columns)
+	for rowIndex, row := range result.Rows {
+		cells := make([]string, len(row))
+		for index, value := range row {
+			if databaseResultIsNull(result, rowIndex, index) {
+				value = ""
+			}
+			cells[index] = value
+		}
+		writeRow(cells)
+	}
+	return data.Bytes(), nil
+}
+
+// databaseTSVCell keeps one value on one TSV line: tabs and line breaks become
+// their escaped forms, and NULL is written as an empty cell by the caller.
+func databaseTSVCell(value string) string {
+	return strings.NewReplacer("\t", `\t`, "\r", `\r`, "\n", `\n`).Replace(value)
+}
+
+func databaseResultMarkdownExport(result dbclient.Result) ([]byte, error) {
+	var data bytes.Buffer
+	writeRow := func(cells []string) {
+		data.WriteByte('|')
+		for _, cell := range cells {
+			data.WriteString(" ")
+			data.WriteString(databaseMarkdownCell(cell))
+			data.WriteString(" |")
+		}
+		data.WriteByte('\n')
+	}
+	writeRow(result.Columns)
+	separators := make([]string, len(result.Columns))
+	for index := range separators {
+		separators[index] = "---"
+	}
+	writeRow(separators)
+	for rowIndex, row := range result.Rows {
+		cells := make([]string, len(row))
+		for index, value := range row {
+			if databaseResultIsNull(result, rowIndex, index) {
+				value = ""
+			}
+			cells[index] = value
+		}
+		writeRow(cells)
+	}
+	return data.Bytes(), nil
+}
+
+// databaseMarkdownCell keeps a value inside its table cell: pipes are escaped
+// and line breaks become <br>; NULL is written as an empty cell by the caller.
+func databaseMarkdownCell(value string) string {
+	value = strings.ReplaceAll(value, "|", `\|`)
+	value = strings.ReplaceAll(value, "\r\n", "<br>")
+	value = strings.ReplaceAll(value, "\n", "<br>")
+	return strings.ReplaceAll(value, "\r", "<br>")
+}
+
 func validateDatabaseResultExport(result dbclient.Result) error {
 	if result.ValueTruncated {
 		return errors.New("result contains truncated values")
@@ -467,16 +538,83 @@ func validateDatabaseResultExport(result dbclient.Result) error {
 	return nil
 }
 
+func (w *databaseWindow) canScopeExport() bool {
+	return w.profile.Kind == dbclient.MySQL && w.browseTable != "" && w.client != nil && !w.running && !w.exportLoading
+}
+
 func (w *databaseWindow) exportResult(format string) {
-	if len(w.result.Columns) == 0 || len(w.result.Rows) == 0 {
+	if w.canScopeExport() && w.exportScope != "" && w.exportScope != "current" {
+		w.exportScopedResult(format)
+		return
+	}
+	w.exportResultData(format, w.result)
+}
+
+// exportResultData writes the given result; scoped exports reuse it after
+// loading their own rows.
+// exportScopedResult loads filtered or whole-table rows with a read-only SELECT
+// and then reuses the normal export path.
+func (w *databaseWindow) exportScopedResult(format string) {
+	if w.exportLoading {
+		return
+	}
+	statement, err := w.exportScopeStatement()
+	if err != nil {
+		w.failAction(fmt.Sprintf(w.owner.messages.Database.ExportFailedFmt, err))
+		return
+	}
+	client, generation := w.client, w.generation
+	w.exportLoading = true
+	w.invalidate()
+	go func() {
+		result, err := runDatabaseCommand(w.ctx, client, dbclient.MySQL, statement, databaseExportRowLimit)
+		w.post(generation, func() {
+			w.exportLoading = false
+			m := w.owner.messages.Database
+			if err != nil {
+				w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+			} else if result.Truncated {
+				w.failAction(m.ExportScopeTruncated)
+			} else {
+				w.exportResultData(format, result)
+			}
+			w.invalidate()
+		}, nil)
+	}()
+}
+
+func (w *databaseWindow) exportScopeStatement() (string, error) {
+	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
+	limit := " LIMIT " + strconv.Itoa(databaseExportRowLimit+1)
+	if w.exportScope == "table" {
+		return "SELECT * FROM " + table + limit, nil
+	}
+	columns := slices.Clone(w.resultColumns)
+	where := databaseBrowserFilterWhere(columns, w.filterApplied)
+	if w.filterAppliedMode == databaseFilterColumns {
+		conditions, err := databaseConditionsWhere(columns, w.appliedConditions)
+		if err != nil {
+			return "", err
+		}
+		where = conditions
+	}
+	order, err := databaseSortsOrder(columns, w.appliedSorts)
+	if err != nil {
+		return "", err
+	}
+	return "SELECT * FROM " + table + where + order + limit, nil
+}
+
+func (w *databaseWindow) exportResultData(format string, result dbclient.Result) {
+	if len(result.Columns) == 0 || len(result.Rows) == 0 {
 		return
 	}
 	m := w.owner.messages.Database
-	if w.result.ValueTruncated {
+	if result.ValueTruncated {
 		w.failAction(m.ExportTruncated)
 		return
 	}
-	if err := validateDatabaseResultExport(w.result); err != nil {
+	if err := validateDatabaseResultExport(result); err != nil {
 		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
 		return
 	}
@@ -485,17 +623,21 @@ func (w *databaseWindow) exportResult(format string) {
 	var err error
 	switch format {
 	case "csv":
-		data, err = databaseResultCSV(w.result)
+		data, err = databaseResultCSV(result)
 	case "json":
-		data, err = databaseResultJSON(w.result)
+		data, err = databaseResultJSON(result)
 	case "jsonl":
-		data, err = databaseResultJSONL(w.result)
+		data, err = databaseResultJSONL(result)
+	case "tsv":
+		data, err = databaseResultTSVExport(result)
+	case "markdown":
+		data, err = databaseResultMarkdownExport(result)
 	case "sql":
 		if w.profile.Kind != dbclient.MySQL || w.browseTable == "" {
 			w.failAction(m.ExportSQLUnavailable)
 			return
 		}
-		data, err = databaseResultSQL(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), w.result)
+		data, err = databaseResultSQL(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), result)
 	default:
 		err = fmt.Errorf("unsupported export format %q", format)
 	}

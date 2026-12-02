@@ -37,6 +37,7 @@ const (
 	databaseBrowserSQL
 	databaseBrowserStructure
 	databaseBrowserSessions
+	databaseBrowserMonitor
 )
 
 type databaseStructureView uint8
@@ -282,9 +283,11 @@ func (w *databaseWindow) selectBrowserTable(database, table string) {
 		w.filterError, w.sortError, w.columnError = "", "", ""
 		w.sorts, w.appliedSorts = nil, nil
 		w.dataPanel = databasePanelNone
+		w.designer = databaseTableDesigner{}
 		w.filterText.ReplaceRange(text.Range{Start: 0, End: w.filterText.RuneCount()}, "")
 		w.clearMySQLStructure()
 		w.table.ClearSort()
+		w.headerSort = databaseGridSort{}
 		w.clearResultProjection()
 		if w.running && !w.browseRunning {
 			w.cancelCommand()
@@ -475,6 +478,7 @@ func (w *databaseWindow) applyBrowserSorts() {
 	w.appliedSorts = slices.Clone(w.sorts)
 	w.sortError = ""
 	w.pagination.Page = 1
+	w.syncHeaderSortState()
 	w.browseMySQLData(true)
 }
 
@@ -482,6 +486,7 @@ func (w *databaseWindow) resetBrowserSorts() {
 	w.sorts, w.appliedSorts = nil, nil
 	w.sortError = ""
 	w.pagination.Page = 1
+	w.syncHeaderSortState()
 	if w.browseTable != "" {
 		w.browseMySQLData(true)
 	}
@@ -517,34 +522,59 @@ func (w *databaseWindow) removeAppliedBrowserSort(index int) {
 	}
 	w.sortError = ""
 	w.pagination.Page = 1
+	w.syncHeaderSortState()
 	if w.browseTable != "" {
 		w.browseMySQLData(true)
 	}
 }
 
-func (w *databaseWindow) toggleBrowserSort(column string) {
+// toggleAppliedBrowserSort flips one applied sort between ascending and
+// descending; the chip shows the direction and a click on it changes it.
+func (w *databaseWindow) toggleAppliedBrowserSort(index int) {
+	if index < 0 || index >= len(w.appliedSorts) {
+		return
+	}
+	w.appliedSorts[index].descending = !w.appliedSorts[index].descending
+	if index < len(w.sorts) {
+		w.sorts[index].descending = w.appliedSorts[index].descending
+	}
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.syncHeaderSortState()
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// applyHeaderSort turns a click on a column header into the primary sort. The
+// header's own indicator was set by the grid before this ran, so the change is
+// recorded as handled and will not be applied a second time on the next paint.
+func (w *databaseWindow) applyHeaderSort(column string, descending bool) {
 	if column == "" || !slices.Contains(w.resultColumns, column) {
 		return
 	}
-	index := slices.IndexFunc(w.sorts, func(sort databaseSortSpec) bool { return sort.column == column })
-	if index >= 0 {
-		if w.sorts[index].descending {
-			w.sorts = slices.Delete(w.sorts, index, index+1)
-		} else {
-			w.sorts[index].descending = true
-		}
-	} else {
-		if len(w.sorts) == databaseMaxSorts {
-			w.sortError = w.databaseViewErrorMessage(errDatabaseSortLimit)
-			w.invalidate()
-			return
-		}
-		w.sorts = append(w.sorts, databaseSortSpec{column: column})
-	}
+	w.sorts = []databaseSortSpec{{column: column, descending: descending}}
 	w.appliedSorts = slices.Clone(w.sorts)
 	w.sortError = ""
 	w.pagination.Page = 1
 	w.browseMySQLData(true)
+}
+
+// syncHeaderSortState points the grid's indicator at the first applied sort so
+// chips and panel changes agree with the header arrows, and records the state
+// as already reported.
+func (w *databaseWindow) syncHeaderSortState() {
+	w.table.ClearSort()
+	if len(w.appliedSorts) > 0 {
+		if index := slices.Index(w.displayColumns, w.appliedSorts[0].column); index >= 0 {
+			w.table.SortBy(index)
+			if w.appliedSorts[0].descending {
+				w.table.SortBy(index)
+			}
+		}
+	}
+	column, descending, active := w.table.Sort()
+	w.headerSort = databaseGridSort{active: active, column: column, descending: descending}
 }
 
 func (w *databaseWindow) showBrowserStructure() {

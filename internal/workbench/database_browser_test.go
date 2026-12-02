@@ -568,7 +568,8 @@ func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) 
 		driverClick(t, driver, driverHit(t, driver, m.Columns, gfx.RoleButton))
 		host.until(t, func() bool { return w.dataPanel == databasePanelColumns })
 		checkPanel()
-		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: 550, DeltaX: 1000, Precise: true}); err != nil {
+		panelScrollY := func() float32 { return panelClose().Bounds.Y + 70 }
+		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: panelScrollY(), DeltaX: 1000, Precise: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := driver.Paint(); err != nil {
@@ -581,7 +582,7 @@ func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) 
 		if w.resultView.columns[0].width == 80 {
 			t.Fatal("slider input did not update the column width")
 		}
-		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: 550, DeltaX: -1000, Precise: true}); err != nil {
+		if err := driver.Scroll(gfx.ScrollEvent{X: 500, Y: panelScrollY(), DeltaX: -1000, Precise: true}); err != nil {
 			t.Fatal(err)
 		}
 		checkPanel()

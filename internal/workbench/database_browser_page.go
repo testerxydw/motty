@@ -17,6 +17,18 @@ var databaseBrowserTabs = []databaseBrowserTab{
 	databaseBrowserData, databaseBrowserSQL, databaseBrowserStructure, databaseBrowserSessions,
 }
 
+var databaseRedisBrowserTabs = []databaseBrowserTab{
+	databaseBrowserData, databaseBrowserSQL, databaseBrowserMonitor,
+}
+
+// browserTabs keeps MySQL's four pages and gives Redis its console and monitor.
+func (w *databaseWindow) browserTabs() []databaseBrowserTab {
+	if w.profile.Kind == dbclient.Redis {
+		return databaseRedisBrowserTabs
+	}
+	return databaseBrowserTabs
+}
+
 func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
@@ -32,7 +44,7 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 				w.declareBrowserToolbar(c)
 				previous := w.browserTab
 				ui.Row(c).Height(38).Shrink(0).Items(ui.Center).Children(func() {
-					ui.Tabs(c, &w.browserTab, databaseBrowserTabs, w.browserTabLabel).Line().PadSides(16, 0, 0, 0)
+					ui.Tabs(c, &w.browserTab, w.browserTabs(), w.browserTabLabel).Line().PadSides(16, 0, 0, 0)
 					ui.Spacer(c)
 					if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
 						c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
@@ -67,6 +79,8 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 					w.declareBrowserStructure(c)
 				case databaseBrowserSessions:
 					w.declareBrowserSessions(c)
+				case databaseBrowserMonitor:
+					w.declareRedisMonitor(c)
 				}
 			})
 		})
@@ -92,6 +106,24 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 		if w.favoriteDialog {
 			w.declareFavoriteDialog(c)
 		}
+		if w.designer.open && !w.confirmQuery {
+			w.declareTableDesigner(c)
+		}
+		if w.duplicate.open && !w.confirmQuery {
+			w.declareDuplicateTable(c)
+		}
+		if w.sessionKill.open && !w.confirmQuery {
+			w.declareSessionKill(c)
+		}
+		if w.compare.open && !w.confirmQuery {
+			w.declareCompareTable(c)
+		}
+		if w.relations.open && !w.confirmQuery {
+			w.declareRelations(c)
+		}
+		if w.aiSQL.open && !w.confirmQuery {
+			w.declareAISQL(c)
+		}
 		if w.library.open && !w.favoriteDialog {
 			w.declareLibraryDialog(c)
 		}
@@ -103,6 +135,17 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 
 func (w *databaseWindow) browserTabLabel(tab databaseBrowserTab) string {
 	m := w.owner.messages.Database
+	if w.profile.Kind == dbclient.Redis {
+		switch tab {
+		case databaseBrowserData:
+			return m.Keyspace
+		case databaseBrowserSQL:
+			return m.Console
+		case databaseBrowserMonitor:
+			return m.Monitor
+		}
+		return ""
+	}
 	switch tab {
 	case databaseBrowserData:
 		return m.Data
@@ -178,14 +221,35 @@ func (w *databaseWindow) declareBrowserToolbar(c ui.C) {
 		if w.exportFormat == "" {
 			w.exportFormat = "csv"
 		}
-		ui.Choice(c, &w.exportFormat, []string{"csv", "json"}, func(value string) string {
-			if value == "json" {
-				return "JSON"
+		if w.canScopeExport() {
+			if w.exportScope == "" {
+				w.exportScope = "current"
 			}
-			return "CSV"
-		}).Width(88).Disabled(w.running)
+			ui.Choice(c, &w.exportScope, []string{"current", "filtered", "table"}, func(value string) string {
+				switch value {
+				case "filtered":
+					return m.ExportScopeFiltered
+				case "table":
+					return m.ExportScopeTable
+				default:
+					return m.ExportScopeCurrent
+				}
+			}).Width(174).Disabled(w.running || w.exportLoading)
+		}
+		ui.Choice(c, &w.exportFormat, []string{"csv", "json", "tsv", "markdown"}, func(value string) string {
+			switch value {
+			case "json":
+				return "JSON"
+			case "tsv":
+				return "TSV"
+			case "markdown":
+				return "MD"
+			default:
+				return "CSV"
+			}
+		}).Width(156).Disabled(w.running || w.exportLoading)
 		if ui.Button(c, m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).Hit(hitDatabaseWindowExport, m.Export).
-			Disabled(w.running || len(w.result.Rows) == 0).Clicked() {
+			Disabled(w.running || w.exportLoading || len(w.result.Rows) == 0).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowExport) })
 		}
 	})
@@ -198,6 +262,30 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			w.declareRedisKeyspaceControls(c)
 		} else {
 			ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+				filterCount := w.enabledBrowserConditionCount()
+				if filterCount == 0 && w.filterApplied != "" {
+					filterCount = 1
+				}
+				filterLabel := m.Filter
+				if filterCount > 0 {
+					filterLabel = fmt.Sprintf("%s (%d)", m.Filter, filterCount)
+				}
+				if ui.Button(c, filterLabel).Small().Ghost().Hit(hitDatabaseWindowBrowserFilter, m.Filter).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
+				}
+				sortLabel := m.Sort
+				if len(w.appliedSorts) > 0 {
+					sortLabel = fmt.Sprintf("%s (%d)", m.Sort, len(w.appliedSorts))
+				}
+				if ui.Button(c, sortLabel).Small().Ghost().Hit(hitDatabaseWindowBrowserSort, m.Sort).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserSort) })
+				}
+				if ui.Button(c, m.Columns).Small().Ghost().Hit(hitDatabaseWindowBrowserColumns, m.Columns).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowBrowserColumns) })
+				}
 				for index, condition := range w.appliedConditions {
 					if !condition.enabled {
 						continue
@@ -223,26 +311,20 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 					if sort.descending {
 						order = m.SortDescending
 					}
-					label := databaseChoiceSnippet(sort.column+" "+order, 40) + " ×"
+					label := databaseChoiceSnippet(sort.column+" "+order, 40)
 					index := index
 					if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
+						c.After(func() { w.toggleAppliedBrowserSort(index) })
+					}
+					if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconClose]).IconOnly().Clicked() {
 						c.After(func() { w.removeAppliedBrowserSort(index) })
 					}
 				}
 				ui.Spacer(c)
-				if ui.Button(c, m.Filter).Small().Ghost().Hit(hitDatabaseWindowBrowserFilter, m.Filter).
-					Disabled(w.browseTable == "" || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
-				}
-				if ui.Button(c, m.Sort).Small().Ghost().Hit(hitDatabaseWindowBrowserSort, m.Sort).
-					Disabled(w.browseTable == "" || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowBrowserSort) })
-				}
-				if ui.Button(c, m.Columns).Small().Ghost().Hit(hitDatabaseWindowBrowserColumns, m.Columns).
-					Disabled(w.browseTable == "" || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowBrowserColumns) })
-				}
 			})
+			if w.dataPanel != databasePanelNone {
+				w.declareBrowserDataPanel(c)
+			}
 		}
 		w.declareBrowserResultStatus(c)
 		if len(w.resultColumns) == 0 {
@@ -272,13 +354,13 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			if w.table.Changed() && w.table.Selected() >= 0 {
 				w.previewRow, w.previewColumn = w.table.Selected(), 0
 			}
-			column, _, sorted := w.table.Sort()
-			if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
-				name := w.displayColumns[column]
-				c.After(func() { w.toggleBrowserSort(name) })
-			}
-			if w.dataPanel != databasePanelNone {
-				w.declareBrowserDataPanel(c)
+			column, descending, sorted := w.table.Sort()
+			if sorted != w.headerSort.active || column != w.headerSort.column || descending != w.headerSort.descending {
+				w.headerSort = databaseGridSort{active: sorted, column: column, descending: descending}
+				if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
+					name := w.displayColumns[column]
+					c.After(func() { w.applyHeaderSort(name, descending) })
+				}
 			}
 		})
 		if showInspector {
@@ -552,6 +634,22 @@ func (w *databaseWindow) declareBrowserStructure(c ui.C) {
 				source = databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
 			}
 			ui.Text(c, source).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+			if ui.Button(c, m.Designer).Small().Ghost().Icon(lucideIcons[iconPencil]).Hit(hitDatabaseWindowDesigner, m.Designer).
+				Disabled(w.structureTable == "" || w.running || len(w.structureFieldRows) == 0).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowDesigner) })
+			}
+			if ui.Button(c, m.DuplicateTable).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowDuplicate, m.DuplicateTable).
+				Disabled(w.structureTable == "" && w.browseTable == "" || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowDuplicate) })
+			}
+			if ui.Button(c, m.CompareTables).Small().Ghost().Hit(hitDatabaseWindowCompare, m.CompareTables).
+				Disabled(w.structureTable == "" || len(w.structureFieldRows) == 0 || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCompare) })
+			}
+			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.Relations).Small().Ghost().Hit(hitDatabaseWindowRelations, m.Relations).
+				Disabled(w.structureTable == "" || w.client == nil || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowRelations) })
+			}
 			if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowStructureOpen, m.Refresh).
 				Disabled(w.structureTable == "" && w.browseTable == "" || w.client == nil || w.running).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowStructureOpen) })
@@ -559,7 +657,7 @@ func (w *databaseWindow) declareBrowserStructure(c ui.C) {
 		})
 		ui.Divider(c).Background(pal.line)
 		previous := w.structureView
-		ui.Tabs(c, &w.structureView, databaseStructureViews, w.structureViewLabel).FillWidth().Line()
+		ui.Tabs(c, &w.structureView, databaseStructureViews, w.structureViewLabel).Line()
 		if previous != w.structureView {
 			w.structureTableState = ui.TableState{}
 			w.syncStructureRows()
