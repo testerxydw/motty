@@ -25,6 +25,9 @@ const (
 	databaseWindowMinWidth  = 900
 	databaseWindowMinHeight = 620
 	databaseResultLimit     = 1000
+	// databaseMaxSharedColumns bounds the result columns that share the grid's
+	// width; a wider result keeps fixed widths and scrolls instead.
+	databaseMaxSharedColumns = 16
 )
 
 var databaseWindowPageSeq atomic.Uint32
@@ -897,8 +900,11 @@ func (w *databaseWindow) rebuildResultColumns() {
 			w.columnIndexes[index] = index
 		}
 		w.displayRows = databaseProjectRows(w.result.Rows, w.columnIndexes)
-		width := 180.0
-		if len(w.resultColumns) > 0 {
+		// A narrow result lets the table share its width between the columns;
+		// a wide one keeps fixed widths and scrolls instead of squeezing every
+		// heading into a sliver.
+		width := 0.0
+		if len(w.resultColumns) > databaseMaxSharedColumns {
 			width = max(80, min(360, 760/float64(len(w.resultColumns))))
 		}
 		for index := range w.resultColumns {

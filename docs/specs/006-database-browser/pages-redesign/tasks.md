@@ -59,3 +59,25 @@
 - `go test ./internal/i18n -count=1` → ok。
 - 布局回归修正：`TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize`（收藏对话框去固定高度）与 `TestDatabaseSessionsNativeMinimumWindow`（会话工具栏拆为两行、Switch 改图标型避免标签重叠）均通过。
 - 未验证：真实 CI deb 上的目录页/数据页/结构页/会话页外观与交互；结构页未显示 engine/charset（`dbclient` 无元数据）；查询结果头复制/导出按规格不重复添加（现有操作行/工具栏已有同 hit）。
+
+---
+
+# 第四批任务清单（反馈迭代：预览面板与标签宽度）
+
+> 来源：真实界面反馈截图（数据页标签栏、右侧检查器、查询结果留白）。本批修正第三批的右侧检查器布局。
+
+## 任务
+
+1. [x] 标签栏：去掉 `Tabs` 的 `Grow(1)`，标签按内容宽度排列；右侧用 `Spacer` 把查询库按钮推到行末。
+2. [x] 数据页：单元格检查器从右侧 292px 固定列移到表格下方，占满整行宽；高度由新增 `inspectorSplit` 分隔条调整（默认约 68% 给表格）。
+3. [x] 检查器内容：列 / 行 / 长度合并为头部一行元信息，复制值、编辑行、关闭并入头部，值区占剩余高度。
+4. [x] 数据页：点击单元格自动展开下方面板；新建窗口默认隐藏，状态行的显示/隐藏按钮保留。
+5. [x] 查询页：结果表支持点击单元格查看（`pointer` 处理扩展到查询页），检查器同样位于结果表下方；结果状态行增加显示/隐藏按钮。
+6. [x] 查询结果列宽：不超过 16 列时按表格实际宽度均分（`Width: 0` 走 viva 的均分布局），消除右侧留白；更宽结果保留固定列宽与横向滚动。
+7. [x] 移除按工作区宽度估算的 `stretchResultColumns`：该估算在最小窗口下会把表格撑出边界，已由第 6 条替代。
+
+## 结果
+
+- `gofmt -l internal/workbench internal/i18n` 无输出；`go vet ./internal/workbench` 通过。
+- `go test ./internal/workbench -run 'TestDatabase' -count=1` → ok（3.49s），含 `TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize`。
+- 未验证：真实 CI deb 上的外观与拖拽手感；数据页列宽仍通过“列”面板的滑杆调整（viva `Table` 没有拖动列宽 API）；超过 16 列的查询结果仍为固定列宽 + 横向滚动。
