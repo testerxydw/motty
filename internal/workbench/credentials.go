@@ -279,8 +279,7 @@ func (state *State) deleteCredential(id string) {
 		return
 	}
 	gone := state.credentials[index]
-	if slices.ContainsFunc(state.database.profiles, func(profile databaseProfile) bool { return profile.CredentialID == id }) {
-		state.status = state.messages.Database.ErrorCredentialInUse
+	if state.databaseCredentialDeleteBlocked(id) {
 		return
 	}
 	if state.secrets.vault != nil {

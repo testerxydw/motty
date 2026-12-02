@@ -276,6 +276,7 @@ type databaseWindow struct {
 	browserTab             databaseBrowserTab
 	browserSidebar         ui.SplitterState
 	querySplit             ui.SplitterState
+	inspectorSplit         ui.SplitterState
 	inspectorHidden        bool
 	schemaTree             ui.TreeState
 	schemaRows             []databaseSchemaRow
@@ -400,6 +401,7 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", embedded: true,
 		id:             databaseWindowPageSeq.Add(1),
 		browserSidebar: ui.SplitterState{Pos: 224}, querySplit: ui.SplitterState{Pos: 280},
+		inspectorSplit: ui.SplitterState{Ratio: 0.68}, inspectorHidden: true,
 		pagination:   pagination.State{Page: 1, PageSize: 50},
 		schemaTables: make(map[string][]string), schemaColumns: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
 		previewRow: -1, previewColumn: 0,
@@ -1338,12 +1340,14 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
 	}
-	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && w.browserTab == databaseBrowserData && len(w.resultColumns) > 0 {
+	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && len(w.resultColumns) > 0 &&
+		(w.browserTab == databaseBrowserData || w.browserTab == databaseBrowserSQL) {
 		for row := 0; row < len(w.result.Rows); row++ {
 			for column := range w.displayColumns {
 				rect, ok := w.table.CellRect(row, column)
 				if ok && event.X >= rect.X && event.X < rect.X+rect.Width && event.Y >= rect.Y && event.Y < rect.Y+rect.Height {
 					w.previewRow, w.previewColumn = row, column
+					w.inspectorHidden = false
 					w.invalidate()
 					break
 				}
@@ -1470,6 +1474,20 @@ func (state *State) databaseSessionByID(id uint32) *Session {
 		}
 	}
 	return nil
+}
+
+// databaseConnectionSessions yields the database windows whose own connection
+// takes part in the shared authentication prompts. It reports whether the
+// caller may keep iterating.
+func (state *State) databaseConnectionSessions(yield func(*Session) bool) bool {
+	for _, window := range state.database.windows {
+		if window.connection != nil && !window.closed {
+			if !yield(&window.session) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (state *State) raiseDatabaseAuthentication(session *Session) {

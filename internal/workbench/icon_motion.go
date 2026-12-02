@@ -514,6 +514,9 @@ func eyeBlink(contour int, start float32) iconPartMotion {
 // regenerated has to keep the parts table honest: the test draws every part's
 // contour from the icon itself.
 func iconMotionFor(icon uint8) (iconMotion, bool) {
+	if motion, ok := databaseIconMotion(icon); ok {
+		return motion, true
+	}
 	switch icon {
 	case iconSettings, iconSun:
 		return iconMotionTurn, true
@@ -547,7 +550,7 @@ func iconMotionFor(icon uint8) (iconMotion, bool) {
 		return iconMotionBlink, true
 	case iconPlug:
 		return iconMotionPlug, true
-	case iconColumns2, iconSnippets, iconNotebook, iconInfo, iconBug, iconFileClock, iconLocalProxy, iconDatabase:
+	case iconColumns2, iconSnippets, iconNotebook, iconInfo, iconBug, iconFileClock, iconLocalProxy:
 		return iconMotionSquash, true
 	}
 	return iconMotion{}, false
@@ -586,12 +589,12 @@ func (state *State) pressIconMotion(id gfx.ID) {
 // sidebar and the entries of the settings list are the two places that draw one.
 // A row added to either place needs its id here, and its icon in iconMotionFor.
 func playsIconMotion(id gfx.ID) bool {
-	if id.Scope() == hitSettingsCategoryList || devPlaysIconMotion(id) {
+	if id.Scope() == hitSettingsCategoryList || devPlaysIconMotion(id) || databasePlaysIconMotion(id) {
 		return true
 	}
 	switch id {
 	case hitHosts, hitWorkspaces, hitDashboard, hitSessionLogs, hitKeychain, hitProxies, hitPortForwarding,
-		hitKnownHosts, hitSnippets, hitNotes, hitDatabases, hitSettings:
+		hitKnownHosts, hitSnippets, hitNotes, hitSettings:
 		return true
 	}
 	return false

@@ -15,6 +15,7 @@ type databaseState struct {
 	windows       []*databaseWindow
 	activeTab     uint32
 	library       databaseLibraryUI
+	catalogUI     databaseLibrarySectionUI
 	form          databaseProfileForm
 	pendingDelete string
 	deleteAck     bool

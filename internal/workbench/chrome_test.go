@@ -174,7 +174,7 @@ func TestChromeHasOnlyTheControlsThatDoSomething(t *testing.T) {
 	for _, hit := range canvas.Hits() {
 		// The window chrome is what the shell declares itself; everything else
 		// (host rows, the palette, the assistant, the menus) is another place's.
-		if hit.ID.Scope() != shellHits || hit.Block || hit.ID == hitDatabases {
+		if hit.ID.Scope() != shellHits || hit.Block {
 			continue
 		}
 		if !wanted[hit.ID] {

@@ -183,6 +183,9 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			if w.elapsed != 0 {
 				ui.Text(c, fmt.Sprintf(m.ElapsedFmt, w.elapsed.Round(time.Millisecond))).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 			}
+			if ui.Button(c, m.ToggleInspector).Small().Ghost().Icon(lucideIcons[iconColumns2]).IconOnly().Hit(hitDatabaseWindowInspectorToggle, m.ToggleInspector).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowInspectorToggle) })
+			}
 		})
 		ui.Divider(c).Background(pal.line)
 		w.declareSQLBatchResults(c)
@@ -207,11 +210,29 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			return
 		}
 		w.declareResultActions(c)
-		ui.Table(c, &w.table, ui.TableSpec{
-			Rows: hitDatabaseWindowRows, Columns: w.columns,
-			Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
-			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
-		}).Grow(1).Shrink(1)
+		showInspector := !w.inspectorHidden
+		table := ui.Column(c).Shrink(1).FillWidth()
+		if !showInspector {
+			table.Grow(1).Shrink(1)
+		}
+		table.Children(func() {
+			ui.Table(c, &w.table, ui.TableSpec{
+				Rows: hitDatabaseWindowRows, Columns: w.columns,
+				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
+				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
+			}).Grow(1).Shrink(1)
+		})
+		if showInspector {
+			// Query results preview in the same panel the data tab uses: under
+			// the grid instead of in a fixed side column that ate the width.
+			if w.inspectorSplit.Ratio <= 0 {
+				w.inspectorSplit.Ratio = 0.68
+			}
+			ui.Splitter(c, &w.inspectorSplit).Mins(120, 88).Label(m.CellInspector)
+			ui.Column(c).Grow(1).Shrink(0).FillWidth().Children(func() {
+				w.declareBrowserCellInspector(c)
+			})
+		}
 	})
 }
 

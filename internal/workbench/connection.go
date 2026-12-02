@@ -1661,12 +1661,8 @@ func (state *State) closeModal() {
 		// late result cannot land in the next dialog.
 		state.proxyProfileForm = proxyProfileUI{testRun: state.proxyProfileForm.testRun}
 	}
-	if state.modal == modalDatabaseProfile {
-		state.database.form = databaseProfileForm{}
-	}
-	if state.modal == modalDeleteDatabase {
-		state.database.pendingDelete = ""
-		state.database.deleteAck = false
+	if state.modal == modalDatabaseProfile || state.modal == modalDeleteDatabase {
+		state.resetDatabaseModal()
 	}
 	if state.modal == modalWorkspaceDraft {
 		state.workspaceDraft.reset()

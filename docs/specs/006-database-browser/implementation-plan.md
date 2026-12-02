@@ -284,6 +284,31 @@ make check
   - 本轮 CI 曾暴露并已修复一个**本次去耦引入的回归**：`TestDatabaseTabsShareOrderCyclingAndCloseSelection` 因 `baseTabAt` 在文件标签前未减去数据库标签计数而把文件标签挤出条序；已用最小补丁修复（`window_tabs.go` 增加 `index -= state.databaseTabCount()`），重跑后该数据库标签测试不再失败。
 - 后续纳入全绿前，需先修复上游 Windows `recordingDesktop` 重复声明与 §13.2 列出的 Linux 基线失败（属上游缺陷，另行处理）；数据库去耦合本身未新增回归。
 
+### 13.5 上游合并后的第二轮收敛（2026-12-02）
+
+合并上游 `168bbfa5`（0.4.51）后按 AGENTS 白名单复核，白名单外共享文件仍有 6 处直接读写 `state.database.*`，另有 2 处数据库符号写在上游测试/图标表内。本轮只收敛访问路径，不改数据库行为：
+
+- **共享结构体**：`empty_state.go` 的 `sectionBodies.databaseLibrary` 字段移除，改由 `databaseState.catalogUI` 持有；共享结构体不再出现数据库字段。
+- **连接与对话框**：`connection.go` 的 `closeModal` 两段直接重置改为一次 `resetDatabaseModal()`；`workbench.go` 的编辑器入口改调 `databaseEditorFor`。
+- **删除阻断**：`credentials.go` 与 `host_management.go` 的内联数据库遍历改为 `databaseCredentialDeleteBlocked` / `databaseHostDeleteBlocked`，共享文件只留一次调用。
+- **连接枚举**：`sftp_window_connect.go` 的数据库窗口枚举改为 `databaseConnectionSessions(yield)`。
+- **同步类别**：`sync_scope.go` 只保留 `syncCategoryDatabases` 常量与数组项；`database-profile` 与 `database:` 前缀映射移入 `database_persist.go`（`databaseRecordSyncCategory` / `databaseSecretSyncCategory`）。
+- **命中归属**：`database_hits.go` 的 `hitDatabases` 改挂 `databaseHits` 作用域，撤销 `chrome_test.go` 的数据库豁免；上游归属集合恢复原样。
+- **图标动效**：数据库图标与导航行动效改由 `database_hits.go` 的 `databaseIconMotion` / `databasePlaysIconMotion` 提供，`icon_motion.go` 只保留两次 hook 调用，不再把数据库 ID 写进上游 case 列表。
+
+保留且不再收敛的适配点（均有结构或上游约定理由）：
+
+- `window_sizes.go` 最小高度 620→660：上游注释明确“新增侧栏行必须提高最小高度，而不是压缩头部”，数据库页新增一行属该约定。
+- `sidebar_pages.go` 的 `navPageDatabases` 枚举、表项与标签分支；`shortcuts.go`、`terminal.go`、`tab_close.go`、`transfer_center_layout.go` 的单行分发：属于跨切面最小接入点。
+- 白名单内文件（`paint.go`、`persist.go`、`persist_records.go`、`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`、`settings_search.go`、`backup_ui.go`）只保留分发/计数/模式字段，不再直接读 `state.database.*`。
+
+验证记录：
+
+- `gofmt -l .`：无输出；`git diff --check`：通过；`go vet ./internal/workbench`：通过。
+- `go test ./internal/workbench -run 'TestDatabase|TestEveryPaintedNavigationRowPlaysAMotion|TestIconMotion|TestChromeHasOnlyTheControlsThatDoSomething|TestCatalogEmptyStatesUseSharedVisualMetrics|TestSidebarSettings|TestReferencedHostAndKeyRemovalExplainTheBlock|TestEverySharedRecordKindHasASyncCategory|TestEveryVaultSecretFamilyHasASyncCategory|TestClosedDatabaseCategoryExcludesProfilesAndPasswords|TestPagesShowEveryLineWholeInASmallWindow' -count=1`：ok。
+- `go test ./internal/i18n -count=1`：ok。
+- 未验证：合并后测试包的真实界面外观；`go test ./...` 中 `internal/workbench` 仍在 10 分钟超时（与合并前同名慢测试一致，需单独定位，未计为通过）。
+
 ## 14. 交付门禁
 
 每个实施切片只有同时满足以下条件才可交付：

@@ -32,7 +32,8 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 				w.declareBrowserToolbar(c)
 				previous := w.browserTab
 				ui.Row(c).Height(38).Shrink(0).Items(ui.Center).Children(func() {
-					ui.Tabs(c, &w.browserTab, databaseBrowserTabs, w.browserTabLabel).Grow(1).Line().PadSides(16, 0, 0, 0)
+					ui.Tabs(c, &w.browserTab, databaseBrowserTabs, w.browserTabLabel).Line().PadSides(16, 0, 0, 0)
+					ui.Spacer(c)
 					if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
 						c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
 					}
@@ -249,39 +250,49 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			return
 		}
 		w.declareResultActions(c)
-		ui.Row(c).Grow(1).Shrink(1).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).FillHeight().Children(func() {
-				area := ui.Table(c, &w.table, ui.TableSpec{
-					Rows: hitDatabaseWindowRows, Columns: w.columns,
-					Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
-					Checked: &w.resultSelection, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
-					HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
-					ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
-				}).Grow(1).Shrink(1)
-				if _, ok := area.RowClicked(); ok {
-					info, _ := c.Canvas().ClickInfo()
-					if info.Clicks >= 2 && w.canEditResult() {
-						c.After(func() { w.openResultEditor() })
-					}
+		showInspector := w.dataPanel == databasePanelNone && !w.inspectorHidden
+		table := ui.Column(c).Shrink(1).FillWidth()
+		if !showInspector {
+			table.Grow(1).FillHeight()
+		}
+		table.Children(func() {
+			area := ui.Table(c, &w.table, ui.TableSpec{
+				Rows: hitDatabaseWindowRows, Columns: w.columns,
+				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
+				Checked: &w.resultSelection, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
+				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
+				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
+			}).Grow(1).Shrink(1)
+			if _, ok := area.RowClicked(); ok {
+				info, _ := c.Canvas().ClickInfo()
+				if info.Clicks >= 2 && w.canEditResult() {
+					c.After(func() { w.openResultEditor() })
 				}
-				if w.table.Changed() && w.table.Selected() >= 0 {
-					w.previewRow, w.previewColumn = w.table.Selected(), 0
-				}
-				column, _, sorted := w.table.Sort()
-				if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
-					name := w.displayColumns[column]
-					c.After(func() { w.toggleBrowserSort(name) })
-				}
-				if w.dataPanel != databasePanelNone {
-					w.declareBrowserDataPanel(c)
-				}
-			})
-			if w.dataPanel == databasePanelNone && !w.inspectorHidden {
-				ui.Column(c).Width(292).Shrink(0).Children(func() {
-					w.declareBrowserCellInspector(c)
-				})
+			}
+			if w.table.Changed() && w.table.Selected() >= 0 {
+				w.previewRow, w.previewColumn = w.table.Selected(), 0
+			}
+			column, _, sorted := w.table.Sort()
+			if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
+				name := w.displayColumns[column]
+				c.After(func() { w.toggleBrowserSort(name) })
+			}
+			if w.dataPanel != databasePanelNone {
+				w.declareBrowserDataPanel(c)
 			}
 		})
+		if showInspector {
+			// The preview sits under the grid, full width, with its height kept by
+			// a splitter: the 292px side column it replaced wasted the window's
+			// width and left the value area mostly blank.
+			if w.inspectorSplit.Ratio <= 0 {
+				w.inspectorSplit.Ratio = 0.68
+			}
+			ui.Splitter(c, &w.inspectorSplit).Mins(120, 88).Label(m.CellInspector)
+			ui.Column(c).Grow(1).Shrink(0).FillWidth().Children(func() {
+				w.declareBrowserCellInspector(c)
+			})
+		}
 		if w.browseTable != "" {
 			pagination.View(c, m.Data, &w.pagination, pagination.Spec{
 				Total: w.resultTotal, SizeOptions: []int{25, 50, 100, 200}, ShowTotal: true, Jumper: true,
@@ -376,21 +387,29 @@ func (w *databaseWindow) declareBrowserEmpty(c ui.C) {
 func (w *databaseWindow) declareBrowserCellInspector(c ui.C) {
 	m := w.owner.messages.Database
 	ui.Column(c).Fill().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Row(c).Height(32).Shrink(0).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
-			ui.Text(c, m.CellInspector).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1).Ellipsis()
+		ui.Row(c).Height(32).Shrink(0).Gap(10).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
+			ui.Text(c, m.CellInspector).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(0)
+			meta := make([]string, 0, 3)
+			if name := w.previewColumnName(); name != "" {
+				meta = append(meta, fmt.Sprintf("%s: %s", m.InspectorColumn, name))
+			}
+			if row := w.previewRowLabel(); row != "" {
+				meta = append(meta, row)
+			}
+			if count, ok := w.previewValueLength(); ok {
+				meta = append(meta, fmt.Sprintf("%s: %d", m.InspectorLength, count))
+			}
+			ui.Text(c, strings.Join(meta, " · ")).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
+			_, selected := w.selectedPreviewCell()
+			if ui.Button(c, m.CopyCell).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyCell, m.CopyCell).Disabled(!selected).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyCell) })
+			}
+			if ui.Button(c, m.InspectorEdit).Small().Ghost().Hit(hitDatabaseWindowInspectorEdit, m.InspectorEdit).Disabled(!w.canEditResult()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowInspectorEdit) })
+			}
 			if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconClose]).IconOnly().Hit(hitDatabaseWindowInspectorClose, m.Close).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowInspectorClose) })
 			}
-		})
-		ui.Divider(c).Background(c.Theme().Border)
-		ui.Column(c).Shrink(0).Gap(4).PadSides(10, 8, 8, 10).Children(func() {
-			w.declareInspectorMeta(c, m.InspectorColumn, w.previewColumnName())
-			w.declareInspectorMeta(c, m.InspectorRow, w.previewRowLabel())
-			length := ""
-			if count, ok := w.previewValueLength(); ok {
-				length = fmt.Sprintf("%d", count)
-			}
-			w.declareInspectorMeta(c, m.InspectorLength, length)
 		})
 		ui.Divider(c).Background(c.Theme().Border)
 		ui.Scroll(c).Grow(1).Children(func() {
@@ -399,25 +418,8 @@ func (w *databaseWindow) declareBrowserCellInspector(c ui.C) {
 			if selected, ok := w.selectedPreviewCell(); ok {
 				value, tint = selected, c.Theme().Foreground
 			}
-			ui.Paragraph(c, value, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(21).Pad(10)
+			ui.Paragraph(c, value, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(21).PadSides(10, 6, 8, 10)
 		})
-		ui.Divider(c).Background(c.Theme().Border)
-		ui.Row(c).Height(40).Shrink(0).Gap(6).Items(ui.Center).PadSides(10, 6, 6, 10).Children(func() {
-			_, selected := w.selectedPreviewCell()
-			if ui.Button(c, m.CopyCell).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyCell, m.CopyCell).Disabled(!selected).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowCopyCell) })
-			}
-			if ui.Button(c, m.InspectorEdit).Small().Ghost().Hit(hitDatabaseWindowInspectorEdit, m.InspectorEdit).Disabled(!w.canEditResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowInspectorEdit) })
-			}
-		})
-	})
-}
-
-func (w *databaseWindow) declareInspectorMeta(c ui.C, label, value string) {
-	ui.Row(c).Height(20).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Width(44)
-		ui.Text(c, value).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Grow(1).Ellipsis()
 	})
 }
 

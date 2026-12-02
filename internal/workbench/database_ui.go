@@ -36,8 +36,8 @@ func (state *State) declareDatabaseLibrary(c ui.C) {
 			}
 		})
 		if len(state.database.profiles) == 0 {
-			state.sectionBodies.databaseLibrary.emptyDraw = func(d *ui.DrawContext) { state.drawReservedEmptyPage(d.Canvas, ui.Box{}, iconDatabase) }
-			state.reserveEmptyPage(c, bounds, m.Empty, m.EmptySub, m.Add, hitDatabaseAdd, iconDatabase, true).DrawOver(state.sectionBodies.databaseLibrary.emptyDraw)
+			state.database.catalogUI.emptyDraw = func(d *ui.DrawContext) { state.drawReservedEmptyPage(d.Canvas, ui.Box{}, iconDatabase) }
+			state.reserveEmptyPage(c, bounds, m.Empty, m.EmptySub, m.Add, hitDatabaseAdd, iconDatabase, true).DrawOver(state.database.catalogUI.emptyDraw)
 		} else {
 			state.declareDatabaseCatalogTools(c)
 			entries := state.databaseCatalogEntries()

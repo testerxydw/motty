@@ -1888,7 +1888,7 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.proxyProfileForm.testTarget
 		}
 	case modalDatabaseProfile:
-		return state.database.form.editorFor(hit)
+		return state.databaseEditorFor(hit)
 	case modalAutofillRule:
 		switch hit {
 		case hitAutofillName:

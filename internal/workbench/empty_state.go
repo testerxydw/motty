@@ -25,7 +25,6 @@ type sectionBodies struct {
 	snippets         snippetsSectionUI
 	sessionLogs      sessionLogsSectionUI
 	workspaceLibrary workspaceLibrarySectionUI
-	databaseLibrary  databaseLibrarySectionUI
 	dashboard        dashboardSectionUI
 }
 

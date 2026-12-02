@@ -15,6 +15,23 @@ import (
 
 const kindDatabaseProfile = "database-profile"
 
+// databaseRecordSyncCategory names the sync category of a shared database
+// record; the shared switch reaches databases through this one call.
+func databaseRecordSyncCategory(kind string) (syncCategory, bool) {
+	if kind == kindDatabaseProfile {
+		return syncCategoryDatabases, true
+	}
+	return "", false
+}
+
+// databaseSecretSyncCategory names the sync category of a database secret.
+func databaseSecretSyncCategory(name string) (syncCategory, bool) {
+	if strings.HasPrefix(name, "database:") {
+		return syncCategoryDatabases, true
+	}
+	return "", false
+}
+
 type savedDatabaseProfile struct {
 	ID                   string   `json:"id"`
 	Name                 string   `json:"name"`

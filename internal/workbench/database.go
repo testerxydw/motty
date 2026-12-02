@@ -368,6 +368,33 @@ func (state *State) submitDatabaseProfile() {
 	state.closeModal()
 }
 
+// databaseEditorFor names the editor a database dialog's field hit owns.
+func (state *State) databaseEditorFor(hit gfx.ID) *text.Editor {
+	return state.database.form.editorFor(hit)
+}
+
+// databaseCredentialDeleteBlocked keeps a credential a saved profile still
+// names from being deleted, and says why in the status line.
+func (state *State) databaseCredentialDeleteBlocked(id string) bool {
+	if !slices.ContainsFunc(state.database.profiles, func(profile databaseProfile) bool {
+		return profile.CredentialID == id
+	}) {
+		return false
+	}
+	state.status = state.messages.Database.ErrorCredentialInUse
+	return true
+}
+
+// databaseHostDeleteBlocked says a saved database profile still names the host.
+func (state *State) databaseHostDeleteBlocked(host Host) string {
+	for _, profile := range state.database.profiles {
+		if profile.HostID == host.CatalogID {
+			return fmt.Sprintf(state.messages.Database.HostDeleteBlockedDatabaseFmt, host.Label)
+		}
+	}
+	return ""
+}
+
 func (state *State) askDeleteDatabaseProfile(id string) {
 	if _, ok := state.databaseProfileByID(id); !ok {
 		return
@@ -375,6 +402,18 @@ func (state *State) askDeleteDatabaseProfile(id string) {
 	state.database.pendingDelete = id
 	state.database.deleteAck = false
 	state.modal = modalDeleteDatabase
+}
+
+// resetDatabaseModal clears what a database dialog owned when the shared modal
+// closes, so a late result cannot land in the next dialog.
+func (state *State) resetDatabaseModal() {
+	if state.modal == modalDatabaseProfile {
+		state.database.form = databaseProfileForm{}
+	}
+	if state.modal == modalDeleteDatabase {
+		state.database.pendingDelete = ""
+		state.database.deleteAck = false
+	}
 }
 
 func (state *State) deleteDatabaseProfile(id string) {
