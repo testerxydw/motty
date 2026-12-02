@@ -13,6 +13,7 @@ var (
 
 var (
 	hitDatabaseAdd            = tree.ID(databaseHits, "add")
+	hitDatabaseSearch         = tree.ID(databaseHits, "search")
 	hitDatabaseOpenList       = tree.Sub(databaseHits, tree.Name("open"))
 	hitDatabaseEditList       = tree.Sub(databaseHits, tree.Name("edit"))
 	hitDatabaseDeleteList     = tree.Sub(databaseHits, tree.Name("delete"))
@@ -20,6 +21,8 @@ var (
 	hitDatabaseCancel         = tree.ID(databaseHits, "cancel")
 	hitDatabaseClose          = tree.ID(databaseHits, "close")
 	hitDatabaseName           = tree.ID(databaseHits, "name")
+	hitDatabaseGroups         = tree.ID(databaseHits, "groups")
+	hitDatabaseTags           = tree.ID(databaseHits, "tags")
 	hitDatabaseAddress        = tree.ID(databaseHits, "address")
 	hitDatabasePort           = tree.ID(databaseHits, "port")
 	hitDatabaseNameField      = tree.ID(databaseHits, "database")

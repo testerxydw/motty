@@ -5,6 +5,9 @@ package i18n
 type DatabaseMessages struct {
 	Title, Subtitle, Empty, EmptySub string
 	Add, Open, Edit, Delete          string
+	Search, CatalogSearchPlaceholder string
+	FilterAll, NoMatches, Ungrouped  string
+	OpenTabsFmt, NotOpen             string
 
 	DialogAddTitle, DialogEditTitle string
 	DeleteTitle, DeleteMessage      string
@@ -12,6 +15,7 @@ type DatabaseMessages struct {
 
 	Direct, ProfilePassword                                string
 	Kind, Name, NamePlaceholder                            string
+	Group, GroupPlaceholder, Tags, TagsPlaceholder         string
 	Address, AddressPlaceholder                            string
 	HostAddress, HostAddressPlaceholder                    string
 	Port, PortPlaceholder                                  string
@@ -21,7 +25,8 @@ type DatabaseMessages struct {
 	Credential, Transport                                  string
 	RemoveSavedPassword, OpenAfterSave, SaveBookmark       string
 	TypePlannedFmt, CustomPortKeptFmt                      string
-	ReadOnlyWarning, TLSWarning                            string
+	ReadOnlyWarning                                        string
+	ProductionHint                                         string
 	ErrorPort, ErrorHost, ErrorKindPlanned                 string
 	ErrorSaveFmt, EditClosesTabsFmt                        string
 	TestConnection, Testing, TestCancel                    string
@@ -83,6 +88,8 @@ type DatabaseMessages struct {
 	ErrorFolderName, ErrorFolderLimit               string
 	ErrorQueryTooLong, LoadQueryRunning             string
 	QueryCopied, QueryCopyFailed                    string
+	QueryClear, QueryHistory, QueryHint             string
+	QueryHintReadOnly                               string
 	SQLSplitFailed                                  string
 	SQLBatchProgressFmt, SQLBatchPartial            string
 	SQLBatchCanceled                                string
@@ -142,6 +149,13 @@ type DatabaseMessages struct {
 	Refresh, Filter, FilterPlaceholder              string
 	Apply, Reset, CellPreview                       string
 	CopyCell, CellCopied, CellCopyFailed            string
+	CellInspector, ToggleInspector                  string
+	InspectorColumn, InspectorRow, InspectorLength  string
+	InspectorEmpty, InspectorEdit, InspectorRowFmt  string
+	AllFolders, LibraryNoRun, LibraryPreviewEmpty   string
+	Folders                                         string
+	LibraryUpdatedFmt                               string
+	LibraryFooterSavedFmt, LibraryFooterHistoryFmt  string
 	Total, RowsPerPage, GoToPage                    string
 	SessionDetails, TableStructure                  string
 	SessionClients, ServerStatus                    string
@@ -161,6 +175,18 @@ type DatabaseMessages struct {
 	NumberRaw, NumberGrouped, DateRaw, DateISO8601  string
 	ResetView, Visible, Frozen, MoveUp, MoveDown    string
 	AutoWidth                                       string
+	CatalogSummaryFmt                               string
+	OpenedJustNow, OpenedMinutesFmt                 string
+	OpenedHoursFmt, OpenedDaysFmt, ClearFilters     string
+	FilterCountFmt, SortCountFmt                    string
+	StructureFieldsFmt, StructureIndexesFmt         string
+	StructureCountsFmt                              string
+	AutoRefreshSecondsFmt, SessionLastOKFmt         string
+	FavoriteNote                                    string
+	DeleteScopeConnection, DeleteScopeAddress       string
+	DeleteScopeRemoves, DeleteScopeRemovesValue     string
+	DeleteScopeNoRemote, DeleteScopeNoRemoteValue   string
+	DeleteAck                                       string
 	ErrorFilterLimit, ErrorFilterColumn             string
 	ErrorFilterOperator, ErrorFilterJoiner          string
 	ErrorFilterNumber, ErrorSortLimit               string
@@ -179,6 +205,9 @@ var englishDatabase = DatabaseMessages{
 	Title: "Databases", Subtitle: "Save MySQL and Redis connections and run queries.",
 	Empty: "No database profiles yet", EmptySub: "Add a connection to get started.",
 	Add: "Add database", Open: "Open", Edit: "Edit", Delete: "Delete",
+	Search: "Search", CatalogSearchPlaceholder: "Search name, address, database or tags",
+	FilterAll: "All", NoMatches: "No connections match your search.", Ungrouped: "Ungrouped",
+	OpenTabsFmt: "Open · %d", NotOpen: "Not open",
 
 	DialogAddTitle: "Add database", DialogEditTitle: "Edit database",
 	DeleteTitle: "Delete database", DeleteMessage: "Delete the database profile %q? Its saved password will also be removed from the vault.",
@@ -186,6 +215,7 @@ var englishDatabase = DatabaseMessages{
 
 	Direct: "Direct", ProfilePassword: "Profile password",
 	Kind: "Database type", Name: "Name", NamePlaceholder: "e.g. Production database",
+	Group: "Group", GroupPlaceholder: "e.g. Production", Tags: "Tags", TagsPlaceholder: "Comma separated",
 	Address: "Address (host:port)", AddressPlaceholder: "127.0.0.1:3306",
 	HostAddress: "Host address", HostAddressPlaceholder: "127.0.0.1 or ::1",
 	Port: "Port", PortPlaceholder: "3306",
@@ -196,7 +226,7 @@ var englishDatabase = DatabaseMessages{
 	RemoveSavedPassword: "Remove saved password", OpenAfterSave: "Open connection after saving", SaveBookmark: "Save connection",
 	TypePlannedFmt: "Planned types: %s", CustomPortKeptFmt: "Kept the custom port %s.",
 	ReadOnlyWarning: "Read-only does not replace database permissions. It applies to this connection's interface and execution gate.",
-	TLSWarning:      "TLS server name and certificate options apply only when TLS is on.",
+	ProductionHint:  "Every write asks for confirmation again.",
 	ErrorPort:       "Enter a port from 1 to 65535.", ErrorHost: "Enter a valid IPv4, IPv6 or host name.",
 	ErrorKindPlanned:  "%s is planned and cannot be saved or connected yet.",
 	ErrorSaveFmt:      "Could not save the connection: %s",
@@ -261,6 +291,7 @@ var englishDatabase = DatabaseMessages{
 	ErrorFolderName: "Enter a unique folder name.", ErrorFolderLimit: "The folder or local storage limit has been reached.",
 	ErrorQueryTooLong: "SQL exceeds the 16 KiB saved-query limit and was not saved.", LoadQueryRunning: "Wait for the running query before loading SQL.",
 	QueryCopied: "SQL copied", QueryCopyFailed: "Could not copy SQL",
+	QueryClear: "Clear", QueryHistory: "History", QueryHint: "Ctrl+Enter to run", QueryHintReadOnly: "Ctrl+Enter to run · connection is read-only",
 	SQLSplitFailed: "SQL contains an unterminated quote or comment; nothing was executed.", SQLBatchProgressFmt: "Statement %d/%d",
 	SQLBatchPartial: "Batch stopped after a failure; later statements were skipped.", SQLBatchCanceled: "Batch canceled; already completed results were kept.",
 	SQLStatePending: "Pending", SQLStateRunning: "Running", SQLStateSucceeded: "Succeeded", SQLStateFailed: "Failed", SQLStateCanceled: "Canceled", SQLStateSkipped: "Skipped",
@@ -309,6 +340,11 @@ var englishDatabase = DatabaseMessages{
 	Refresh: "Refresh", Filter: "Filter", FilterPlaceholder: "Filter all columns",
 	Apply: "Apply", Reset: "Reset", CellPreview: "Cell preview",
 	CopyCell: "Copy cell", CellCopied: "Cell copied", CellCopyFailed: "Could not copy cell",
+	CellInspector: "Cell inspector", ToggleInspector: "Show or hide the cell inspector",
+	InspectorColumn: "Column", InspectorRow: "Row", InspectorLength: "Length", InspectorEmpty: "Select a cell to inspect its value", InspectorEdit: "Edit row",
+	InspectorRowFmt: "Row %d · %s %s",
+	AllFolders:      "All", LibraryNoRun: "No execution", LibraryPreviewEmpty: "Select a query to preview its SQL", Folders: "Folders",
+	LibraryUpdatedFmt: "Updated %s", LibraryFooterSavedFmt: "Current connection · %s · %d saved queries", LibraryFooterHistoryFmt: "Current connection · %s · %d history entries",
 	Total: "Total", RowsPerPage: "Rows per page", GoToPage: "Go to page",
 	SessionDetails: "Session details", TableStructure: "Table structure",
 	SessionClients: "Clients", ServerStatus: "Server status", AutoRefresh: "Auto refresh",
@@ -323,6 +359,16 @@ var englishDatabase = DatabaseMessages{
 	AddSort: "Add sort", SortAscending: "Ascending", SortDescending: "Descending",
 	NumberRaw: "Original numbers", NumberGrouped: "Grouped numbers", DateRaw: "Original dates", DateISO8601: "ISO 8601 dates",
 	ResetView: "Reset view", Visible: "Visible", Frozen: "Frozen", MoveUp: "Move up", MoveDown: "Move down", AutoWidth: "Auto width",
+	CatalogSummaryFmt: "Showing %d of %d", ClearFilters: "Clear filters",
+	OpenedJustNow: "Just now", OpenedMinutesFmt: "%dm ago", OpenedHoursFmt: "%dh ago", OpenedDaysFmt: "%dd ago",
+	FilterCountFmt: "Filter %d", SortCountFmt: "Sort %d",
+	StructureFieldsFmt: "%d fields", StructureIndexesFmt: "%d indexes", StructureCountsFmt: "%d fields · %d indexes",
+	AutoRefreshSecondsFmt: "Auto refresh · %ds", SessionLastOKFmt: "%s · read-only view",
+	FavoriteNote:          "Saved to the local query library only; nothing is executed.",
+	DeleteScopeConnection: "Connection", DeleteScopeAddress: "Address",
+	DeleteScopeRemoves: "Removes", DeleteScopeRemovesValue: "The local bookmark, saved password, and this connection's query history and saved queries.",
+	DeleteScopeNoRemote: "Does not run", DeleteScopeNoRemoteValue: "DROP DATABASE, DROP TABLE, or any remote write.",
+	DeleteAck:        "I understand only the local connection is deleted",
 	ErrorFilterLimit: "At most 20 filter conditions are allowed.", ErrorFilterColumn: "Choose a field from the current result.",
 	ErrorFilterOperator: "Choose a supported filter operator.", ErrorFilterJoiner: "Conditions must be joined with AND or OR.",
 	ErrorFilterNumber: "Enter a finite number for this comparison.", ErrorSortLimit: "At most three sort fields are allowed.",
@@ -341,6 +387,9 @@ var chineseDatabase = DatabaseMessages{
 	Title: "数据库", Subtitle: "保存 MySQL 和 Redis 连接，并执行查询。",
 	Empty: "还没有数据库连接", EmptySub: "添加一个连接即可开始使用。",
 	Add: "添加数据库", Open: "打开", Edit: "编辑", Delete: "删除",
+	Search: "搜索", CatalogSearchPlaceholder: "搜索名称、地址、数据库或标签",
+	FilterAll: "全部", NoMatches: "没有匹配的数据库连接。", Ungrouped: "未分组",
+	OpenTabsFmt: "已打开 %d", NotOpen: "未打开",
 
 	DialogAddTitle: "添加数据库", DialogEditTitle: "编辑数据库",
 	DeleteTitle: "删除数据库", DeleteMessage: "删除数据库连接“%s”？保存在密码库中的密码也会被移除。",
@@ -348,6 +397,7 @@ var chineseDatabase = DatabaseMessages{
 
 	Direct: "直连", ProfilePassword: "连接密码",
 	Kind: "数据库类型", Name: "名称", NamePlaceholder: "例如：生产数据库",
+	Group: "分组", GroupPlaceholder: "例如：生产", Tags: "标签", TagsPlaceholder: "用逗号分隔",
 	Address: "地址（主机：端口）", AddressPlaceholder: "127.0.0.1:3306",
 	HostAddress: "主机地址", HostAddressPlaceholder: "127.0.0.1 或 ::1",
 	Port: "端口", PortPlaceholder: "3306",
@@ -358,7 +408,7 @@ var chineseDatabase = DatabaseMessages{
 	RemoveSavedPassword: "移除已保存密码", OpenAfterSave: "保存后打开连接", SaveBookmark: "保存连接",
 	TypePlannedFmt: "规划中的类型：%s", CustomPortKeptFmt: "已保留自定义端口 %s。",
 	ReadOnlyWarning: "只读模式不能替代数据库权限设置，仅对此连接的界面与执行门禁生效。",
-	TLSWarning:      "仅在开启 TLS 时才会使用 TLS 服务器名称与证书选项。",
+	ProductionHint:  "每次写入都需要重新确认。",
 	ErrorPort:       "请输入 1 到 65535 之间的端口。", ErrorHost: "请输入有效的 IPv4、IPv6 或主机名。",
 	ErrorKindPlanned:  "%s 尚在规划中，暂不能保存或连接。",
 	ErrorSaveFmt:      "保存连接失败：%s",
@@ -423,6 +473,7 @@ var chineseDatabase = DatabaseMessages{
 	ErrorFolderName: "请输入不重复的文件夹名称。", ErrorFolderLimit: "已达到文件夹数量或本地存储上限。",
 	ErrorQueryTooLong: "SQL 超过 16 KiB 保存上限，未保存。", LoadQueryRunning: "请等待当前查询结束后再载入 SQL。",
 	QueryCopied: "已复制 SQL", QueryCopyFailed: "无法复制 SQL",
+	QueryClear: "清空", QueryHistory: "历史", QueryHint: "Ctrl+Enter 运行", QueryHintReadOnly: "Ctrl+Enter 运行 · 当前连接只读",
 	SQLSplitFailed: "SQL 存在未闭合的引号或注释，未执行任何语句。", SQLBatchProgressFmt: "语句 %d/%d",
 	SQLBatchPartial: "批次因失败停止，后续语句已跳过。", SQLBatchCanceled: "批次已取消，已完成的结果已保留。",
 	SQLStatePending: "待执行", SQLStateRunning: "执行中", SQLStateSucceeded: "成功", SQLStateFailed: "失败", SQLStateCanceled: "已取消", SQLStateSkipped: "已跳过",
@@ -470,6 +521,11 @@ var chineseDatabase = DatabaseMessages{
 	SearchObjects: "数据库对象", SearchPlaceholder: "筛选数据库和数据表",
 	Refresh: "刷新", Filter: "筛选", FilterPlaceholder: "筛选所有列",
 	Apply: "应用", Reset: "重置", CellPreview: "单元格预览",
+	CellInspector: "单元格检查器", ToggleInspector: "显示或隐藏单元格检查器",
+	InspectorColumn: "列", InspectorRow: "行", InspectorLength: "长度", InspectorEmpty: "选择一个单元格查看值", InspectorEdit: "编辑行",
+	InspectorRowFmt: "第 %d 行 · %s %s",
+	AllFolders:      "全部", LibraryNoRun: "不执行", LibraryPreviewEmpty: "选择一条查询查看 SQL", Folders: "文件夹",
+	LibraryUpdatedFmt: "更新于 %s", LibraryFooterSavedFmt: "当前连接 · %s · %d 条已保存查询", LibraryFooterHistoryFmt: "当前连接 · %s · %d 条历史记录",
 	CopyCell: "复制单元格", CellCopied: "已复制单元格", CellCopyFailed: "无法复制单元格",
 	Total: "总数", RowsPerPage: "每页行数", GoToPage: "跳转页码",
 	SessionDetails: "会话详情", TableStructure: "数据表结构",
@@ -485,6 +541,16 @@ var chineseDatabase = DatabaseMessages{
 	AddSort: "添加排序", SortAscending: "升序", SortDescending: "降序",
 	NumberRaw: "数字原值", NumberGrouped: "数字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
 	ResetView: "重置视角", Visible: "显示", Frozen: "冻结", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自适应宽度",
+	CatalogSummaryFmt: "显示 %d / 共 %d", ClearFilters: "清除筛选",
+	OpenedJustNow: "刚刚", OpenedMinutesFmt: "%d 分钟前", OpenedHoursFmt: "%d 小时前", OpenedDaysFmt: "%d 天前",
+	FilterCountFmt: "筛选 %d", SortCountFmt: "排序 %d",
+	StructureFieldsFmt: "%d 个字段", StructureIndexesFmt: "%d 个索引", StructureCountsFmt: "%d 个字段 · %d 个索引",
+	AutoRefreshSecondsFmt: "自动刷新 · %d 秒", SessionLastOKFmt: "%s · 只读视图",
+	FavoriteNote:          "只保存到本地查询库，不会执行。",
+	DeleteScopeConnection: "连接", DeleteScopeAddress: "地址",
+	DeleteScopeRemoves: "将移除", DeleteScopeRemovesValue: "本地书签、已保存密码，以及该连接的查询历史与收藏。",
+	DeleteScopeNoRemote: "不会执行", DeleteScopeNoRemoteValue: "DROP DATABASE、DROP TABLE 或任何远端写入。",
+	DeleteAck:        "我确认只删除本地连接配置",
 	ErrorFilterLimit: "最多允许 20 条筛选条件。", ErrorFilterColumn: "请从当前结果中选择字段。",
 	ErrorFilterOperator: "请选择支持的筛选操作符。", ErrorFilterJoiner: "条件之间只能使用 AND 或 OR。",
 	ErrorFilterNumber: "数值比较请输入有限数字。", ErrorSortLimit: "最多允许三个排序字段。",
@@ -503,6 +569,9 @@ var traditionalDatabase = DatabaseMessages{
 	Title: "資料庫", Subtitle: "儲存 MySQL 與 Redis 連線，並執行查詢。",
 	Empty: "還沒有資料庫連線", EmptySub: "新增連線即可開始使用。",
 	Add: "新增資料庫", Open: "開啟", Edit: "編輯", Delete: "刪除",
+	Search: "搜尋", CatalogSearchPlaceholder: "搜尋名稱、位址、資料庫或標籤",
+	FilterAll: "全部", NoMatches: "沒有符合的資料庫連線。", Ungrouped: "未分組",
+	OpenTabsFmt: "已開啟 %d", NotOpen: "未開啟",
 
 	DialogAddTitle: "新增資料庫", DialogEditTitle: "編輯資料庫",
 	DeleteTitle: "刪除資料庫", DeleteMessage: "刪除資料庫連線「%s」？儲存在密碼庫中的密碼也會被移除。",
@@ -510,6 +579,7 @@ var traditionalDatabase = DatabaseMessages{
 
 	Direct: "直接連線", ProfilePassword: "連線密碼",
 	Kind: "資料庫類型", Name: "名稱", NamePlaceholder: "例如：正式資料庫",
+	Group: "分組", GroupPlaceholder: "例如：正式", Tags: "標籤", TagsPlaceholder: "以逗號分隔",
 	Address: "位址（主機：連接埠）", AddressPlaceholder: "127.0.0.1:3306",
 	HostAddress: "主機位址", HostAddressPlaceholder: "127.0.0.1 或 ::1",
 	Port: "連接埠", PortPlaceholder: "3306",
@@ -520,7 +590,7 @@ var traditionalDatabase = DatabaseMessages{
 	RemoveSavedPassword: "移除已儲存的密碼", OpenAfterSave: "儲存後開啟連線", SaveBookmark: "儲存連線",
 	TypePlannedFmt: "規劃中的類型：%s", CustomPortKeptFmt: "已保留自訂連接埠 %s。",
 	ReadOnlyWarning: "唯讀模式不能取代資料庫權限設定，僅對此連線的介面與執行門禁生效。",
-	TLSWarning:      "僅在開啟 TLS 時才會使用 TLS 伺服器名稱與憑證選項。",
+	ProductionHint:  "每次寫入都需要重新確認。",
 	ErrorPort:       "請輸入 1 到 65535 之間的連接埠。", ErrorHost: "請輸入有效的 IPv4、IPv6 或主機名稱。",
 	ErrorKindPlanned:  "%s 仍在規劃中，暫無法儲存或連線。",
 	ErrorSaveFmt:      "儲存連線失敗：%s",
@@ -585,6 +655,7 @@ var traditionalDatabase = DatabaseMessages{
 	ErrorFolderName: "請輸入不重複的資料夾名稱。", ErrorFolderLimit: "已達到資料夾數量或本機儲存上限。",
 	ErrorQueryTooLong: "SQL 超過 16 KiB 儲存上限，未儲存。", LoadQueryRunning: "請等待目前查詢結束後再載入 SQL。",
 	QueryCopied: "已複製 SQL", QueryCopyFailed: "無法複製 SQL",
+	QueryClear: "清空", QueryHistory: "歷史", QueryHint: "Ctrl+Enter 執行", QueryHintReadOnly: "Ctrl+Enter 執行 · 目前連線唯讀",
 	SQLSplitFailed: "SQL 存在未閉合的引號或註解，未執行任何陳述式。", SQLBatchProgressFmt: "陳述式 %d/%d",
 	SQLBatchPartial: "批次因失敗停止，後續陳述式已略過。", SQLBatchCanceled: "批次已取消，已完成的結果已保留。",
 	SQLStatePending: "待執行", SQLStateRunning: "執行中", SQLStateSucceeded: "成功", SQLStateFailed: "失敗", SQLStateCanceled: "已取消", SQLStateSkipped: "已略過",
@@ -632,6 +703,11 @@ var traditionalDatabase = DatabaseMessages{
 	SearchObjects: "資料庫物件", SearchPlaceholder: "篩選資料庫與資料表",
 	Refresh: "重新整理", Filter: "篩選", FilterPlaceholder: "篩選所有欄位",
 	Apply: "套用", Reset: "重設", CellPreview: "儲存格預覽",
+	CellInspector: "儲存格檢查器", ToggleInspector: "顯示或隱藏儲存格檢查器",
+	InspectorColumn: "欄", InspectorRow: "列", InspectorLength: "長度", InspectorEmpty: "選擇一個儲存格檢視值", InspectorEdit: "編輯列",
+	InspectorRowFmt: "第 %d 列 · %s %s",
+	AllFolders:      "全部", LibraryNoRun: "不執行", LibraryPreviewEmpty: "選擇一筆查詢檢視 SQL", Folders: "資料夾",
+	LibraryUpdatedFmt: "更新於 %s", LibraryFooterSavedFmt: "目前連線 · %s · %d 筆已儲存查詢", LibraryFooterHistoryFmt: "目前連線 · %s · %d 筆歷史記錄",
 	CopyCell: "複製儲存格", CellCopied: "已複製儲存格", CellCopyFailed: "無法複製儲存格",
 	Total: "總數", RowsPerPage: "每頁列數", GoToPage: "跳轉頁碼",
 	SessionDetails: "工作階段詳細資料", TableStructure: "資料表結構",
@@ -647,6 +723,16 @@ var traditionalDatabase = DatabaseMessages{
 	AddSort: "新增排序", SortAscending: "升冪", SortDescending: "降冪",
 	NumberRaw: "數字原值", NumberGrouped: "數字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
 	ResetView: "重設視角", Visible: "顯示", Frozen: "凍結", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自動調整欄寬",
+	CatalogSummaryFmt: "顯示 %d / 共 %d", ClearFilters: "清除篩選",
+	OpenedJustNow: "剛剛", OpenedMinutesFmt: "%d 分鐘前", OpenedHoursFmt: "%d 小時前", OpenedDaysFmt: "%d 天前",
+	FilterCountFmt: "篩選 %d", SortCountFmt: "排序 %d",
+	StructureFieldsFmt: "%d 個欄位", StructureIndexesFmt: "%d 個索引", StructureCountsFmt: "%d 個欄位 · %d 個索引",
+	AutoRefreshSecondsFmt: "自動重新整理 · %d 秒", SessionLastOKFmt: "%s · 唯讀檢視",
+	FavoriteNote:          "只儲存到本機查詢庫，不會執行。",
+	DeleteScopeConnection: "連線", DeleteScopeAddress: "位址",
+	DeleteScopeRemoves: "將移除", DeleteScopeRemovesValue: "本機書籤、已儲存密碼，以及此連線的查詢歷史與收藏。",
+	DeleteScopeNoRemote: "不會執行", DeleteScopeNoRemoteValue: "DROP DATABASE、DROP TABLE 或任何遠端寫入。",
+	DeleteAck:        "我確認只刪除本機連線設定",
 	ErrorFilterLimit: "最多允許 20 條篩選條件。", ErrorFilterColumn: "請從目前結果中選擇欄位。",
 	ErrorFilterOperator: "請選擇支援的篩選運算子。", ErrorFilterJoiner: "條件之間只能使用 AND 或 OR。",
 	ErrorFilterNumber: "數值比較請輸入有限數字。", ErrorSortLimit: "最多允許三個排序欄位。",

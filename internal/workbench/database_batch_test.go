@@ -271,8 +271,8 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 			owner: state, profile: databaseProfile{ID: "batch", Kind: dbclient.MySQL}, client: &fakeDatabaseClient{kind: dbclient.MySQL},
 			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
 			result: result, resultColumns: result.Columns, resultFromBrowser: true, resultTotal: len(result.Rows),
-			browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
-			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+			browserSidebar: ui.SplitterState{Pos: 224},
+			pagination:     pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
 		}
 		w.resultView = databaseDefaultColumnView(w.resultColumns)
 		w.initBrowserSchemaTree()

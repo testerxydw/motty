@@ -815,7 +815,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowQuerySave, hitDatabaseWindowQueryLibrary, hitDatabaseWindowHistoryClear, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowAddRow, hitDatabaseWindowCopyRow, hitDatabaseWindowCopyResults, hitDatabaseWindowCopyInsert, hitDatabaseWindowRows.At(0)} {
+		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowQuerySave, hitDatabaseWindowQueryLibrary, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowAddRow, hitDatabaseWindowCopyRow, hitDatabaseWindowCopyResults, hitDatabaseWindowCopyInsert, hitDatabaseWindowRows.At(0)} {
 			found := false
 			for _, hit := range driver.Snapshot().Hits {
 				if hit.ID != id {

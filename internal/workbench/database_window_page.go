@@ -108,82 +108,41 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 	} else {
 		w.closeSQLCompletion()
 	}
-	ui.Column(c).Shrink(0).Gap(6).MarginSides(0, 0, 0, 10).Children(func() {
+	ui.Column(c).Fill().Gap(6).MarginSides(0, 0, 0, 10).Children(func() {
 		ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, m.Query).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1)
+			ui.Text(c, "SQL").FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().MutedForeground)
+			ui.Text(c, strings.ToUpper(string(w.profile.Kind))).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.accent)
+			ui.Spacer(c)
 			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.SQLFormat).Small().Ghost().Hit(hitDatabaseWindowSQLFormat, m.SQLFormat).
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowSQLFormat) })
+			}
+			if ui.Button(c, m.History).Small().Ghost().Icon(lucideIcons[iconHistory]).Hit(hitDatabaseWindowQueryHistory, m.History).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowQueryHistory) })
 			}
 			if ui.Button(c, m.QuerySave).Small().Ghost().Icon(lucideIcons[iconStar]).Hit(hitDatabaseWindowQuerySave, m.QuerySave).
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowQuerySave) })
 			}
-			if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
-			}
 		})
 		w.queryField.Disabled = w.client == nil || w.running
-		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Height(150).FillWidth().Shrink(0)
+		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Grow(1).Shrink(1).FillWidth()
 		w.declareSQLCompletion(c, queryBox)
-		ui.Row(c).Height(34).Gap(8).Items(ui.Center).Children(func() {
-			history := w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind)
-			if len(history) > 0 {
-				ids := make([]string, len(history))
-				for index, entry := range history {
-					ids[index] = entry.ID
-				}
-				status := m.HistoryOK
-				if ui.Select(c, &w.historyChoice, ids, func(id string) string {
-					for _, entry := range history {
-						if entry.ID == id {
-							status = m.HistoryOK
-							if !entry.Succeeded {
-								status = m.HistoryFail
-							}
-							return status + " · " + entry.At.Format("01-02 15:04") + " · " + databaseChoiceSnippet(entry.Statement, 20)
-						}
-					}
-					return ""
-				}).Width(300).Shrink(1).FillHeight().Changed() {
-					if entry, ok := w.selectedHistory(); ok {
-						w.setQuery(entry.Statement)
-					}
-				}
-			} else {
-				ui.Text(c, m.History).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Width(110).Shrink(1)
+		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			hint := m.QueryHint
+			if w.profile.ReadOnly {
+				hint = m.QueryHintReadOnly
 			}
-			if ui.Button(c, m.HistoryClear).Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Hit(hitDatabaseWindowHistoryClear, m.HistoryClear).
-				Disabled(len(history) == 0 || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowHistoryClear) })
+			ui.Text(c, hint).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
+			if ui.Button(c, m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowQueryClear, m.QueryClear).
+				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowQueryClear) })
 			}
-			favorites := w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind)
-			if len(favorites) > 0 {
-				ids := make([]string, len(favorites))
-				for index, entry := range favorites {
-					ids[index] = entry.ID
-				}
-				if ui.Select(c, &w.favoriteChoice, ids, func(id string) string {
-					for _, entry := range favorites {
-						if entry.ID == id {
-							return databaseChoiceSnippet(entry.Name, 22)
-						}
-					}
-					return ""
-				}).Width(170).Shrink(1).FillHeight().Changed() {
-					if entry, ok := w.selectedFavorite(); ok {
-						w.setQuery(entry.Statement)
-					}
-				}
-			} else {
-				ui.Text(c, m.Favorites).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Width(100).Shrink(1)
-			}
-			ui.Spacer(c)
 			if w.running {
 				if ui.Button(c, m.CancelRun).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowCancel, m.CancelRun).Clicked() {
 					c.After(func() { w.act(hitDatabaseWindowCancel) })
 				}
-			} else if ui.Button(c, m.Run).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRun, m.Run).Disabled(w.client == nil).Clicked() {
+			} else if ui.Button(c, m.Run).Small().Variant(components.ButtonDefault).Icon(lucideIcons[iconPlay]).Hit(hitDatabaseWindowRun, m.Run).Disabled(w.client == nil).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowRun) })
 			}
 		})
@@ -263,16 +222,19 @@ func (w *databaseWindow) declareFavoriteDialog(c ui.C) {
 		title = m.RenameQuery
 	}
 	dialog := ui.Dialog(c, ui.DialogSpec{
-		Title: title, Width: 560, Height: 430, Layer: dialogLayer, Scope: dialogScope,
+		Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowQueryFormName,
 	})
 	dialog.Body(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Text(c, m.FavoriteNote).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
 			ui.Text(c, m.FavoriteNamePlaceholder).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			w.favoriteField.Secure = false
 			w.favoriteField.Disabled = false
 			ui.TextField(c, &w.favoriteField, m.FavoriteNamePlaceholder, m.FavoriteNamePlaceholder, ui.WithID(hitDatabaseWindowQueryFormName)).FillWidth()
+			ui.Text(c, m.Folders).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			ui.Select(c, &w.favoriteFolderChoice, w.databaseLibraryFolderChoices(), w.databaseLibraryFolderLabel).FillWidth().Height(32)
+			ui.Text(c, m.Query).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			w.favoriteStatementField.Disabled = false
 			ui.TextArea(c, &w.favoriteStatementField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQueryFormSQL)).Height(170).FillWidth().Shrink(0)
 			if w.favoriteError != "" {

@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	maxDatabaseProfiles   = 256
-	maxDatabaseNameLength = 80
+	maxDatabaseProfiles    = 256
+	maxDatabaseNameLength  = 80
+	maxDatabaseLabels      = 8
+	maxDatabaseLabelLength = 32
 )
 
 type databaseProfile struct {
@@ -50,8 +52,11 @@ func (state *State) databaseProfileByID(id string) (databaseProfile, bool) {
 }
 
 type databaseLibraryUI struct {
-	selected string
-	search   text.Editor
+	selected    string
+	search      text.Editor
+	searchField ui.Field
+	searchBound bool
+	kindFilter  string
 }
 
 type databaseProfileForm struct {
@@ -59,6 +64,7 @@ type databaseProfileForm struct {
 	editing                        string
 	name, address, port, database  text.Editor
 	username, password, serverName text.Editor
+	groups, tags                   text.Editor
 	kind                           dbclient.Kind
 	kindChoice, hostChoice         string
 	credentialChoice               string
@@ -81,6 +87,7 @@ type databaseProfileForm struct {
 	nameField, addressField        ui.Field
 	portField, databaseField       ui.Field
 	usernameField, passwordField   ui.Field
+	groupsField, tagsField         ui.Field
 	serverField                    ui.Field
 }
 
@@ -98,6 +105,10 @@ func (form *databaseProfileForm) editorFor(hit gfx.ID) *text.Editor {
 		return &form.username
 	case hitDatabasePassword:
 		return &form.password
+	case hitDatabaseGroups:
+		return &form.groups
+	case hitDatabaseTags:
+		return &form.tags
 	case hitDatabaseServerName:
 		return &form.serverName
 	}
@@ -143,6 +154,8 @@ func (state *State) openDatabaseProfileDialog(id string) {
 		form.database.Insert(profile.Database)
 		form.username.Insert(profile.Username)
 		form.serverName.Insert(profile.ServerName)
+		form.groups.Insert(strings.Join(profile.Groups, ", "))
+		form.tags.Insert(strings.Join(profile.Tags, ", "))
 		form.hostChoice = profile.HostID
 		form.credentialChoice = state.databaseCredentialChoice(profile.CredentialID)
 		form.passwordSaved = state.databaseHasSavedPassword(profile)
@@ -157,6 +170,8 @@ func (state *State) openDatabaseProfileDialog(id string) {
 	form.databaseField.Bind(&form.database)
 	form.usernameField.Bind(&form.username)
 	form.passwordField.Bind(&form.password)
+	form.groupsField.Bind(&form.groups)
+	form.tagsField.Bind(&form.tags)
 	form.serverField.Bind(&form.serverName)
 	state.modal = modalDatabaseProfile
 }
@@ -258,12 +273,12 @@ func (state *State) databaseDraftFromForm(requireName bool) (databaseProfileDraf
 	draft.Editing = form.editing != ""
 	if previous, ok := state.databaseProfileByID(form.editing); ok {
 		draft.Profile.Favorite = previous.Favorite
-		draft.Profile.Groups = slices.Clone(previous.Groups)
-		draft.Profile.Tags = slices.Clone(previous.Tags)
 		draft.Profile.Color = previous.Color
 		draft.Profile.IconStyle = previous.IconStyle
 		draft.Profile.LastOpenedAt = previous.LastOpenedAt
 	}
+	draft.Profile.Groups = databaseLabels(form.groups.String())
+	draft.Profile.Tags = databaseLabels(form.tags.String())
 	draft.Profile.Name = cleanSnippetText(form.name.String(), maxDatabaseNameLength)
 	draft.Profile.Database = strings.TrimSpace(form.database.String())
 	draft.Profile.Username = strings.TrimSpace(form.username.String())
@@ -302,6 +317,28 @@ func (state *State) databaseDraftFromForm(requireName bool) (databaseProfileDraf
 	return draft, ""
 }
 
+// databaseLabels reads a comma-separated field into the bounded list a profile
+// stores. Group and tag fields are free text, so blanks and duplicates are
+// dropped here instead of leaking into the catalog and the saved file.
+func databaseLabels(value string) []string {
+	parts := strings.Split(value, ",")
+	labels := make([]string, 0, len(parts))
+	for _, part := range parts {
+		label := cleanSnippetText(strings.TrimSpace(part), maxDatabaseLabelLength)
+		if label == "" || slices.Contains(labels, label) {
+			continue
+		}
+		labels = append(labels, label)
+		if len(labels) == maxDatabaseLabels {
+			break
+		}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return labels
+}
+
 func (state *State) submitDatabaseProfile() {
 	form := &state.database.form
 	if form.saving || form.testing {
@@ -336,6 +373,7 @@ func (state *State) askDeleteDatabaseProfile(id string) {
 		return
 	}
 	state.database.pendingDelete = id
+	state.database.deleteAck = false
 	state.modal = modalDeleteDatabase
 }
 

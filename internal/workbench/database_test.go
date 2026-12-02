@@ -55,6 +55,12 @@ func TestDatabaseProfileDialogEnablesEditableFields(t *testing.T) {
 	if !state.database.form.serverField.Disabled {
 		t.Fatal("TLS server name should stay disabled until TLS is enabled")
 	}
+	state.database.form.tls = true
+	var enabled gfx.Canvas
+	state.Paint(&enabled, gfx.Size{Width: 1400, Height: 900})
+	if state.database.form.serverField.Disabled {
+		t.Fatal("TLS server name should become editable once TLS is enabled")
+	}
 }
 
 func TestDatabaseChoiceSnippetsAreBoundedAndMarkTruncation(t *testing.T) {
@@ -829,5 +835,52 @@ func TestDatabaseReloadClosesOnlyStaleQueryWindows(t *testing.T) {
 	}})
 	if windows[0].closed || !windows[1].closed || !windows[2].closed || len(state.database.windows) != 1 {
 		t.Fatalf("stale windows after reload: same=%v changed=%v deleted=%v open=%d", windows[0].closed, windows[1].closed, windows[2].closed, len(state.database.windows))
+	}
+}
+
+func TestDatabaseCatalogFiltersKeepOriginalIndexes(t *testing.T) {
+	state := &State{}
+	state.database.profiles = []databaseProfile{
+		{ID: "prod_orders", Name: "Production Orders", Kind: dbclient.MySQL, Address: "10.0.0.1", Groups: []string{"Production"}, Tags: []string{"orders", "core"}},
+		{ID: "dev_cache", Name: "Dev Cache", Kind: dbclient.Redis, Address: "127.0.0.1"},
+		{ID: "prod_cache", Name: "Prod Cache", Kind: dbclient.Redis, Address: "10.0.0.2", Groups: []string{"Production"}},
+	}
+	state.database.library.kindFilter = string(dbclient.Redis)
+	entries := state.databaseCatalogEntries()
+	if len(entries) != 2 || entries[0].index != 1 || entries[1].index != 2 {
+		t.Fatalf("kind filter entries = %+v, want indexes 1 and 2", entries)
+	}
+
+	state.database.library.kindFilter = "all"
+	state.database.library.search = *text.NewEditor("core")
+	entries = state.databaseCatalogEntries()
+	if len(entries) != 1 || entries[0].index != 0 {
+		t.Fatalf("search entries = %+v, want the first profile", entries)
+	}
+	groups, named := databaseCatalogGroups(entries, "Ungrouped")
+	if !named || len(groups) != 1 || groups[0].name != "Production" || len(groups[0].entries) != 1 {
+		t.Fatalf("groups = %+v named=%v, want Production", groups, named)
+	}
+
+	groups, named = databaseCatalogGroups([]databaseCatalogEntry{
+		{index: 0, profile: databaseProfile{}},
+		{index: 1, profile: databaseProfile{Groups: []string{"Production"}}},
+		{index: 2, profile: databaseProfile{}},
+	}, "Ungrouped")
+	if !named || len(groups) != 2 || groups[0].name != "Ungrouped" || len(groups[0].entries) != 2 || groups[1].name != "Production" {
+		t.Fatalf("groups = %+v named=%v, want Ungrouped then Production", groups, named)
+	}
+}
+
+func TestDatabaseLabelsTrimDedupeAndBound(t *testing.T) {
+	if labels := databaseLabels("  ,  "); labels != nil {
+		t.Fatalf("blank labels = %v, want nil", labels)
+	}
+	labels := databaseLabels(" a, , A, a, b, c, d, e, f, g, h, i ")
+	if len(labels) != maxDatabaseLabels {
+		t.Fatalf("labels = %v, want %d entries", labels, maxDatabaseLabels)
+	}
+	if labels[0] != "a" || labels[1] != "A" || labels[2] != "b" {
+		t.Fatalf("labels = %v, want trimmed and case-sensitive order", labels)
 	}
 }

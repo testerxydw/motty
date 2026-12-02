@@ -1655,6 +1655,7 @@ func (state *State) closeModal() {
 	}
 	if state.modal == modalDeleteDatabase {
 		state.database.pendingDelete = ""
+		state.database.deleteAck = false
 	}
 	if state.modal == modalWorkspaceDraft {
 		state.workspaceDraft.reset()

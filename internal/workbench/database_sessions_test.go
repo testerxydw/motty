@@ -311,8 +311,8 @@ func TestDatabaseSessionsNativeMinimumWindow(t *testing.T) {
 			owner: state, ctx: ctx, cancel: cancel, embedded: true,
 			profile: databaseProfile{ID: "sessions", Name: "Sessions", Kind: dbclient.Redis, Address: "127.0.0.1:6379"},
 			client:  client, browserTab: databaseBrowserSessions,
-			browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
-			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+			browserSidebar: ui.SplitterState{Pos: 224},
+			pagination:     pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
 		}
 		w.initBrowserSchemaTree()
 		w.schemaSearchField.Bind(&w.schemaSearch)

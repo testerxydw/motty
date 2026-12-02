@@ -487,6 +487,41 @@ func (w *databaseWindow) resetBrowserSorts() {
 	}
 }
 
+// removeAppliedBrowserCondition drops one applied condition and reruns the
+// browse. It also drops the draft row so Apply cannot bring the condition back.
+func (w *databaseWindow) removeAppliedBrowserCondition(index int) {
+	if index < 0 || index >= len(w.appliedConditions) {
+		return
+	}
+	w.appliedConditions = slices.Delete(w.appliedConditions, index, index+1)
+	if index < len(w.filterConditions) {
+		w.syncFilterConditionValues(false)
+		w.filterConditions = slices.Delete(w.filterConditions, index, index+1)
+		w.syncFilterConditionValues(true)
+	}
+	w.pagination.Page = 1
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// removeAppliedBrowserSort drops one applied sort and reruns the browse,
+// keeping the draft sort list in step with the applied list.
+func (w *databaseWindow) removeAppliedBrowserSort(index int) {
+	if index < 0 || index >= len(w.appliedSorts) {
+		return
+	}
+	w.appliedSorts = slices.Delete(w.appliedSorts, index, index+1)
+	if index < len(w.sorts) {
+		w.sorts = slices.Delete(w.sorts, index, index+1)
+	}
+	w.sortError = ""
+	w.pagination.Page = 1
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
 func (w *databaseWindow) toggleBrowserSort(column string) {
 	if column == "" || !slices.Contains(w.resultColumns, column) {
 		return

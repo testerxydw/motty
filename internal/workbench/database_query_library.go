@@ -18,6 +18,7 @@ type databaseQueryLibraryUI struct {
 	search         text.Editor
 	searchField    ui.Field
 	selected       string
+	folderOnly     bool
 	folderChoice   string
 	list           ui.ListState
 	folderForm     bool
@@ -28,11 +29,14 @@ type databaseQueryLibraryUI struct {
 }
 
 type databaseLibraryRow struct {
-	ID     string
-	Title  string
-	Detail string
-	At     time.Time
-	Failed bool
+	ID        string
+	Title     string
+	Badge     string
+	Snippet   string
+	Meta      string
+	Statement string
+	At        time.Time
+	Failed    bool
 }
 
 func databaseLibraryMatches(query, name, statement, folder, status string) bool {
@@ -76,13 +80,14 @@ func (w *databaseWindow) databaseLibraryRows() []databaseLibraryRow {
 			}
 			rows = append(rows, databaseLibraryRow{
 				ID: entry.ID, Title: databaseChoiceSnippet(normalizeDatabaseHistoryStatement(entry.Statement), 100),
-				Detail: fmt.Sprintf("%s · %s", status, entry.At.Format("2006-01-02 15:04:05")), At: entry.At, Failed: !entry.Succeeded,
+				Badge: status, Statement: entry.Statement,
+				Meta: entry.At.Format("2006-01-02 15:04:05"), At: entry.At, Failed: !entry.Succeeded,
 			})
 		}
 		return rows
 	}
 	for _, entry := range w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind) {
-		if w.library.folderChoice != "" && entry.FolderID != w.library.folderChoice {
+		if w.library.folderOnly && entry.FolderID != w.library.folderChoice {
 			continue
 		}
 		folder := w.databaseLibraryFolderLabel(entry.FolderID)
@@ -91,11 +96,16 @@ func (w *databaseWindow) databaseLibraryRows() []databaseLibraryRow {
 		}
 		updated := ""
 		if !entry.UpdatedAt.IsZero() {
-			updated = entry.UpdatedAt.Format("2006-01-02 15:04")
+			updated = fmt.Sprintf(m.LibraryUpdatedFmt, entry.UpdatedAt.Format("2006-01-02 15:04"))
+		}
+		badge := ""
+		if entry.FolderID != "" {
+			badge = folder
 		}
 		rows = append(rows, databaseLibraryRow{
-			ID: entry.ID, Title: entry.Name,
-			Detail: fmt.Sprintf("%s · %s · %s", folder, updated, databaseChoiceSnippet(entry.Statement, 90)), At: entry.UpdatedAt,
+			ID: entry.ID, Title: entry.Name, Badge: badge,
+			Snippet: databaseChoiceSnippet(entry.Statement, 90), Meta: updated,
+			Statement: entry.Statement, At: entry.UpdatedAt,
 		})
 	}
 	return rows
@@ -166,19 +176,17 @@ func (w *databaseWindow) submitFavorite() {
 		w.invalidate()
 		return
 	}
-	var entry databaseFavorite
 	var ok bool
 	if w.favoriteEditing != "" {
-		entry, ok = w.owner.updateDatabaseFavorite(w.favoriteEditing, w.favoriteName.String(), statement, w.favoriteFolderChoice, time.Now())
+		_, ok = w.owner.updateDatabaseFavorite(w.favoriteEditing, w.favoriteName.String(), statement, w.favoriteFolderChoice, time.Now())
 	} else {
-		entry, ok = w.owner.saveDatabaseFavoriteInFolder(w.profile.ID, w.profile.Kind, w.favoriteName.String(), statement, w.favoriteFolderChoice)
+		_, ok = w.owner.saveDatabaseFavoriteInFolder(w.profile.ID, w.profile.Kind, w.favoriteName.String(), statement, w.favoriteFolderChoice)
 	}
 	if !ok {
 		w.favoriteError = w.owner.messages.Database.ErrorFavorite
 		w.invalidate()
 		return
 	}
-	w.favoriteChoice = entry.ID
 	w.closeFavoriteDialog()
 	w.syncDatabaseLibraryChoices()
 	w.invalidate()
@@ -252,7 +260,7 @@ func (w *databaseWindow) actLibrary(id gfx.ID) {
 			}
 			w.syncDatabaseLibraryChoices()
 		}
-	case hitDatabaseWindowLibraryClear:
+	case hitDatabaseWindowLibraryClear, hitDatabaseWindowHistoryClear:
 		if w.library.history {
 			w.owner.clearDatabaseHistory(w.profile.ID, w.profile.Kind)
 			w.syncDatabaseLibraryChoices()
@@ -352,101 +360,193 @@ func (w *databaseWindow) declareLibraryDialog(c ui.C) {
 		return
 	}
 	rows := w.databaseLibraryRows()
-	dialog := ui.Dialog(c, ui.DialogSpec{Title: m.LibraryTitle, Width: 760, Height: 540, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowLibrarySearch})
+	favorites := w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind)
+	history := w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind)
+	counts := make(map[string]int, len(favorites))
+	for _, entry := range favorites {
+		counts[entry.FolderID]++
+	}
+	selectFolder := func(all bool, id string) {
+		c.After(func() {
+			w.library.folderOnly = !all
+			w.library.folderChoice = id
+			w.syncDatabaseLibraryChoices()
+			w.invalidate()
+		})
+	}
+	dialog := ui.Dialog(c, ui.DialogSpec{Title: m.LibraryTitle, Width: 840, Height: 600, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowLibrarySearch})
 	dialog.Body(func() {
-		ui.Column(c).Fill().Gap(8).Children(func() {
-			ui.Paragraph(c, m.LibraryHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
-			ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-				if ui.Button(c, m.SavedTab).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibrarySaved, m.SavedTab).Disabled(w.library.history).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibrarySaved) })
-				}
-				if ui.Button(c, m.HistoryTab).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibraryHistory, m.HistoryTab).Disabled(!w.library.history).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibraryHistory) })
-				}
-				ui.TextField(c, &w.library.searchField, m.LibrarySearchPlaceholder, m.LibrarySearchPlaceholder, ui.WithID(hitDatabaseWindowLibrarySearch)).Grow(1).Shrink(1)
-				if !w.library.history {
-					ui.Select(c, &w.library.folderChoice, w.databaseLibraryFolderChoices(), w.databaseLibraryFolderLabel).Width(150).FillHeight()
-				}
-			})
-			if len(rows) == 0 {
-				message := m.EmptyLibrary
-				if strings.TrimSpace(w.library.search.String()) != "" {
-					message = m.NoLibraryMatches
-				}
-				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().MutedForeground).Pad(12)
-				})
-			} else {
-				w.library.list.Key = func(index int) int { return index + 1 }
-				w.library.list.Label = func(index int) string {
-					if index >= 0 && index < len(rows) {
-						return rows[index].Title
-					}
-					return ""
-				}
-				ui.List(c, &w.library.list, len(rows), func(row ui.ListRow) {
-					if row.Index < 0 || row.Index >= len(rows) {
-						return
-					}
-					entry := rows[row.Index]
-					element := row.Element.Height(52).Shrink(0).FillWidth().Items(ui.Center)
-					if row.Selected() {
-						element = element.Background(c.Theme().Muted)
-					}
-					element.Children(func() {
-						ui.Column(c).FillWidth().Gap(2).PadSides(10, 6, 10, 6).Children(func() {
-							tint := c.Theme().Foreground
-							if entry.Failed {
-								tint = w.owner.pal.danger
-							}
-							ui.Text(c, entry.Title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(tint).Ellipsis()
-							ui.Text(c, entry.Detail).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
-						})
-					})
-				}).Grow(1).Shrink(1).FillWidth().Label(m.LibraryTitle)
-				if w.library.list.Changed() {
-					index := w.library.list.Selected()
-					if index >= 0 && index < len(rows) {
-						w.library.selected = rows[index].ID
-					}
-				}
-			}
-			ui.Row(c).Height(34).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
-				_, selected := w.selectedLibraryRow()
-				if dialogButton(c, m.LoadQuery, components.ButtonSecondary, false).Hit(hitDatabaseWindowLibraryLoad, m.LoadQuery).Disabled(!selected || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibraryLoad) })
-				}
-				if dialogButton(c, m.CopyQuery, components.ButtonSecondary, false).Hit(hitDatabaseWindowLibraryCopy, m.CopyQuery).Disabled(!selected).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibraryCopy) })
-				}
-				if dialogButton(c, m.RenameQuery, components.ButtonSecondary, false).Hit(hitDatabaseWindowLibraryRename, m.RenameQuery).Disabled(!selected || w.library.history).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibraryRename) })
-				}
-				if dialogButton(c, m.DeleteQuery, components.ButtonSecondary, false).Hit(hitDatabaseWindowLibraryDelete, m.DeleteQuery).Disabled(!selected).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLibraryDelete) })
-				}
-				ui.Spacer(c)
+		ui.Column(c).Fill().Gap(10).Children(func() {
+			ui.Row(c).Height(30).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
 				if w.library.history {
-					if dialogButton(c, m.ClearCurrentHistory, components.ButtonSecondary, false).Hit(hitDatabaseWindowLibraryClear, m.ClearCurrentHistory).Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowLibraryClear) })
+					if ui.Button(c, m.SavedTab).Small().Ghost().Hit(hitDatabaseWindowLibrarySaved, m.SavedTab).Clicked() {
+						c.After(func() { w.act(hitDatabaseWindowLibrarySaved) })
+					}
+					if ui.Button(c, m.HistoryTab).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibraryHistory, m.HistoryTab).Clicked() {
+						c.After(func() { w.act(hitDatabaseWindowLibraryHistory) })
 					}
 				} else {
-					if dialogButton(c, m.NewFolder, components.ButtonSecondary, false).Hit(hitDatabaseWindowFolderAdd, m.NewFolder).Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowFolderAdd) })
+					if ui.Button(c, m.SavedTab).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibrarySaved, m.SavedTab).Clicked() {
+						c.After(func() { w.act(hitDatabaseWindowLibrarySaved) })
 					}
-					if dialogButton(c, m.RenameFolder, components.ButtonSecondary, false).Hit(hitDatabaseWindowFolderRename, m.RenameFolder).Disabled(w.library.folderChoice == "").Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowFolderRename) })
-					}
-					if dialogButton(c, m.DeleteFolder, components.ButtonSecondary, false).Hit(hitDatabaseWindowFolderDelete, m.DeleteFolder).Disabled(w.library.folderChoice == "").Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowFolderDelete) })
+					if ui.Button(c, m.HistoryTab).Small().Ghost().Hit(hitDatabaseWindowLibraryHistory, m.HistoryTab).Clicked() {
+						c.After(func() { w.act(hitDatabaseWindowLibraryHistory) })
 					}
 				}
+			})
+			ui.Row(c).Grow(1).Shrink(1).Gap(8).Children(func() {
+				if !w.library.history {
+					ui.Column(c).Width(160).Shrink(0).Gap(2).Children(func() {
+						ui.Text(c, m.Folders).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).PadSides(4, 0, 0, 4)
+						allLabel := fmt.Sprintf("%s  %d", m.AllFolders, len(favorites))
+						if !w.library.folderOnly {
+							if ui.Button(c, allLabel).Small().Variant(components.ButtonSecondary).FillWidth().Clicked() {
+								selectFolder(true, "")
+							}
+						} else if ui.Button(c, allLabel).Small().Ghost().FillWidth().Clicked() {
+							selectFolder(true, "")
+						}
+						rootLabel := fmt.Sprintf("%s  %d", m.RootFolder, counts[""])
+						if w.library.folderOnly && w.library.folderChoice == "" {
+							if ui.Button(c, rootLabel).Small().Variant(components.ButtonSecondary).FillWidth().Clicked() {
+								selectFolder(false, "")
+							}
+						} else if ui.Button(c, rootLabel).Small().Ghost().FillWidth().Clicked() {
+							selectFolder(false, "")
+						}
+						for _, folder := range w.owner.databaseFoldersFor(w.profile.ID, w.profile.Kind) {
+							label := fmt.Sprintf("%s  %d", folder.Name, counts[folder.ID])
+							if w.library.folderOnly && w.library.folderChoice == folder.ID {
+								if ui.Button(c, label).Small().Variant(components.ButtonSecondary).FillWidth().Clicked() {
+									selectFolder(false, folder.ID)
+								}
+							} else if ui.Button(c, label).Small().Ghost().FillWidth().Clicked() {
+								selectFolder(false, folder.ID)
+							}
+						}
+						ui.Spacer(c)
+						if ui.Button(c, m.NewFolder).Small().Ghost().Hit(hitDatabaseWindowFolderAdd, m.NewFolder).Clicked() {
+							c.After(func() { w.act(hitDatabaseWindowFolderAdd) })
+						}
+					})
+				}
+				ui.Column(c).Grow(1).Shrink(1).Gap(8).Children(func() {
+					ui.TextField(c, &w.library.searchField, m.LibrarySearchPlaceholder, m.LibrarySearchPlaceholder, ui.WithID(hitDatabaseWindowLibrarySearch)).FillWidth().Height(32)
+					if len(rows) == 0 {
+						message := m.EmptyLibrary
+						if strings.TrimSpace(w.library.search.String()) != "" {
+							message = m.NoLibraryMatches
+						}
+						ui.Scroll(c).Grow(1).Children(func() {
+							ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().MutedForeground).Pad(12)
+						})
+					} else {
+						w.library.list.Key = func(index int) int { return index + 1 }
+						w.library.list.Label = func(index int) string {
+							if index >= 0 && index < len(rows) {
+								return rows[index].Title
+							}
+							return ""
+						}
+						ui.List(c, &w.library.list, len(rows), func(row ui.ListRow) {
+							if row.Index < 0 || row.Index >= len(rows) {
+								return
+							}
+							entry := rows[row.Index]
+							element := row.Element.Height(64).Shrink(0).FillWidth().Items(ui.Center)
+							if row.Selected() {
+								element = element.Background(c.Theme().Muted)
+							}
+							element.Children(func() {
+								ui.Column(c).FillWidth().Gap(2).PadSides(10, 6, 10, 6).Children(func() {
+									tint := c.Theme().Foreground
+									if entry.Failed {
+										tint = w.owner.pal.danger
+									}
+									ui.Row(c).Height(18).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
+										ui.Text(c, entry.Title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
+										if entry.Badge != "" {
+											ui.Text(c, entry.Badge).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+										}
+									})
+									if entry.Snippet != "" {
+										ui.Text(c, entry.Snippet).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+									}
+									if entry.Meta != "" {
+										ui.Text(c, entry.Meta).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+									}
+								})
+							})
+						}).Grow(1).Shrink(1).FillWidth().Label(m.LibraryTitle)
+						if w.library.list.Changed() {
+							index := w.library.list.Selected()
+							if index >= 0 && index < len(rows) {
+								w.library.selected = rows[index].ID
+							}
+						}
+					}
+				})
+				ui.Column(c).Width(270).Shrink(0).Gap(6).Children(func() {
+					row, selected := w.selectedLibraryRow()
+					title := m.LibraryTitle
+					if selected {
+						title = row.Title
+					}
+					ui.Row(c).Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+						ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
+						ui.Text(c, m.LibraryNoRun).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(0)
+					})
+					ui.Container(c).Grow(1).Shrink(1).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+						ui.Scroll(c).Fill().Children(func() {
+							sql := m.LibraryPreviewEmpty
+							tint := c.Theme().MutedForeground
+							if selected {
+								sql, tint = row.Statement, c.Theme().Foreground
+							}
+							ui.Paragraph(c, sql, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).LineHeight(18).Pad(10)
+						})
+					})
+					ui.Row(c).Height(32).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
+						if ui.Button(c, m.CopyQuery).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibraryCopy, m.CopyQuery).Disabled(!selected).Clicked() {
+							c.After(func() { w.act(hitDatabaseWindowLibraryCopy) })
+						}
+						if ui.Button(c, m.RenameQuery).Small().Ghost().Hit(hitDatabaseWindowLibraryRename, m.RenameQuery).Disabled(!selected || w.library.history).Clicked() {
+							c.After(func() { w.act(hitDatabaseWindowLibraryRename) })
+						}
+						if ui.Button(c, m.DeleteQuery).Small().Ghost().Hit(hitDatabaseWindowLibraryDelete, m.DeleteQuery).Disabled(!selected).Clicked() {
+							c.After(func() { w.act(hitDatabaseWindowLibraryDelete) })
+						}
+					})
+				})
 			})
 		})
 	})
 	dialog.Footer(func() {
+		total := len(favorites)
+		format := m.LibraryFooterSavedFmt
+		if w.library.history {
+			total = len(history)
+			format = m.LibraryFooterHistoryFmt
+		}
+		ui.Text(c, fmt.Sprintf(format, strings.ToUpper(string(w.profile.Kind)), total)).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
+		if w.library.history {
+			if ui.Button(c, m.ClearCurrentHistory).Small().Ghost().Hit(hitDatabaseWindowHistoryClear, m.ClearCurrentHistory).Disabled(len(history) == 0).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowHistoryClear) })
+			}
+		} else if w.library.folderOnly && w.library.folderChoice != "" {
+			if ui.Button(c, m.RenameFolder).Small().Ghost().Hit(hitDatabaseWindowFolderRename, m.RenameFolder).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowFolderRename) })
+			}
+			if ui.Button(c, m.DeleteFolder).Small().Ghost().Hit(hitDatabaseWindowFolderDelete, m.DeleteFolder).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowFolderDelete) })
+			}
+		}
 		if dialogButton(c, m.Close, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Close).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		}
+		_, selected := w.selectedLibraryRow()
+		if dialogButton(c, m.LoadQuery, components.ButtonDefault, false).Hit(hitDatabaseWindowLibraryLoad, m.LoadQuery).Disabled(!selected || w.running).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowLibraryLoad) })
 		}
 	})
 	if dialog.Dismissed() {

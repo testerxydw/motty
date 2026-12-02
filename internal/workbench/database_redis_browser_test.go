@@ -299,8 +299,8 @@ func TestDatabaseRedisNativeMinimumWindowAndKeyForm(t *testing.T) {
 			owner: state, ctx: ctx, cancel: cancel, embedded: true,
 			profile: databaseProfile{ID: "redis", Name: "Redis", Kind: dbclient.Redis, Address: "127.0.0.1:6379"},
 			client:  client, browserTab: databaseBrowserData,
-			browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
-			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+			browserSidebar: ui.SplitterState{Pos: 224},
+			pagination:     pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
 		}
 		w.initBrowserSchemaTree()
 		w.resetRedisBrowser()

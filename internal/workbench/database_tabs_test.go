@@ -23,7 +23,6 @@ func databaseTabFixture(t *testing.T, state *State, id uint32, name, database st
 		profile:        databaseProfile{ID: name, Name: name, Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: database},
 		exportFormat:   "csv",
 		browserSidebar: ui.SplitterState{Pos: 224},
-		browserPreview: ui.SplitterState{Pos: 330},
 		pagination:     pagination.State{Page: 1, PageSize: 50},
 		schemaTables:   make(map[string][]string),
 		schemaExpanded: make(map[string]bool),

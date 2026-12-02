@@ -18,30 +18,48 @@ func (w *databaseWindow) bindSessionSources() {
 func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	w.bindSessionSources()
-	status, _ := w.connectionStatus()
 	transport := m.Direct
 	if w.profile.HostID != "" {
 		transport = m.Credential
 	}
-	rows := [][2]string{
-		{m.Name, w.profile.Name}, {m.Kind, string(w.profile.Kind)}, {m.Address, w.profile.Address},
-		{m.Database, w.profile.Database}, {m.Username, w.profile.Username}, {m.Transport, transport},
-		{m.TLS, strconvBool(w.profile.TLS)}, {m.ConnectionState, status},
-		{m.ReadOnly, strconvBool(w.profile.ReadOnly)}, {m.ProductionProtection, strconvBool(w.profile.ProductionProtection)},
+	summary := [][2]string{
+		{m.Name, w.profile.Name}, {m.Address, w.profile.Address}, {m.Database, w.profile.Database},
+		{m.Username, w.profile.Username}, {m.Transport, transport},
+		{m.TLS, strconvBool(w.profile.TLS)}, {m.ReadOnly, strconvBool(w.profile.ReadOnly)},
 	}
-	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(6).Children(func() {
-		ui.Row(c).Height(36).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(c, m.Refresh).Small().Ghost().Hit(hitDatabaseWindowSessionRefresh, m.Refresh).
-				Disabled(w.client == nil || w.sessionRefreshRunning).Clicked() {
+	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(8).Children(func() {
+		ui.Row(c).Height(32).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowSessionRefresh, m.Refresh).
+				Disabled(w.client == nil || w.sessionRefreshRunning).Shrink(0).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowSessionRefresh) })
 			}
-			ui.Text(c, m.AutoRefresh).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground)
-			if ui.Switch(c, &w.sessionAutoRefresh, m.AutoRefresh).Label(m.AutoRefresh).
-				Hit(hitDatabaseWindowSessionAutoRefresh, m.AutoRefresh).Disabled(w.client == nil).Changed() {
+			if ui.Switch(c, &w.sessionAutoRefresh, "").Label(m.AutoRefresh).
+				Hit(hitDatabaseWindowSessionAutoRefresh, m.AutoRefresh).Disabled(w.client == nil).Shrink(0).Changed() {
 				enabled := w.sessionAutoRefresh
 				c.After(func() { w.setSessionAutoRefresh(enabled) })
 			}
-			ui.Text(c, w.sessionRefreshStatus()).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+			ui.Text(c, fmt.Sprintf(m.AutoRefreshSecondsFmt, int(databaseSessionRefreshInterval/time.Second))).
+				FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Shrink(0)
+			ui.Spacer(c)
+			ui.Text(c, fmt.Sprintf(m.SessionLastOKFmt, w.sessionRefreshStatus())).
+				FontSize(c.Theme().Metrics.FontSizeS).Color(pal.faint).Shrink(1).Ellipsis()
+		})
+		ui.Row(c).FillWidth().Gap(14).Items(ui.Center).Children(func() {
+			for _, row := range summary {
+				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+					ui.Text(c, row[0]).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+					ui.Text(c, row[1]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Ellipsis()
+				})
+			}
+		})
+		if w.sessionRefreshError != "" {
+			ui.Text(c, w.sessionRefreshError).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
+		}
+		if w.sessionTruncated() {
+			ui.Text(c, m.Truncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning)
+		}
+		ui.Row(c).Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, m.SessionReadOnlyHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
 			if w.profile.ReadOnly {
 				button := w.declareUnlockButton(c)
 				if button.Clicked() {
@@ -53,41 +71,28 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 				}
 			}
 			if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).
-				Disabled(w.connecting || w.running).Clicked() {
+				Disabled(w.connecting || w.running).Shrink(0).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowReconnect) })
 			}
-			if ui.Button(c, m.Close).Small().Ghost().Hit(hitDatabaseWindowClose, m.Close).Clicked() {
+			if ui.Button(c, m.Close).Small().Ghost().Hit(hitDatabaseWindowClose, m.Close).Shrink(0).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowClose) })
 			}
 		})
-		if w.sessionRefreshError != "" {
-			ui.Text(c, w.sessionRefreshError).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
-		}
-		if w.sessionTruncated() {
-			ui.Text(c, m.Truncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning)
-		}
-		ui.Text(c, m.SessionReadOnlyHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
-		ui.Scroll(c).Height(150).Shrink(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				ui.Text(c, m.SessionDetails).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-				for _, row := range rows {
-					ui.Row(c).Height(26).Shrink(0).Gap(16).Items(ui.Center).Children(func() {
-						ui.Text(c, row[0]).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Width(130).Shrink(0)
-						ui.Text(c, row[1]).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1).Ellipsis()
-					})
-				}
-			})
-		})
-		ui.Divider(c).Background(pal.line)
 		if w.profile.Kind == dbclient.Redis {
 			w.declareSessionTable(c, m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
-				hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar, true)
-		} else {
-			w.declareSessionTable(c, m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
-				hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar, true)
-			w.declareSessionTable(c, m.ServerStatus, w.sessionStatusResult, &w.sessionStatusSource, &w.sessionStatusTable,
-				hitDatabaseWindowStatusRows, hitDatabaseWindowStatusScrollbar, hitDatabaseWindowStatusHorizontalScrollbar, false)
+				hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar)
+			return
 		}
+		ui.Row(c).Grow(1).Shrink(1).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).Children(func() {
+				w.declareSessionTable(c, m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
+					hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar)
+			})
+			ui.Column(c).Grow(1).Shrink(1).Children(func() {
+				w.declareSessionTable(c, m.ServerStatus, w.sessionStatusResult, &w.sessionStatusSource, &w.sessionStatusTable,
+					hitDatabaseWindowStatusRows, hitDatabaseWindowStatusScrollbar, hitDatabaseWindowStatusHorizontalScrollbar)
+			})
+		})
 	})
 }
 
@@ -95,15 +100,9 @@ func (w *databaseWindow) sessionTruncated() bool {
 	return w.sessionProcessResult.Truncated || w.sessionStatusResult.Truncated
 }
 
-func (w *databaseWindow) declareSessionTable(c ui.C, title string, result dbclient.Result, source *databaseResultSource, state *ui.TableState, rows gfx.Scope, scrollbar, horizontal gfx.ID, grow bool) {
+func (w *databaseWindow) declareSessionTable(c ui.C, title string, result dbclient.Result, source *databaseResultSource, state *ui.TableState, rows gfx.Scope, scrollbar, horizontal gfx.ID) {
 	m := w.owner.messages.Database
-	box := ui.Column(c).Shrink(1)
-	if grow {
-		box.Grow(1)
-	} else {
-		box.Height(190)
-	}
-	box.Children(func() {
+	ui.Column(c).Grow(1).Shrink(1).Children(func() {
 		ui.Row(c).Height(26).Shrink(0).Items(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			ui.Text(c, fmt.Sprintf(m.RowsFmt, len(result.Rows))).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted)

@@ -357,8 +357,8 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 			owner: state, ctx: ctx, cancel: cancel,
 			profile:        databaseProfile{ID: "security", Name: "Secure", Kind: dbclient.MySQL, Address: "127.0.0.1:3306", ReadOnly: true},
 			client:         &fakeDatabaseClient{kind: dbclient.MySQL},
-			browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
-			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+			browserSidebar: ui.SplitterState{Pos: 224},
+			pagination:     pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
 		}
 		w.initBrowserSchemaTree()
 		w.schemaSearchField.Bind(&w.schemaSearch)

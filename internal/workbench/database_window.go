@@ -51,6 +51,8 @@ var (
 	hitDatabaseWindowFavTitle                     = tree.ID(databaseWindowHits, "favorite-title")
 	hitDatabaseWindowFavSave                      = tree.ID(databaseWindowHits, "favorite-save")
 	hitDatabaseWindowQuerySave                    = tree.ID(databaseWindowHits, "query-save")
+	hitDatabaseWindowQueryHistory                 = tree.ID(databaseWindowHits, "query-history")
+	hitDatabaseWindowQueryClear                   = tree.ID(databaseWindowHits, "query-clear")
 	hitDatabaseWindowQueryLibrary                 = tree.ID(databaseWindowHits, "query-library")
 	hitDatabaseWindowLibrarySearch                = tree.ID(databaseWindowHits, "library-search")
 	hitDatabaseWindowLibraryHistory               = tree.ID(databaseWindowHits, "library-history")
@@ -116,6 +118,9 @@ var (
 	hitDatabaseWindowStructureOpen                = tree.ID(databaseWindowHits, "structure-open")
 	hitDatabaseWindowPageJump                     = tree.ID(databaseWindowHits, "page-jump")
 	hitDatabaseWindowCopyCell                     = tree.ID(databaseWindowHits, "copy-cell")
+	hitDatabaseWindowInspectorToggle              = tree.ID(databaseWindowHits, "inspector-toggle")
+	hitDatabaseWindowInspectorClose               = tree.ID(databaseWindowHits, "inspector-close")
+	hitDatabaseWindowInspectorEdit                = tree.ID(databaseWindowHits, "inspector-edit")
 	hitDatabaseWindowStructureRows                = tree.Sub(databaseWindowHits, tree.Name("structure-rows"))
 	hitDatabaseWindowStructureScrollbar           = tree.ID(databaseWindowHits, "structure-scrollbar")
 	hitDatabaseWindowStructureHorizontalScrollbar = tree.ID(databaseWindowHits, "structure-horizontal-scrollbar")
@@ -214,7 +219,6 @@ type databaseWindow struct {
 	favoriteError          string
 	favoriteEditing        string
 	favoriteFolderChoice   string
-	favoriteChoice         string
 	library                databaseQueryLibraryUI
 	folderNameField        ui.Field
 	exportFormat           string
@@ -235,7 +239,6 @@ type databaseWindow struct {
 	sqlBatchChoice         string
 	sqlCompletion          databaseSQLCompletionUI
 	sqlAssistNotice        string
-	historyChoice          string
 	schemaMode             bool
 	schemaKind             string
 	schemaDatabase         string
@@ -272,7 +275,8 @@ type databaseWindow struct {
 
 	browserTab             databaseBrowserTab
 	browserSidebar         ui.SplitterState
-	browserPreview         ui.SplitterState
+	querySplit             ui.SplitterState
+	inspectorHidden        bool
 	schemaTree             ui.TreeState
 	schemaRows             []databaseSchemaRow
 	schemaDatabases        []string
@@ -370,7 +374,21 @@ func (w *databaseWindow) clearResultProjection() {
 	w.rows.rows = &w.displayRows
 }
 
+// touchDatabaseLastOpened records the open time so the catalog can show a
+// relative label. It saves once per open instead of once per render.
+func (state *State) touchDatabaseLastOpened(id string) {
+	for index := range state.database.profiles {
+		if state.database.profiles[index].ID != id {
+			continue
+		}
+		state.database.profiles[index].LastOpenedAt = time.Now().Unix()
+		state.save()
+		return
+	}
+}
+
 func (state *State) openDatabaseWindow(profile databaseProfile) {
+	state.touchDatabaseLastOpened(profile.ID)
 	for _, window := range state.database.windows {
 		if window != nil && window.embedded && !window.closed && window.profile.ID == profile.ID {
 			state.activateDatabaseTab(window.id)
@@ -381,7 +399,7 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 	w := &databaseWindow{
 		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", embedded: true,
 		id:             databaseWindowPageSeq.Add(1),
-		browserSidebar: ui.SplitterState{Pos: 224}, browserPreview: ui.SplitterState{Pos: 330},
+		browserSidebar: ui.SplitterState{Pos: 224}, querySplit: ui.SplitterState{Pos: 280},
 		pagination:   pagination.State{Page: 1, PageSize: 50},
 		schemaTables: make(map[string][]string), schemaColumns: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
 		previewRow: -1, previewColumn: 0,
@@ -1054,18 +1072,26 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.exportResult(w.exportFormat)
 	case id == hitDatabaseWindowFavorite, id == hitDatabaseWindowQuerySave:
 		w.toggleFavorite()
-	case id == hitDatabaseWindowQueryLibrary:
+	case id == hitDatabaseWindowQueryHistory:
 		w.openQueryLibrary()
-	case id == hitDatabaseWindowFavDelete:
-		if favorite, ok := w.selectedFavorite(); ok {
-			w.owner.deleteDatabaseFavorite(favorite.ID)
-			w.syncDatabaseLibraryChoices()
-			w.invalidate()
-		}
-	case id == hitDatabaseWindowHistoryClear:
-		w.owner.clearDatabaseHistory(w.profile.ID, w.profile.Kind)
+		w.library.history = true
 		w.syncDatabaseLibraryChoices()
 		w.invalidate()
+	case id == hitDatabaseWindowQueryClear:
+		w.setQuery("")
+		w.invalidate()
+	case id == hitDatabaseWindowQueryLibrary:
+		w.openQueryLibrary()
+	case id == hitDatabaseWindowInspectorToggle:
+		w.inspectorHidden = !w.inspectorHidden
+		w.invalidate()
+	case id == hitDatabaseWindowInspectorClose:
+		w.inspectorHidden = true
+		w.invalidate()
+	case id == hitDatabaseWindowInspectorEdit:
+		if w.canEditResult() {
+			w.openResultEditor()
+		}
 	case id == hitDatabaseWindowBrowserRefresh:
 		w.refreshBrowserSchema()
 	case id == hitDatabaseWindowBrowserFilter:
@@ -1110,17 +1136,6 @@ func (w *databaseWindow) setQuery(statement string) {
 }
 
 func (w *databaseWindow) syncDatabaseLibraryChoices() {
-	history := w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind)
-	if !slices.ContainsFunc(history, func(entry databaseHistoryEntry) bool { return entry.ID == w.historyChoice }) {
-		w.historyChoice = ""
-		if len(history) > 0 {
-			w.historyChoice = history[0].ID
-		}
-	}
-	favorites := w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind)
-	if !slices.ContainsFunc(favorites, func(entry databaseFavorite) bool { return entry.ID == w.favoriteChoice }) {
-		w.favoriteChoice = ""
-	}
 	rows := w.databaseLibraryRows()
 	if !slices.ContainsFunc(rows, func(entry databaseLibraryRow) bool { return entry.ID == w.library.selected }) {
 		w.library.selected = ""
@@ -1130,25 +1145,8 @@ func (w *databaseWindow) syncDatabaseLibraryChoices() {
 	}
 	if !slices.Contains(w.databaseLibraryFolderChoices(), w.library.folderChoice) {
 		w.library.folderChoice = ""
+		w.library.folderOnly = false
 	}
-}
-
-func (w *databaseWindow) selectedHistory() (databaseHistoryEntry, bool) {
-	for _, entry := range w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind) {
-		if entry.ID == w.historyChoice {
-			return entry, true
-		}
-	}
-	return databaseHistoryEntry{}, false
-}
-
-func (w *databaseWindow) selectedFavorite() (databaseFavorite, bool) {
-	for _, entry := range w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind) {
-		if entry.ID == w.favoriteChoice {
-			return entry, true
-		}
-	}
-	return databaseFavorite{}, false
 }
 
 func (w *databaseWindow) failAction(message string) {
