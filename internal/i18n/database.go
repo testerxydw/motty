@@ -44,6 +44,14 @@ type DatabaseMessages struct {
 	WriteBlocked, ErrorPermissionFmt                       string
 	ErrorUnlockDuration                                    string
 	ProductionProtectionTitle, ProductionProtectionMessage string
+	ProductionBadge, ProductionLockedHint                  string
+	ProductionUnlockedFmt, ProductionUnlockAction          string
+	ProductionUnlockTitle, ProductionUnlockMessage         string
+	ProductionUnlockAck, ProductionWriteBlocked            string
+	ProductionLockNow                                      string
+	Writable, ReadOnlyManageTitle                          string
+	ReadOnlyDisable, ReadOnlyRestore                       string
+	ReadOnlyDisableMessage, ReadOnlyDisableAck             string
 	Save, Cancel                                           string
 
 	ErrorName, ErrorNameTaken         string
@@ -134,7 +142,7 @@ type DatabaseMessages struct {
 	BatchDeleteMessageFmt, BatchSetMessageFmt                 string
 	BatchReplaceMessageFmt, BatchConflictWarning              string
 	BatchPartialFmt, BatchDoneFmt, BatchRowFmt                string
-	CopyRow, CopyResults, CopyInsert                          string
+	CopyRow, CopyResults, CopyInsert, Copy                    string
 	ResultCopied, ResultCopyFailed                            string
 	RedisField, RedisMember, RedisScore                       string
 	RedisAdd, RedisPushLeft                                   string
@@ -190,7 +198,7 @@ type DatabaseMessages struct {
 	AutoWidth                                                 string
 	CatalogSummaryFmt                                         string
 	OpenedJustNow, OpenedMinutesFmt                           string
-	OpenedHoursFmt, OpenedDaysFmt, ClearFilters               string
+	OpenedHoursFmt, OpenedDaysFmt, ClearFilters, ClearAll     string
 	FilterCountFmt, SortCountFmt                              string
 	StructureFieldsFmt, StructureIndexesFmt                   string
 	StructureCountsFmt                                        string
@@ -289,7 +297,16 @@ var englishDatabase = DatabaseMessages{
 	WriteBlocked:       "This connection is read-only. Temporarily unlock writes in this tab before trying again.",
 	ErrorPermissionFmt: "The database account was denied permission: %s", ErrorUnlockDuration: "Choose a valid unlock duration.",
 	ProductionProtectionTitle: "Confirm production write", ProductionProtectionMessage: "Production protection is enabled. This confirmation is required again for every write operation.",
-	Save: "Save", Cancel: "Cancel",
+	ProductionBadge: "Production", ProductionLockedHint: "Production writes are blocked. Temporary unlock lasts 5 minutes and locks again on expiry, reconnect, or tab close.",
+	ProductionUnlockedFmt: "Production unlocked · locks in %ds", ProductionUnlockAction: "Unlock 5 minutes",
+	ProductionUnlockTitle: "Temporarily unlock production writes?", ProductionUnlockMessage: "The unlock lasts exactly 5 minutes, then locks automatically; reconnecting or closing the tab locks immediately. Every write still needs confirmation.",
+	ProductionUnlockAck: "I understand the risk and will only make necessary changes", ProductionWriteBlocked: "Production writes are locked. Temporarily unlock for 5 minutes before trying again.",
+	ProductionLockNow: "Lock now",
+	Writable:          "Writable", ReadOnlyManageTitle: "Read-only mode",
+	ReadOnlyDisable: "Turn off read-only", ReadOnlyRestore: "Restore read-only",
+	ReadOnlyDisableMessage: "Turning off read-only updates this connection's saved profile and immediately allows writes. If this is a production database, the production unlock is still required. Read-only does not replace database permissions.",
+	ReadOnlyDisableAck:     "I understand this changes the connection's default read-only setting",
+	Save:                   "Save", Cancel: "Cancel",
 
 	ErrorName: "Enter a name.", ErrorNameTaken: "A database profile with this name already exists.",
 	ErrorAddress: "Enter host:port with a port from 1 to 65535.", ErrorLogin: "The username or password is too long.",
@@ -380,7 +397,7 @@ var englishDatabase = DatabaseMessages{
 	BatchDeleteMessageFmt: "Delete selected rows from %s (%d)? Duplicate displayed rows are deleted together.", BatchSetMessageFmt: "In %s, set %s to %s in %d selected rows?",
 	BatchReplaceMessageFmt: "In %s, replace %q with %q in %s in %d selected rows?", BatchConflictWarning: "Some selected values match unselected rows; those matching rows will be affected too.",
 	BatchPartialFmt: "%d statements succeeded, %d failed.", BatchDoneFmt: "%d statements completed.", BatchRowFmt: "row %d",
-	CopyRow: "Copy row", CopyResults: "Copy results", CopyInsert: "Copy INSERT", ResultCopied: "Results copied", ResultCopyFailed: "Could not copy results",
+	CopyRow: "Copy row", CopyResults: "Copy results", CopyInsert: "Copy INSERT", Copy: "Copy", ResultCopied: "Results copied", ResultCopyFailed: "Could not copy results",
 	RedisField: "Field", RedisMember: "Member", RedisScore: "Score", RedisAdd: "Add",
 	RedisPushLeft: "Push left", RedisPushRight: "Push right", RedisPreviousPage: "Previous page",
 	RedisEditMessage:   "Apply this change to Redis %s key %q?",
@@ -419,7 +436,7 @@ var englishDatabase = DatabaseMessages{
 	AddSort: "Add sort", SortAscending: "Ascending", SortDescending: "Descending",
 	NumberRaw: "Original numbers", NumberGrouped: "Grouped numbers", DateRaw: "Original dates", DateISO8601: "ISO 8601 dates",
 	ResetView: "Reset view", Visible: "Visible", Frozen: "Frozen", MoveUp: "Move up", MoveDown: "Move down", AutoWidth: "Auto width",
-	CatalogSummaryFmt: "Showing %d of %d", ClearFilters: "Clear filters",
+	CatalogSummaryFmt: "Showing %d of %d", ClearFilters: "Clear filters", ClearAll: "Clear all",
 	OpenedJustNow: "Just now", OpenedMinutesFmt: "%dm ago", OpenedHoursFmt: "%dh ago", OpenedDaysFmt: "%dd ago",
 	FilterCountFmt: "Filter %d", SortCountFmt: "Sort %d",
 	StructureFieldsFmt: "%d fields", StructureIndexesFmt: "%d indexes", StructureCountsFmt: "%d fields · %d indexes",
@@ -514,7 +531,16 @@ var chineseDatabase = DatabaseMessages{
 	WriteBlocked:       "此连接为只读连接，请先在当前标签页临时解锁写入后再试。",
 	ErrorPermissionFmt: "数据库账号权限不足：%s", ErrorUnlockDuration: "请选择有效的解锁时长。",
 	ProductionProtectionTitle: "确认生产写入", ProductionProtectionMessage: "已启用生产保护，每次写入都需要重新确认。",
-	Save: "保存", Cancel: "取消",
+	ProductionBadge: "生产", ProductionLockedHint: "生产库写入默认拦截；临时解锁仅 5 分钟，到期 / 重连 / 关闭标签页自动锁定。",
+	ProductionUnlockedFmt: "生产库已临时解锁 · %d 秒后自动锁定", ProductionUnlockAction: "临时解锁 5 分钟",
+	ProductionUnlockTitle: "临时解锁生产库写入？", ProductionUnlockMessage: "解锁仅持续 5 分钟，到期自动锁定；重新连接或关闭标签页会立即锁定。解锁后每次写入仍需二次确认。",
+	ProductionUnlockAck: "我已知晓风险，只执行本次必要的变更", ProductionWriteBlocked: "生产库写入已锁定，请先临时解锁 5 分钟后再试。",
+	ProductionLockNow: "立即锁定",
+	Writable:          "可写", ReadOnlyManageTitle: "只读模式",
+	ReadOnlyDisable: "关闭只读（持久）", ReadOnlyRestore: "恢复只读",
+	ReadOnlyDisableMessage: "关闭只读会更新当前连接的持久化配置，并立即允许写操作。若这是生产库，仍需临时解锁。只读模式不能替代数据库权限设置。",
+	ReadOnlyDisableAck:     "我知道这会改变该连接的默认只读状态",
+	Save:                   "保存", Cancel: "取消",
 
 	ErrorName: "请输入名称。", ErrorNameTaken: "已存在同名的数据库连接。",
 	ErrorAddress: "请输入主机：端口格式的地址，端口范围为 1 到 65535。", ErrorLogin: "用户名或密码过长。",
@@ -605,7 +631,7 @@ var chineseDatabase = DatabaseMessages{
 	BatchDeleteMessageFmt: "删除 %s 中所选的 %d 行？显示值相同的重复行会一起删除。", BatchSetMessageFmt: "将 %s 中所选 %d 行的 %s 设为 %s？",
 	BatchReplaceMessageFmt: "在 %s 的 %d 行所选行中，将 %s 中的 %q 替换为 %q？", BatchConflictWarning: "部分所选值也匹配未选中的行，这些匹配行也会受到影响。",
 	BatchPartialFmt: "%d 条语句成功，%d 条失败。", BatchDoneFmt: "已完成 %d 条语句。", BatchRowFmt: "第 %d 行",
-	CopyRow: "复制行", CopyResults: "复制结果", CopyInsert: "复制 INSERT", ResultCopied: "已复制结果", ResultCopyFailed: "无法复制结果",
+	CopyRow: "复制行", CopyResults: "复制结果", CopyInsert: "复制 INSERT", Copy: "复制", ResultCopied: "已复制结果", ResultCopyFailed: "无法复制结果",
 	RedisField: "字段", RedisMember: "成员", RedisScore: "分数", RedisAdd: "新增",
 	RedisPushLeft: "左侧入队", RedisPushRight: "右侧入队", RedisPreviousPage: "上一页",
 	RedisEditMessage:   "确认修改 Redis %s 键 %q？",
@@ -644,7 +670,7 @@ var chineseDatabase = DatabaseMessages{
 	AddSort: "添加排序", SortAscending: "升序", SortDescending: "降序",
 	NumberRaw: "数字原值", NumberGrouped: "数字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
 	ResetView: "重置视角", Visible: "显示", Frozen: "冻结", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自适应宽度",
-	CatalogSummaryFmt: "显示 %d / 共 %d", ClearFilters: "清除筛选",
+	CatalogSummaryFmt: "显示 %d / 共 %d", ClearFilters: "清除筛选", ClearAll: "清除全部",
 	OpenedJustNow: "刚刚", OpenedMinutesFmt: "%d 分钟前", OpenedHoursFmt: "%d 小时前", OpenedDaysFmt: "%d 天前",
 	FilterCountFmt: "筛选 %d", SortCountFmt: "排序 %d",
 	StructureFieldsFmt: "%d 个字段", StructureIndexesFmt: "%d 个索引", StructureCountsFmt: "%d 个字段 · %d 个索引",
@@ -739,7 +765,16 @@ var traditionalDatabase = DatabaseMessages{
 	WriteBlocked:       "此連線為唯讀連線，請先在目前分頁暫時解鎖寫入後再試。",
 	ErrorPermissionFmt: "資料庫帳號權限不足：%s", ErrorUnlockDuration: "請選擇有效的解鎖時長。",
 	ProductionProtectionTitle: "確認正式環境寫入", ProductionProtectionMessage: "已啟用正式環境保護，每次寫入都需要重新確認。",
-	Save: "儲存", Cancel: "取消",
+	ProductionBadge: "正式", ProductionLockedHint: "正式環境寫入預設攔截；暫時解鎖僅 5 分鐘，到期 / 重新連線 / 關閉分頁會自動鎖定。",
+	ProductionUnlockedFmt: "正式環境已暫時解鎖 · %d 秒後自動鎖定", ProductionUnlockAction: "暫時解鎖 5 分鐘",
+	ProductionUnlockTitle: "暫時解鎖正式環境寫入？", ProductionUnlockMessage: "解鎖僅持續 5 分鐘，到期自動鎖定；重新連線或關閉分頁會立即鎖定。解鎖後每次寫入仍需二次確認。",
+	ProductionUnlockAck: "我已知曉風險，只執行本次必要的變更", ProductionWriteBlocked: "正式環境寫入已鎖定，請先暫時解鎖 5 分鐘後再試。",
+	ProductionLockNow: "立即鎖定",
+	Writable:          "可寫", ReadOnlyManageTitle: "唯讀模式",
+	ReadOnlyDisable: "關閉唯讀（持久）", ReadOnlyRestore: "恢復唯讀",
+	ReadOnlyDisableMessage: "關閉唯讀會更新目前連線的持久化設定，並立即允許寫入操作。若這是正式環境，仍需暫時解鎖。唯讀模式不能取代資料庫權限設定。",
+	ReadOnlyDisableAck:     "我知道這會改變該連線的預設唯讀狀態",
+	Save:                   "儲存", Cancel: "取消",
 
 	ErrorName: "請輸入名稱。", ErrorNameTaken: "已存在同名的資料庫連線。",
 	ErrorAddress: "請輸入主機：連接埠格式的位址，連接埠範圍為 1 到 65535。", ErrorLogin: "使用者名稱或密碼過長。",
@@ -830,7 +865,7 @@ var traditionalDatabase = DatabaseMessages{
 	BatchDeleteMessageFmt: "刪除 %s 中所選的 %d 列？顯示值相同的重複列會一起刪除。", BatchSetMessageFmt: "將 %s 中所選 %d 列的 %s 設為 %s？",
 	BatchReplaceMessageFmt: "在 %s 的 %d 列所選列中，將 %s 中的 %q 取代為 %q？", BatchConflictWarning: "部分所選值也符合未選取的列，這些符合列也會受到影響。",
 	BatchPartialFmt: "%d 條陳述式成功，%d 條失敗。", BatchDoneFmt: "已完成 %d 條陳述式。", BatchRowFmt: "第 %d 列",
-	CopyRow: "複製列", CopyResults: "複製結果", CopyInsert: "複製 INSERT", ResultCopied: "已複製結果", ResultCopyFailed: "無法複製結果",
+	CopyRow: "複製列", CopyResults: "複製結果", CopyInsert: "複製 INSERT", Copy: "複製", ResultCopied: "已複製結果", ResultCopyFailed: "無法複製結果",
 	RedisField: "欄位", RedisMember: "成員", RedisScore: "分數", RedisAdd: "新增",
 	RedisPushLeft: "左側入隊", RedisPushRight: "右側入隊", RedisPreviousPage: "上一頁",
 	RedisEditMessage:   "確認修改 Redis %s 鍵 %q？",
@@ -869,7 +904,7 @@ var traditionalDatabase = DatabaseMessages{
 	AddSort: "新增排序", SortAscending: "升冪", SortDescending: "降冪",
 	NumberRaw: "數字原值", NumberGrouped: "數字千分位", DateRaw: "日期原值", DateISO8601: "ISO 8601 日期",
 	ResetView: "重設視角", Visible: "顯示", Frozen: "凍結", MoveUp: "上移", MoveDown: "下移", AutoWidth: "自動調整欄寬",
-	CatalogSummaryFmt: "顯示 %d / 共 %d", ClearFilters: "清除篩選",
+	CatalogSummaryFmt: "顯示 %d / 共 %d", ClearFilters: "清除篩選", ClearAll: "清除全部",
 	OpenedJustNow: "剛剛", OpenedMinutesFmt: "%d 分鐘前", OpenedHoursFmt: "%d 小時前", OpenedDaysFmt: "%d 天前",
 	FilterCountFmt: "篩選 %d", SortCountFmt: "排序 %d",
 	StructureFieldsFmt: "%d 個欄位", StructureIndexesFmt: "%d 個索引", StructureCountsFmt: "%d 個欄位 · %d 個索引",

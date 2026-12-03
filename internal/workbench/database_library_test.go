@@ -516,6 +516,31 @@ func TestDatabaseExportScopeStatement(t *testing.T) {
 	}
 }
 
+func TestDatabaseExportRequiresExportableRows(t *testing.T) {
+	window := &databaseWindow{profile: databaseProfile{Kind: dbclient.MySQL}, result: dbclient.Result{Rows: [][]string{{"1"}}}}
+	window.exportScope = "current"
+	if !window.exportScopeAvailable() {
+		t.Fatal("current result with rows was not exportable")
+	}
+	window.result = dbclient.Result{}
+	if window.exportScopeAvailable() {
+		t.Fatal("empty result was offered for export")
+	}
+	window.result = dbclient.Result{Rows: [][]string{{"1"}}}
+	window.exportScope = "filtered"
+	if !window.exportScopeAvailable() {
+		t.Fatal("scoped export without a browsed table did not fall back to the current result")
+	}
+	window.result = dbclient.Result{}
+	if window.exportScopeAvailable() {
+		t.Fatal("empty result without a browsed table was offered for export")
+	}
+	window.browseTable, window.client = "users", &fakeDatabaseClient{kind: dbclient.MySQL}
+	if !window.exportScopeAvailable() {
+		t.Fatal("scoped export was hidden for a browsed table")
+	}
+}
+
 func TestDatabaseResultNullFormatsPreserveValuesAndRoundTrip(t *testing.T) {
 	result := dbclient.Result{
 		Columns: []string{"id", "note", "tag", "note"},
@@ -878,7 +903,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowQuerySave, hitDatabaseWindowQueryLibrary, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowAddRow, hitDatabaseWindowCopyRow, hitDatabaseWindowCopyResults, hitDatabaseWindowCopyInsert, hitDatabaseWindowRows.At(0)} {
+		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowExportMenu, hitDatabaseWindowQuerySave, hitDatabaseWindowQueryLibrary, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowAddRow, hitDatabaseWindowCopyMenu, hitDatabaseWindowRows.At(0)} {
 			found := false
 			for _, hit := range driver.Snapshot().Hits {
 				if hit.ID != id {

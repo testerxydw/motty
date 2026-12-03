@@ -1147,17 +1147,15 @@ func (w *databaseWindow) copySelectedResultInsert() {
 func (w *databaseWindow) declareResultActions(c ui.C) {
 	m := w.owner.messages.Database
 	ui.Column(c).Shrink(0).Children(func() {
-		ui.Row(c).Height(32).Gap(8).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
+		ui.Row(c).Height(32).Gap(6).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
 			ui.Text(c, w.browseTable).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
-			if ui.Button(c, m.CopyRow).Small().Ghost().Icon(lucideIcons[iconCopy]).IconOnly().Hit(hitDatabaseWindowCopyRow, m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowCopyRow) })
+			// 三种复制合并成一个菜单，行内只留一个入口。
+			copyButton := ui.Button(c, m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
+				Disabled(!w.canCopyResultRow() && !w.canCopyResults() && !w.canCopyInsertResult())
+			if copyButton.Clicked() {
+				w.copyMenu = !w.copyMenu
 			}
-			if ui.Button(c, m.CopyResults).Small().Ghost().Icon(lucideIcons[iconRows2]).IconOnly().Hit(hitDatabaseWindowCopyResults, m.CopyResults).Disabled(!w.canCopyResults()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowCopyResults) })
-			}
-			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.CopyInsert).Small().Ghost().Icon(lucideIcons[iconFile]).IconOnly().Hit(hitDatabaseWindowCopyInsert, m.CopyInsert).Disabled(!w.canCopyInsertResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowCopyInsert) })
-			}
+			w.copyAnchor = copyButton
 			if ui.Button(c, m.Edit).Small().Ghost().Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowEdit) })
 			}
@@ -1177,8 +1175,19 @@ func (w *databaseWindow) declareResultActions(c ui.C) {
 			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.AddRow).Small().Ghost().Icon(lucideIcons[iconPlus]).IconOnly().Hit(hitDatabaseWindowAddRow, m.AddRow).Disabled(!w.canAddResult()).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowAddRow) })
 			}
+			// 导出保留一键导出当前范围，右侧箭头调整范围与格式。
+			if ui.Button(c, m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).Hit(hitDatabaseWindowExport, m.Export).
+				Disabled(w.running || w.exportLoading || !w.exportScopeAvailable()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowExport) })
+			}
+			exportMenu := ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconChevronDown]).IconOnly().
+				Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
+			if exportMenu.Clicked() {
+				w.exportMenu = !w.exportMenu
+			}
+			w.exportAnchor = exportMenu
 		})
-		if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser {
+		if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.resultSelection.Len() > 0 {
 			ui.Row(c).Height(32).Gap(8).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
 				ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1)
 				if ui.Button(c, m.BatchSet).Small().Ghost().Hit(hitDatabaseWindowBatchSet, m.BatchSet).Disabled(!w.canBatchResult()).Clicked() {
@@ -1188,6 +1197,31 @@ func (w *databaseWindow) declareResultActions(c ui.C) {
 					c.After(func() { w.act(hitDatabaseWindowBatchFindReplace) })
 				}
 			})
+		}
+	})
+}
+
+// declareCopyMenu is the copy entry of the result row: the row, every shown
+// result or an INSERT statement, chosen from one place.
+func (w *databaseWindow) declareCopyMenu(c ui.C) {
+	m := w.owner.messages.Database
+	if !w.copyAnchor.Valid() {
+		w.copyMenu = false
+		return
+	}
+	ui.PopupLayer(c, popupLayer)
+	ui.Menu(c, w.copyAnchor, &w.copyMenu, func(menu *ui.MenuItems) {
+		menu.WidthRange(168, 168)
+		if menu.Item(m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowCopyRow) })
+		}
+		if menu.Item(m.CopyResults).Disabled(!w.canCopyResults()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowCopyResults) })
+		}
+		if w.profile.Kind == dbclient.MySQL {
+			if menu.Item(m.CopyInsert).Disabled(!w.canCopyInsertResult()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyInsert) })
+			}
 		}
 	})
 }

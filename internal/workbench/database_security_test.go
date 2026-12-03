@@ -192,6 +192,14 @@ func TestDatabaseUnlockExpiresBeforeConfirmationAndDoesNotSkipProductionConfirma
 	w.profile.ReadOnly = false
 	w.profile.ProductionProtection = true
 	m := state.messages.Database
+	w.run("DELETE FROM users WHERE id = 1")
+	if w.confirmQuery || w.pendingQuery != "" || w.actionError != m.ProductionWriteBlocked {
+		t.Fatalf("locked production write = confirm %v pending %q error %q", w.confirmQuery, w.pendingQuery, w.actionError)
+	}
+	w.unlockProductionWrites()
+	if !w.databaseWritesAllowed(time.Now()) {
+		t.Fatal("production unlock did not enable writes")
+	}
 	for range 2 {
 		w.run("DELETE FROM users WHERE id = 1")
 		if !w.confirmQuery || w.confirmTitle != m.ProductionProtectionTitle || !strings.Contains(w.confirmMessage, m.ProductionProtectionMessage) {
@@ -262,6 +270,68 @@ func TestDatabaseSecurityConfigurationIsOptionalAndPersistent(t *testing.T) {
 	restored := decodeDatabaseProfiles(state.savedDatabaseProfiles())
 	if len(restored) != 1 || !sameDatabaseProfile(restored[0], profile) {
 		t.Fatalf("security profile did not round-trip: %+v", restored)
+	}
+}
+
+func TestDatabaseReadOnlyTogglePersistsToConnectionProfile(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ID = "database_toggle"
+	state.database.profiles = []databaseProfile{w.profile}
+	other := databaseTabFixture(t, state, 2, "database_toggle", "")
+	other.profile.ReadOnly = true
+	other.client = &fakeDatabaseClient{kind: dbclient.MySQL}
+	w.readOnlyUntil = time.Now().Add(time.Minute)
+	w.applyReadOnly(false)
+	if w.profile.ReadOnly || other.profile.ReadOnly || !other.readOnlyUntil.IsZero() {
+		t.Fatalf("read-only toggle did not reach every tab: self=%v other=%v", w.profile.ReadOnly, other.profile.ReadOnly)
+	}
+	profile, ok := state.databaseProfileByID("database_toggle")
+	if !ok || profile.ReadOnly {
+		t.Fatalf("persisted profile = %+v, %v", profile, ok)
+	}
+	if restored := decodeDatabaseProfiles(state.savedDatabaseProfiles()); len(restored) != 1 || restored[0].ReadOnly {
+		t.Fatalf("saved profiles = %+v", restored)
+	}
+	w.applyReadOnly(true)
+	if !w.profile.ReadOnly || !other.profile.ReadOnly || w.databaseWritesAllowed(time.Now()) {
+		t.Fatal("restoring read-only did not block writes again")
+	}
+}
+
+func TestDatabaseProductionUnlockIsPerTabAndExpires(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ReadOnly = false
+	w.profile.ProductionProtection = true
+	other := databaseTabFixture(t, state, 2, "security-other", "")
+	other.profile.ReadOnly = false
+	other.profile.ProductionProtection = true
+	other.client = &fakeDatabaseClient{kind: dbclient.MySQL}
+	if w.databaseWritesAllowed(time.Now()) || other.databaseWritesAllowed(time.Now()) {
+		t.Fatal("production connection allowed writes before unlocking")
+	}
+	before := time.Now()
+	w.unlockProductionWrites()
+	after := time.Now()
+	if !w.databaseWritesAllowed(after) || other.databaseWritesAllowed(after) {
+		t.Fatal("production unlock did not stay on its own tab")
+	}
+	minimum, maximum := before.Add(databaseUnlockFiveMinutes-time.Second), after.Add(databaseUnlockFiveMinutes+time.Second)
+	if w.productionUntil.Before(minimum) || w.productionUntil.After(maximum) {
+		t.Fatalf("production unlock expiry = %v, want between %v and %v", w.productionUntil, minimum, maximum)
+	}
+	if w.productionUnlockRemaining(after) <= 0 {
+		t.Fatal("live production unlock reported no remaining time")
+	}
+	w.productionUntil = after.Add(-time.Second)
+	if w.databaseWritesAllowed(time.Now()) || w.productionUnlockRemaining(time.Now()) != 0 {
+		t.Fatal("expired production unlock still allowed writes")
+	}
+	w.unlockProductionWrites()
+	w.lockProductionWrites()
+	if !w.productionUntil.IsZero() || w.databaseWritesAllowed(time.Now()) {
+		t.Fatal("locking production writes left the unlock in place")
 	}
 }
 

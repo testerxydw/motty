@@ -278,6 +278,11 @@ func TestDatabaseRedisProductionProtectionCoversKeyManagement(t *testing.T) {
 	w.redisBrowser.formKey.ReplaceRange(text.Range{Start: 0, End: 0}, "key")
 	w.redisBrowser.formTTL.ReplaceRange(text.Range{Start: 0, End: 0}, "0")
 	w.submitRedisKeyForm()
+	if w.confirmQuery || w.actionError != w.owner.messages.Database.ProductionWriteBlocked {
+		t.Fatalf("locked production write = confirm %v error %q", w.confirmQuery, w.actionError)
+	}
+	w.unlockProductionWrites()
+	w.submitRedisKeyForm()
 	if !w.confirmQuery || w.confirmTitle != w.owner.messages.Database.ProductionProtectionTitle || !strings.Contains(w.confirmMessage, w.owner.messages.Database.ProductionProtectionMessage) {
 		t.Fatalf("production confirmation = %q / %q", w.confirmTitle, w.confirmMessage)
 	}

@@ -431,6 +431,17 @@ func databaseBrowserFilterWhere(columns []string, filter string) string {
 	return " WHERE CONCAT_WS(' ', " + strings.Join(quoted, ", ") + ") LIKE CONCAT('%', " + value + ", '%')"
 }
 
+// browserFilterDirty reports whether the filter draft differs from the filter
+// the shown rows were loaded with, so the toolbar can mark it as not applied.
+func (w *databaseWindow) browserFilterDirty() bool {
+	if w.filterMode == databaseFilterColumns || w.filterAppliedMode == databaseFilterColumns {
+		return !slices.EqualFunc(w.filterConditions, w.appliedConditions, func(draft, applied databaseFilterCondition) bool {
+			return draft == applied
+		})
+	}
+	return strings.TrimSpace(w.filterText.String()) != w.filterApplied
+}
+
 func (w *databaseWindow) applyBrowserFilter() {
 	if w.browseTable == "" {
 		return

@@ -41,16 +41,31 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 			})
 			ui.Splitter(c, &w.browserSidebar).Mins(180, 420).Label(m.Schema)
 			ui.Column(c).Grow(1).Shrink(1).Children(func() {
-				w.declareBrowserToolbar(c)
 				previous := w.browserTab
-				ui.Row(c).Height(38).Shrink(0).Items(ui.Center).Children(func() {
-					ui.Tabs(c, &w.browserTab, w.browserTabs(), w.browserTabLabel).Line().PadSides(16, 0, 0, 0)
+				ui.Row(c).Height(38).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 0, 6, 16).Children(func() {
+					ui.Tabs(c, &w.browserTab, w.browserTabs(), w.browserTabLabel).Line()
 					ui.Spacer(c)
-					if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
+					// 连接状态与重连是连接级信息，放在标签行右侧，切到任何子页都看得见。
+					status, tint := w.connectionStatus()
+					ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).Shrink(1).Ellipsis()
+					if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconRefresh]).IconOnly().
+						Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
+						c.After(func() { w.act(hitDatabaseWindowReconnect) })
 					}
-					ui.Column(c).Width(12).Shrink(0)
+					if w.profile.ReadOnly {
+						if w.declareUnlockButton(c).Clicked() {
+							id := hitDatabaseWindowUnlock
+							if w.readOnlyUnlockRemaining(time.Now()) > 0 {
+								id = hitDatabaseWindowLock
+							}
+							c.After(func() { w.act(id) })
+						}
+					}
+					w.declareSecurityBadges(c)
 				})
+				if w.profile.ProductionProtection {
+					w.declareProductionBanner(c)
+				}
 				if previous != w.browserTab {
 					previous, current := previous, w.browserTab
 					c.After(func() { w.syncBrowserTab(previous, current) })
@@ -84,8 +99,20 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 				}
 			})
 		})
+		if w.copyMenu {
+			w.declareCopyMenu(c)
+		}
+		if w.exportMenu {
+			w.declareExportMenu(c)
+		}
+		if w.rowMenu {
+			w.declareRowMenu(c)
+		}
 		if w.unlockDialog && !w.confirmQuery {
 			w.declareUnlockDialog(c)
+		}
+		if w.securityDialog != "" && !w.confirmQuery {
+			w.declareSecurityDialog(c)
 		}
 		if w.batchDialog && !w.confirmQuery {
 			w.declareBatchDialog(c)
@@ -193,66 +220,86 @@ func (w *databaseWindow) declareBrowserSidebar(c ui.C) {
 	})
 }
 
-func (w *databaseWindow) declareBrowserToolbar(c ui.C) {
-	m := w.owner.messages.Database
-	ui.Row(c).Height(42).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 6, 6, 16).Children(func() {
-		status, tint := w.connectionStatus()
-		ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
-		if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowReconnect) })
-		}
-		if w.profile.ReadOnly {
-			button := w.declareUnlockButton(c)
-			if button.Clicked() {
-				id := hitDatabaseWindowUnlock
-				if w.readOnlyUnlockRemaining(time.Now()) > 0 {
-					id = hitDatabaseWindowLock
-				}
-				c.After(func() { w.act(id) })
+// declareExportMenu turns the export scope and format pickers into one menu,
+// so the toolbar keeps a single 导出 entry.
+func (w *databaseWindow) declareExportMenu(c ui.C) {
+	if !w.exportAnchor.Valid() {
+		w.exportMenu = false
+		return
+	}
+	if w.exportFormat == "" {
+		w.exportFormat = "csv"
+	}
+	if w.exportScope == "" {
+		w.exportScope = "current"
+	}
+	ui.PopupLayer(c, popupLayer)
+	ui.Menu(c, w.exportAnchor, &w.exportMenu, func(menu *ui.MenuItems) {
+		menu.Above()
+		menu.WidthRange(176, 176)
+		for _, scope := range []string{"current", "filtered", "table"} {
+			scope := scope
+			disabled := w.running || w.exportLoading
+			if scope != "current" {
+				disabled = disabled || !w.canScopeExport() || w.browseTable == ""
+			} else {
+				disabled = disabled || len(w.result.Rows) == 0
+			}
+			if menu.Item(w.exportScopeLabel(scope)).Chosen(w.exportScope == scope).Disabled(disabled).Toggled() {
+				c.After(func() { w.exportScope = scope; w.invalidate() })
 			}
 		}
-		if w.profile.Kind == dbclient.Redis {
-			if _, selected := w.selectedObjectName(); selected {
-				if ui.Button(c, m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowInspect) })
-				}
+		menu.Separator()
+		for _, format := range []string{"csv", "json", "tsv", "markdown"} {
+			format := format
+			if menu.Item(strings.ToUpper(format)).Chosen(w.exportFormat == format).Toggled() {
+				c.After(func() { w.exportFormat = format; w.invalidate() })
 			}
-		}
-		if w.exportFormat == "" {
-			w.exportFormat = "csv"
-		}
-		if w.canScopeExport() {
-			if w.exportScope == "" {
-				w.exportScope = "current"
-			}
-			ui.Choice(c, &w.exportScope, []string{"current", "filtered", "table"}, func(value string) string {
-				switch value {
-				case "filtered":
-					return m.ExportScopeFiltered
-				case "table":
-					return m.ExportScopeTable
-				default:
-					return m.ExportScopeCurrent
-				}
-			}).Width(174).Disabled(w.running || w.exportLoading)
-		}
-		ui.Choice(c, &w.exportFormat, []string{"csv", "json", "tsv", "markdown"}, func(value string) string {
-			switch value {
-			case "json":
-				return "JSON"
-			case "tsv":
-				return "TSV"
-			case "markdown":
-				return "MD"
-			default:
-				return "CSV"
-			}
-		}).Width(156).Disabled(w.running || w.exportLoading)
-		if ui.Button(c, m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).Hit(hitDatabaseWindowExport, m.Export).
-			Disabled(w.running || w.exportLoading || len(w.result.Rows) == 0).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowExport) })
 		}
 	})
+}
+
+// declareRowMenu is the right-click menu of a result row: the row actions a
+// pointer reaches without first finding the toolbar.
+func (w *databaseWindow) declareRowMenu(c ui.C) {
+	m := w.owner.messages.Database
+	ui.PopupLayer(c, popupLayer)
+	ui.MenuAt(c, &w.rowMenu, gfx.Rect{X: w.rowMenuAt.X, Y: w.rowMenuAt.Y}, func(menu *ui.MenuItems) {
+		menu.WidthRange(176, 176)
+		if menu.Item(m.Edit).Disabled(!w.canEditResult()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowEdit) })
+		}
+		if menu.Item(m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowCopyRow) })
+		}
+		if w.profile.Kind == dbclient.MySQL {
+			if menu.Item(m.CopyInsert).Disabled(!w.canCopyInsertResult()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyInsert) })
+			}
+		}
+		menu.Separator()
+		if menu.Item(m.DeleteRow).Destructive().Disabled(!w.canDeleteResult()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowDelete) })
+		}
+	})
+}
+
+func (w *databaseWindow) exportScopeLabel(scope string) string {
+	m := w.owner.messages.Database
+	switch scope {
+	case "filtered":
+		return m.ExportScopeFiltered
+	case "table":
+		return m.ExportScopeTable
+	}
+	return m.ExportScopeCurrent
+}
+
+func (w *databaseWindow) exportScopeAvailable() bool {
+	if w.canScopeExport() && w.exportScope != "" && w.exportScope != "current" {
+		return w.browseTable != ""
+	}
+	return len(w.result.Rows) > 0
 }
 
 func (w *databaseWindow) declareBrowserData(c ui.C) {
@@ -270,6 +317,10 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 				if filterCount > 0 {
 					filterLabel = fmt.Sprintf("%s (%d)", m.Filter, filterCount)
 				}
+				// 草稿与已应用的筛选不同时点一个标记，提示还没生效。
+				if w.browserFilterDirty() {
+					filterLabel += " •"
+				}
 				if ui.Button(c, filterLabel).Small().Ghost().Hit(hitDatabaseWindowBrowserFilter, m.Filter).
 					Disabled(w.browseTable == "" || w.running).Clicked() {
 					c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
@@ -286,42 +337,15 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 					Disabled(w.browseTable == "" || w.running).Clicked() {
 					c.After(func() { w.act(hitDatabaseWindowBrowserColumns) })
 				}
-				for index, condition := range w.appliedConditions {
-					if !condition.enabled {
-						continue
-					}
-					label := strings.TrimSpace(condition.column + " " + condition.operator)
-					if condition.operator != "IS NULL" && condition.operator != "IS NOT NULL" {
-						label = strings.TrimSpace(label + " " + condition.value)
-					}
-					label = databaseChoiceSnippet(label, 48) + " ×"
-					index := index
-					if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
-						c.After(func() { w.removeAppliedBrowserCondition(index) })
-					}
-				}
-				if len(w.appliedConditions) == 0 && w.filterApplied != "" {
-					label := databaseChoiceSnippet(fmt.Sprintf("%s: %s", m.Filter, w.filterApplied), 48) + " ×"
-					if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
-						c.After(func() { w.resetBrowserFilter() })
-					}
-				}
-				for index, sort := range w.appliedSorts {
-					order := m.SortAscending
-					if sort.descending {
-						order = m.SortDescending
-					}
-					label := databaseChoiceSnippet(sort.column+" "+order, 40)
-					index := index
-					if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
-						c.After(func() { w.toggleAppliedBrowserSort(index) })
-					}
-					if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconClose]).IconOnly().Clicked() {
-						c.After(func() { w.removeAppliedBrowserSort(index) })
-					}
-				}
 				ui.Spacer(c)
+				// 刷新数据只重查当前表，对象树另有侧栏的刷新入口。
+				if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconRefresh]).IconOnly().
+					Hit(hitDatabaseWindowDataRefresh, m.Refresh).Tooltip(m.Refresh).
+					Disabled(w.browseTable == "" || w.running).Clicked() {
+					c.After(func() { w.browseMySQLData(true) })
+				}
 			})
+			w.declareBrowserChips(c)
 			if w.dataPanel != databasePanelNone {
 				w.declareBrowserDataPanel(c)
 			}
@@ -338,28 +362,38 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			table.Grow(1).FillHeight()
 		}
 		table.Children(func() {
+			// 多选状态挂在 TableState 上，spec 只声明是否显示复选框列。
+			w.table.Selection = &w.resultSelection
 			area := ui.Table(c, &w.table, ui.TableSpec{
 				Rows: hitDatabaseWindowRows, Columns: w.columns,
 				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
-				Checked: &w.resultSelection, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
+				Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
 				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
 			}).Grow(1).Shrink(1)
-			if _, ok := area.RowClicked(); ok {
+			if row, ok := area.RowClicked(); ok {
+				// 只有点击行/单元格才展开检查器：勾选框与键盘选择不动它。
+				w.previewRow, w.previewColumn = row, 0
 				info, _ := c.Canvas().ClickInfo()
 				if info.Clicks >= 2 && w.canEditResult() {
 					c.After(func() { w.openResultEditor() })
 				}
 			}
-			if w.table.Changed() && w.table.Selected() >= 0 {
-				w.previewRow, w.previewColumn = w.table.Selected(), 0
+			// 右键行给出编辑、复制与删除；先选中指针下的行，菜单再按行号记录位置。
+			if row, event, ok := c.Canvas().PointerIn(hitDatabaseWindowRows); ok && event.Button == gfx.PointerButtonSecondary {
+				w.table.Select(row)
+				w.rowMenu, w.rowMenuAt = true, gfx.Point{X: event.X, Y: event.Y}
+				w.previewRow, w.previewColumn = row, 0
 			}
 			column, descending, sorted := w.table.Sort()
 			if sorted != w.headerSort.active || column != w.headerSort.column || descending != w.headerSort.descending {
+				wasActive := w.headerSort.active
 				w.headerSort = databaseGridSort{active: sorted, column: column, descending: descending}
 				if sorted && w.resultFromBrowser && column >= 0 && column < len(w.displayColumns) {
 					name := w.displayColumns[column]
 					c.After(func() { w.applyHeaderSort(name, descending) })
+				} else if !sorted && (wasActive || len(w.appliedSorts) > 0) {
+					c.After(func() { w.resetBrowserSorts() })
 				}
 			}
 		})
@@ -399,6 +433,89 @@ func (w *databaseWindow) enabledBrowserConditionCount() int {
 		}
 	}
 	return count
+}
+
+// declareBrowserChips shows the applied filters and sorts on their own row, so
+// a table with several conditions keeps the toolbar readable. Each chip removes
+// its own condition and 清除全部 drops them all at once.
+func (w *databaseWindow) declareBrowserChips(c ui.C) {
+	m := w.owner.messages.Database
+	count := w.enabledBrowserConditionCount()
+	if count == 0 && w.filterApplied != "" {
+		count = 1
+	}
+	if count == 0 && len(w.appliedSorts) == 0 {
+		return
+	}
+	visible, hiddenFilters, hiddenSorts := 0, 0, 0
+	ui.Row(c).Height(30).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
+		for index, condition := range w.appliedConditions {
+			if !condition.enabled {
+				continue
+			}
+			if visible >= 3 {
+				hiddenFilters++
+				continue
+			}
+			label := strings.TrimSpace(condition.column + " " + condition.operator)
+			if condition.operator != "IS NULL" && condition.operator != "IS NOT NULL" {
+				label = strings.TrimSpace(label + " " + condition.value)
+			}
+			label = databaseChoiceSnippet(label, 48) + " ×"
+			index := index
+			if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
+				c.After(func() { w.removeAppliedBrowserCondition(index) })
+			}
+			visible++
+		}
+		if len(w.appliedConditions) == 0 && w.filterApplied != "" {
+			label := databaseChoiceSnippet(fmt.Sprintf("%s: %s", m.Filter, w.filterApplied), 48) + " ×"
+			if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
+				c.After(func() { w.resetBrowserFilter() })
+			}
+			visible++
+		}
+		for index, sort := range w.appliedSorts {
+			if visible >= 3 {
+				hiddenSorts++
+				continue
+			}
+			order := m.SortAscending
+			if sort.descending {
+				order = m.SortDescending
+			}
+			label := databaseChoiceSnippet(sort.column+" "+order, 40) + " ×"
+			index := index
+			if ui.Button(c, label).Small().Variant(components.ButtonSecondary).Clicked() {
+				c.After(func() { w.removeAppliedBrowserSort(index) })
+			}
+			visible++
+		}
+		if hiddenFilters > 0 {
+			if ui.Button(c, fmt.Sprintf("+%d", hiddenFilters)).Small().Ghost().
+				Hit(hitDatabaseWindowBrowserFilter, m.Filter).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowBrowserFilter) })
+			}
+		}
+		if hiddenSorts > 0 {
+			if ui.Button(c, fmt.Sprintf("+%d", hiddenSorts)).Small().Ghost().
+				Hit(hitDatabaseWindowBrowserSort, m.Sort).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowBrowserSort) })
+			}
+		}
+		ui.Spacer(c)
+		if ui.Button(c, m.ClearAll).Small().Ghost().Clicked() {
+			c.After(func() { w.clearBrowserChips() })
+		}
+	})
+}
+
+// clearBrowserChips drops every applied filter and sort in one reload: the sorts
+// are cleared in place and resetBrowserFilter reruns the browse once.
+func (w *databaseWindow) clearBrowserChips() {
+	w.sorts, w.appliedSorts, w.sortError = nil, nil, ""
+	w.syncHeaderSortState()
+	w.resetBrowserFilter()
 }
 
 func (w *databaseWindow) declareBrowserResultStatus(c ui.C) {

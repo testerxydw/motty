@@ -168,6 +168,7 @@ func databaseImportTestWindow() *databaseWindow {
 	state := &State{}
 	state.messages.Database.ImportStale = "import snapshot is stale"
 	state.messages.Database.WriteBlocked = "writes are blocked"
+	state.messages.Database.ProductionWriteBlocked = "production writes are locked"
 	state.messages.Database.ProductionProtectionTitle = "production protection"
 	state.messages.Database.ProductionProtectionMessage = "confirm every production write"
 	state.messages.Database.ImportProductionAck = "confirm production import"
@@ -222,11 +223,16 @@ func TestDatabaseImportHonorsReadOnlyAndProductionProtection(t *testing.T) {
 	imported := databaseImportData{columns: []string{"id"}, rows: [][]any{{"1"}}}
 	window.profile.ReadOnly = true
 	window.openDatabaseImport("rows.csv", imported)
-	if window.importDialog != nil || window.actionError == "" {
+	if window.importDialog != nil || window.actionError != window.owner.messages.Database.WriteBlocked {
 		t.Fatal("read-only connection opened import mapping")
 	}
 	window.profile.ReadOnly = false
 	window.profile.ProductionProtection = true
+	window.openDatabaseImport("rows.csv", imported)
+	if window.importDialog != nil || window.actionError != window.owner.messages.Database.ProductionWriteBlocked {
+		t.Fatal("locked production connection opened import mapping")
+	}
+	window.unlockProductionWrites()
 	window.openDatabaseImport("rows.csv", imported)
 	window.advanceDatabaseImport()
 	window.advanceDatabaseImport()

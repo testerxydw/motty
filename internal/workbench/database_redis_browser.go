@@ -349,6 +349,9 @@ func (w *databaseWindow) declareRedisKeyspaceControls(c ui.C) {
 				c.After(func() { w.openRedisKeyForm("add") })
 			}
 			if _, selected := w.selectedObjectName(); selected {
+				if ui.Button(c, m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowInspect) })
+				}
 				if ui.Button(c, m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(w.running).Clicked() {
 					c.After(func() { w.openRedisKeyForm("rename") })
 				}

@@ -543,6 +543,9 @@ func (w *databaseWindow) canScopeExport() bool {
 }
 
 func (w *databaseWindow) exportResult(format string) {
+	if format == "" {
+		format = "csv"
+	}
 	if w.canScopeExport() && w.exportScope != "" && w.exportScope != "current" {
 		w.exportScopedResult(format)
 		return

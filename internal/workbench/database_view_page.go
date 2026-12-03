@@ -297,11 +297,18 @@ func (w *databaseWindow) declareFilterConditions(c ui.C) {
 			if mode != w.filterMode {
 				c.After(func() { w.filterMode = mode; w.invalidate() })
 			}
-			ui.TextField(c, &w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Height(30)
-			if ui.Button(c, m.Add).Small().Ghost().Disabled(w.running || w.filterMode != databaseFilterColumns).Clicked() {
-				c.After(func() { w.addBrowserFilterCondition() })
+			field := ui.TextField(c, &w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Height(30)
+			submitted := field.Submitted()
+			if ui.Button(c, m.Add).Small().Ghost().Disabled(w.running).Clicked() {
+				c.After(func() {
+					if w.filterMode == databaseFilterQuick {
+						w.filterMode = databaseFilterColumns
+					}
+					w.addBrowserFilterCondition()
+				})
 			}
-			if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked() {
+			apply := ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked()
+			if apply || submitted && w.filterMode == databaseFilterQuick {
 				c.After(func() { w.act(hitDatabaseWindowFilterApply) })
 			}
 			if ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.running).Clicked() {

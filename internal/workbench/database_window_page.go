@@ -133,6 +133,9 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowQuerySave) })
 			}
+			if ui.Button(c, m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
+			}
 		})
 		w.queryField.Disabled = w.client == nil || w.running
 		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Grow(1).Shrink(1).FillWidth()

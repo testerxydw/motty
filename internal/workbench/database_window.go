@@ -44,10 +44,21 @@ var (
 	hitDatabaseWindowUnlock                       = tree.ID(databaseWindowHits, "unlock")
 	hitDatabaseWindowUnlockSave                   = tree.ID(databaseWindowHits, "unlock-save")
 	hitDatabaseWindowLock                         = tree.ID(databaseWindowHits, "lock")
+	hitDatabaseWindowProductionBadge              = tree.ID(databaseWindowHits, "production-badge")
+	hitDatabaseWindowProductionUnlock             = tree.ID(databaseWindowHits, "production-unlock")
+	hitDatabaseWindowProductionLock               = tree.ID(databaseWindowHits, "production-lock")
+	hitDatabaseWindowProductionConfirm            = tree.ID(databaseWindowHits, "production-confirm")
+	hitDatabaseWindowReadOnlyBadge                = tree.ID(databaseWindowHits, "readonly-badge")
+	hitDatabaseWindowReadOnlyDisable              = tree.ID(databaseWindowHits, "readonly-disable")
+	hitDatabaseWindowReadOnlyRestore              = tree.ID(databaseWindowHits, "readonly-restore")
+	hitDatabaseWindowReadOnlyConfirm              = tree.ID(databaseWindowHits, "readonly-confirm")
 	hitDatabaseWindowClose                        = tree.ID(databaseWindowHits, "close")
 	hitDatabaseWindowQuery                        = tree.ID(databaseWindowHits, "query")
 	hitDatabaseWindowSchema                       = tree.ID(databaseWindowHits, "schema")
 	hitDatabaseWindowExport                       = tree.ID(databaseWindowHits, "export")
+	hitDatabaseWindowExportMenu                   = tree.ID(databaseWindowHits, "export-menu")
+	hitDatabaseWindowCopyMenu                     = tree.ID(databaseWindowHits, "copy-menu")
+	hitDatabaseWindowDataRefresh                  = tree.ID(databaseWindowHits, "data-refresh")
 	hitDatabaseWindowFavorite                     = tree.ID(databaseWindowHits, "favorite")
 	hitDatabaseWindowFavorites                    = tree.ID(databaseWindowHits, "favorites")
 	hitDatabaseWindowFavDelete                    = tree.ID(databaseWindowHits, "favorite-delete")
@@ -252,6 +263,10 @@ type databaseWindow struct {
 	connectDiscard           func()
 	connectError             string
 	readOnlyUntil            time.Time
+	productionUntil          time.Time
+	productionTimer          *time.Timer
+	securityDialog           string
+	securityAck              bool
 	unlockDialog             bool
 	unlockChoice             string
 	query                    text.Editor
@@ -269,6 +284,12 @@ type databaseWindow struct {
 	exportFormat             string
 	exportScope              string
 	exportLoading            bool
+	exportMenu               bool
+	exportAnchor             ui.Box
+	copyMenu                 bool
+	copyAnchor               ui.Box
+	rowMenu                  bool
+	rowMenuAt                gfx.Point
 	result                   dbclient.Result
 	resultColumns            []string
 	resultView               databaseColumnView
@@ -997,6 +1018,22 @@ func (w *databaseWindow) act(id gfx.ID) {
 		}
 		return
 	}
+	if w.securityDialog != "" {
+		switch id {
+		case hitDatabaseWindowProductionConfirm:
+			w.unlockProductionWrites()
+		case hitDatabaseWindowProductionLock:
+			w.lockProductionWrites()
+		case hitDatabaseWindowReadOnlyConfirm:
+			w.applyReadOnly(false)
+		case hitDatabaseWindowReadOnlyRestore:
+			w.applyReadOnly(true)
+		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
+			w.securityDialog, w.securityAck = "", false
+			w.invalidate()
+		}
+		return
+	}
 	if w.library.folderForm && !w.favoriteDialog {
 		w.actLibraryFolder(id)
 		return
@@ -1128,6 +1165,12 @@ func (w *databaseWindow) act(id gfx.ID) {
 	case id == hitDatabaseWindowLock:
 		w.lockWrites()
 		w.invalidate()
+	case id == hitDatabaseWindowProductionBadge, id == hitDatabaseWindowProductionUnlock:
+		w.openSecurityDialog("production")
+	case id == hitDatabaseWindowProductionLock:
+		w.lockProductionWrites()
+	case id == hitDatabaseWindowReadOnlyBadge:
+		w.openSecurityDialog("readonly")
 	case id == hitDatabaseWindowRun:
 		w.runEditorQuery()
 	case id == hitDatabaseWindowSQLFormat:
