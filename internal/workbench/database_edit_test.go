@@ -357,6 +357,55 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 	})
 }
 
+func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
+			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, false}},
+		}}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "database_inspector", Name: "Local", Kind: dbclient.MySQL},
+			client: client, ctx: context.Background(), cancel: func() {}, browseDatabase: "app", browseTable: "users",
+			result: client.result, resultColumns: slices.Clone(client.result.Columns),
+			browserTab: databaseBrowserData, dataPanel: databasePanelNone, inspectorHidden: true,
+		}
+		w.queryField.Bind(&w.query)
+		w.rows.rows = &w.result.Rows
+		w.rebuildResultColumns()
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		driver := nativeWindowDriver(t, host.windows[0].config)
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if !w.inspectorHidden {
+			t.Fatal("inspector should start hidden")
+		}
+		row := hitOf(t, driver, hitDatabaseWindowRows.At(1)).Bounds
+		x, y := row.X+row.Width/2, row.Y+row.Height/2
+		if err := driver.Click(x, y); err != nil {
+			t.Fatal(err)
+		}
+		if w.inspectorHidden {
+			t.Fatalf("clicking a cell should reveal the inspector")
+		}
+		if w.previewRow != 1 {
+			t.Fatalf("previewRow = %d, want 1", w.previewRow)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("inspector layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+	})
+}
+
 func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))

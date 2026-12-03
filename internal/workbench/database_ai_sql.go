@@ -85,6 +85,11 @@ func (w *databaseWindow) generateAISQL() {
 		return
 	}
 	stream := w.owner.aiProvider(provider)
+	if stream == nil {
+		dialog.error = m.AISQLUnavailable
+		w.invalidate()
+		return
+	}
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.aiSQLSerial++
 	serial := w.aiSQLSerial

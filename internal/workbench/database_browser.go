@@ -758,7 +758,7 @@ func databaseStructureFieldRows(result dbclient.Result, nullValue string) ([][]s
 }
 
 func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]string, error) {
-	names := []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Index_type", "Comment"}
+	names := []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Sub_part", "Index_type", "Comment"}
 	columns := make([]int, len(names))
 	for index, name := range names {
 		column, err := databaseStructureColumn(result, name)
@@ -771,6 +771,7 @@ func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]str
 		sequence int
 		order    int
 		column   string
+		prefix   string
 	}
 	type indexGroup struct {
 		name    string
@@ -799,10 +800,10 @@ func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]str
 			}
 			groups = append(groups, indexGroup{
 				name: name, unique: unique,
-				kind: databaseResultCell(result, row, columns[4]), comment: databaseResultCell(result, row, columns[5]),
+				kind: databaseResultCell(result, row, columns[5]), comment: databaseResultCell(result, row, columns[6]),
 			})
 		}
-		groups[position].rows = append(groups[position].rows, indexRow{sequence: sequence, order: row, column: databaseResultCell(result, row, columns[3])})
+		groups[position].rows = append(groups[position].rows, indexRow{sequence: sequence, order: row, column: databaseResultCell(result, row, columns[3]), prefix: databaseResultCell(result, row, columns[4])})
 	}
 	rows := make([][]string, 0, len(groups))
 	for _, group := range groups {
@@ -814,7 +815,11 @@ func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]str
 		})
 		names := make([]string, 0, len(group.rows))
 		for _, row := range group.rows {
-			names = append(names, row.column)
+			name := row.column
+			if row.prefix != "" && row.prefix != "0" {
+				name += "(" + row.prefix + ")"
+			}
+			names = append(names, name)
 		}
 		rows = append(rows, []string{group.name, group.unique, strings.Join(names, ", "), group.kind, group.comment})
 	}

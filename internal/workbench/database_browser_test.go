@@ -198,15 +198,16 @@ func TestDatabaseStructureRowsPreserveNullsAndIndexColumnOrder(t *testing.T) {
 		t.Fatalf("field rows=%#v error=%v, want %#v", got, err, want)
 	}
 	indexes := dbclient.Result{
-		Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Index_type", "Comment"},
+		Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Sub_part", "Index_type", "Comment"},
 		Rows: [][]string{
-			{"idx_name", "1", "2", "email", "BTREE", "lookup"},
-			{"PRIMARY", "0", "1", "id", "BTREE", ""},
-			{"idx_name", "1", "1", "name", "BTREE", "lookup"},
+			{"idx_name", "1", "2", "email", "0", "BTREE", "lookup"},
+			{"PRIMARY", "0", "1", "id", "0", "BTREE", ""},
+			{"idx_name", "1", "1", "name", "5", "BTREE", "lookup"},
+			{"idx_email", "1", "1", "email", "0", "BTREE", ""},
 		},
 	}
 	got, err = databaseStructureIndexRows(indexes, "Yes", "No")
-	want = [][]string{{"idx_name", "No", "name, email", "BTREE", "lookup"}, {"PRIMARY", "Yes", "id", "BTREE", ""}}
+	want = [][]string{{"idx_name", "No", "name(5), email", "BTREE", "lookup"}, {"PRIMARY", "Yes", "id", "BTREE", ""}, {"idx_email", "No", "email", "BTREE", ""}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("index rows=%#v error=%v, want %#v", got, err, want)
 	}
