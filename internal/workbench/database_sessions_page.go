@@ -29,10 +29,6 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 	}
 	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(8).Children(func() {
 		ui.Row(c).Height(32).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowSessionRefresh, m.Refresh).
-				Disabled(w.client == nil || w.sessionRefreshRunning).Shrink(0).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowSessionRefresh) })
-			}
 			if ui.Switch(c, &w.sessionAutoRefresh, "").Label(m.AutoRefresh).
 				Hit(hitDatabaseWindowSessionAutoRefresh, m.AutoRefresh).Disabled(w.client == nil).Shrink(0).Changed() {
 				enabled := w.sessionAutoRefresh
@@ -40,14 +36,11 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 			}
 			ui.Text(c, fmt.Sprintf(m.AutoRefreshSecondsFmt, int(databaseSessionRefreshInterval/time.Second))).
 				FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Shrink(0)
-			if ui.Button(c, m.KillSession).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowSessionKill, m.KillSession).
-				Disabled(!w.canKillSession()).Shrink(0).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowSessionKill) })
-			}
 			ui.Spacer(c)
 			ui.Text(c, fmt.Sprintf(m.SessionLastOKFmt, w.sessionRefreshStatus())).
 				FontSize(c.Theme().Metrics.FontSizeS).Color(pal.faint).Shrink(1).Ellipsis()
 		})
+		w.declareBrowserActions(c)
 		ui.Row(c).FillWidth().Gap(14).Items(ui.Center).Children(func() {
 			for _, row := range summary {
 				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {

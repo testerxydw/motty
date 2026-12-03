@@ -174,36 +174,42 @@ func databaseRedisSetStatement(key, value, ttl string) (string, error) {
 }
 
 func (w *databaseWindow) selectedRedisInspection() (key, kind, ttl string, ok bool) {
-	row := w.table.Selected()
-	if w.profile.Kind != dbclient.Redis || row < 0 || row >= len(w.result.Rows) || len(w.result.Rows[row]) < 4 || len(w.result.Columns) < 4 || w.result.Columns[0] != "Key" || w.result.Columns[1] != "Type" || w.result.Columns[2] != "TTL" {
+	browser := w.redisBrowser
+	if w.profile.Kind != dbclient.Redis || browser == nil || !browser.selectedSet || !browser.detailSet || browser.detailKey != browser.selected {
 		return "", "", "", false
 	}
-	return databaseResultCell(w.result, row, 0), databaseResultCell(w.result, row, 1), databaseResultCell(w.result, row, 2), true
+	result := browser.detailResult
+	if len(result.Rows) == 0 || len(result.Rows[0]) < 4 || len(result.Columns) < 4 ||
+		result.Columns[0] != "Key" || result.Columns[1] != "Type" || result.Columns[2] != "TTL" ||
+		databaseResultCell(result, 0, 0) != browser.selected {
+		return "", "", "", false
+	}
+	return databaseResultCell(result, 0, 0), databaseResultCell(result, 0, 1), databaseResultCell(result, 0, 2), true
 }
 
 func (w *databaseWindow) canEditResult() bool {
-	if w.running || w.client == nil || w.table.Selected() < 0 || w.result.ValueTruncated {
+	if w.running || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
 		_, kind, _, ok := w.selectedRedisInspection()
 		return ok && (strings.EqualFold(kind, "string") || databaseRedisEditorKind(kind))
 	}
-	return w.browseTable != "" && len(w.result.Columns) > 0
+	return w.table.Selected() >= 0 && w.browseTable != "" && len(w.result.Columns) > 0
 }
 
 func (w *databaseWindow) canDeleteResult() bool {
 	if w.hasBatchSelection() {
 		return true
 	}
-	if w.running || w.client == nil || w.table.Selected() < 0 || w.result.ValueTruncated {
+	if w.running || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
 		_, _, _, ok := w.selectedRedisInspection()
 		return ok
 	}
-	return w.browseTable != "" && len(w.result.Columns) > 0
+	return w.table.Selected() >= 0 && w.browseTable != "" && len(w.result.Columns) > 0
 }
 
 func (w *databaseWindow) canImportResult() bool {
@@ -228,6 +234,11 @@ func (w *databaseWindow) openResultEditor() {
 		return
 	}
 	row := w.table.Selected()
+	result := w.result
+	if w.profile.Kind == dbclient.Redis {
+		// 检查结果固定一行，键表选中项已由 selectedRedisInspection 校验。
+		row, result = 0, w.redisBrowser.detailResult
+	}
 	w.editRow, w.editError, w.editDialog, w.inserting = row, "", true, false
 	w.editFields = w.editFields[:0]
 	if w.profile.Kind == dbclient.Redis {
@@ -236,16 +247,16 @@ func (w *databaseWindow) openResultEditor() {
 			w.openRedisEditor(key, kind)
 			return
 		}
-		w.editFields = append(w.editFields, databaseEditField{column: key, value: *text.NewEditor(databaseResultCell(w.result, row, 3))})
+		w.editFields = append(w.editFields, databaseEditField{column: key, value: *text.NewEditor(databaseResultCell(result, row, 3))})
 	} else {
-		if len(w.result.Rows[row]) != len(w.result.Columns) {
+		if len(result.Rows[row]) != len(result.Columns) {
 			w.failAction(w.owner.messages.Database.ErrorEditResult)
 			w.closeRowEditor()
 			return
 		}
-		for column, name := range w.result.Columns {
+		for column, name := range result.Columns {
 			value := ""
-			if !databaseResultIsNull(w.result, row, column) {
+			if !databaseResultIsNull(result, row, column) {
 				value = w.result.Rows[row][column]
 			}
 			w.editFields = append(w.editFields, databaseEditField{column: name, value: *text.NewEditor(value), null: databaseResultIsNull(w.result, row, column)})
@@ -1146,59 +1157,41 @@ func (w *databaseWindow) copySelectedResultInsert() {
 
 func (w *databaseWindow) declareResultActions(c ui.C) {
 	m := w.owner.messages.Database
-	ui.Column(c).Shrink(0).Children(func() {
-		ui.Row(c).Height(32).Gap(6).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
-			ui.Text(c, w.browseTable).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
-			// 三种复制合并成一个菜单，行内只留一个入口。
-			copyButton := ui.Button(c, m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
-				Disabled(!w.canCopyResultRow() && !w.canCopyResults() && !w.canCopyInsertResult())
-			if copyButton.Clicked() {
-				w.copyMenu = !w.copyMenu
-			}
-			w.copyAnchor = copyButton
-			if ui.Button(c, m.Edit).Small().Ghost().Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowEdit) })
-			}
-			deleteLabel := m.DeleteRow
-			if w.canBatchResult() {
-				deleteLabel = fmt.Sprintf("%s (%d)", m.DeleteRow, w.resultSelection.Len())
-			}
-			if w.profile.Kind == dbclient.Redis {
-				deleteLabel = m.DeleteKey
-			}
-			if ui.Button(c, deleteLabel).Small().Ghost().Hit(hitDatabaseWindowDelete, deleteLabel).Disabled(!w.canDeleteResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowDelete) })
-			}
-			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.Import).Small().Ghost().Hit(hitDatabaseWindowImport, m.Import).Disabled(!w.canImportResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowImport) })
-			}
-			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.AddRow).Small().Ghost().Icon(lucideIcons[iconPlus]).IconOnly().Hit(hitDatabaseWindowAddRow, m.AddRow).Disabled(!w.canAddResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowAddRow) })
-			}
-			// 导出保留一键导出当前范围，右侧箭头调整范围与格式。
-			if ui.Button(c, m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).Hit(hitDatabaseWindowExport, m.Export).
-				Disabled(w.running || w.exportLoading || !w.exportScopeAvailable()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowExport) })
-			}
-			exportMenu := ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconChevronDown]).IconOnly().
-				Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
-			if exportMenu.Clicked() {
-				w.exportMenu = !w.exportMenu
-			}
-			w.exportAnchor = exportMenu
-		})
-		if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.resultSelection.Len() > 0 {
-			ui.Row(c).Height(32).Gap(8).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
-				ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1)
-				if ui.Button(c, m.BatchSet).Small().Ghost().Hit(hitDatabaseWindowBatchSet, m.BatchSet).Disabled(!w.canBatchResult()).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowBatchSet) })
-				}
-				if ui.Button(c, m.BatchFindReplace).Small().Ghost().Hit(hitDatabaseWindowBatchFindReplace, m.BatchFindReplace).Disabled(!w.canBatchResult()).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowBatchFindReplace) })
-				}
-			})
-		}
-	})
+	// 顺序对齐 electerm：导出 → 新增数据 → 复制 → 编辑 → 删除 → 导入 → 查找替换。
+	databaseActionButton(c, m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
+	exportMenu := ui.Button(c, m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
+		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
+	if exportMenu.Clicked() {
+		w.exportMenu = !w.exportMenu
+	}
+	w.exportAnchor = exportMenu
+	if w.profile.Kind == dbclient.MySQL {
+		databaseActionButton(c, m.AddRow, lucideIcons[iconPlus], hitDatabaseWindowAddRow, !w.canAddResult(), func() { w.act(hitDatabaseWindowAddRow) })
+	}
+	// 三种复制合并成一个菜单，动作条只留一个入口。
+	copyButton := ui.Button(c, m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
+		Disabled(!w.canCopyResultRow() && !w.canCopyResults() && !w.canCopyInsertResult())
+	if copyButton.Clicked() {
+		w.copyMenu = !w.copyMenu
+	}
+	w.copyAnchor = copyButton
+	databaseActionButton(c, m.Edit, gfx.Icon{}, hitDatabaseWindowEdit, !w.canEditResult(), func() { w.act(hitDatabaseWindowEdit) })
+	deleteLabel := m.DeleteRow
+	if w.canBatchResult() {
+		deleteLabel = fmt.Sprintf("%s (%d)", m.DeleteRow, w.resultSelection.Len())
+	}
+	if w.profile.Kind == dbclient.Redis {
+		deleteLabel = m.DeleteKey
+	}
+	databaseActionButton(c, deleteLabel, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.act(hitDatabaseWindowDelete) })
+	if w.profile.Kind == dbclient.MySQL {
+		databaseActionButton(c, m.ImportTitle, gfx.Icon{}, hitDatabaseWindowImport, !w.canImportResult(), func() { w.act(hitDatabaseWindowImport) })
+	}
+	if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.resultSelection.Len() > 0 {
+		ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+		databaseActionButton(c, m.BatchSet, gfx.Icon{}, hitDatabaseWindowBatchSet, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchSet) })
+		databaseActionButton(c, m.BatchFindReplace, gfx.Icon{}, hitDatabaseWindowBatchFindReplace, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchFindReplace) })
+	}
 }
 
 // declareCopyMenu is the copy entry of the result row: the row, every shown

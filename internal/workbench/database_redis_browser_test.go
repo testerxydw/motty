@@ -122,7 +122,10 @@ func TestDatabaseRedisKeyspaceCancelledScanCannotOverwriteReplacement(t *testing
 	started := make(chan struct{})
 	var calls int
 	client := &sessionDatabaseClient{kind: dbclient.Redis}
-	client.query = func(ctx context.Context, _ string, _ int) (dbclient.Result, error) {
+	client.query = func(ctx context.Context, statement string, _ int) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "EVAL ") {
+			return dbclient.Result{Rows: [][]string{{"string"}, {"-1"}}}, nil
+		}
 		calls++
 		if calls == 1 {
 			close(started)
@@ -154,7 +157,7 @@ func TestDatabaseRedisKeyspaceEmptyAndCacheLimit(t *testing.T) {
 		w.resetRedisBrowser()
 		w.loadRedisKeyspace("0", true)
 		drainDatabasePosts(t, posted, func() bool { return !w.running })
-		if w.resultError != "" || len(w.redisBrowser.keys) != 0 || w.redisCursor != "0" || len(w.schemaRows) != 1 {
+		if w.resultError != "" || len(w.redisBrowser.keys) != 0 || w.redisCursor != "0" || len(w.schemaRows) != 16 {
 			t.Fatalf("empty keyspace: error=%q cursor=%q keys=%v tree=%v", w.resultError, w.redisCursor, w.redisBrowser.keys, w.schemaRows)
 		}
 	})
@@ -260,7 +263,12 @@ func TestDatabaseRedisBrowserWriteRefreshesAndHandlesNoOp(t *testing.T) {
 			w.resetRedisBrowser()
 			w.executeRedisBrowserWrite(databasePendingWrite{statement: test.statement, redisBrowser: true})
 			drainDatabasePosts(t, posted, func() bool { return !w.running })
-			if len(statements) != 1 || statements[0] != test.statement || (w.resultError != "") != test.wantError {
+			wantStatements := []string{test.statement}
+			if !test.wantError {
+				// 成功的写入会刷新键空间，INFO keyspace 用来更新左侧 db 键数。
+				wantStatements = append(wantStatements, "INFO keyspace")
+			}
+			if !reflect.DeepEqual(statements, wantStatements) || (w.resultError != "") != test.wantError {
 				t.Fatalf("statements=%v error=%q wantError=%v keys=%v", statements, w.resultError, test.wantError, w.redisBrowser.keys)
 			}
 			if !test.wantError && (len(w.redisBrowser.keys) != 1 || w.redisBrowser.keys[0] != "key") {

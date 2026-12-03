@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/dbclient"
+	"motty/internal/i18n"
 )
 
 const (
@@ -38,13 +40,162 @@ type databaseRedisBrowser struct {
 	formTTL      text.Editor
 	formError    string
 	selected     string
+	selectedSet  bool
+	// 键表与值面板：键 / 类型 / TTL 三列，类型与 TTL 由一次 EVAL 汇总。
+	database    int
+	dbKeys      map[int]int
+	rows        [][]string
+	types       map[string]string
+	ttls        map[string]int64
+	source      databaseResultSource
+	table       ui.TableState
+	summaryFail bool
+	sortColumn  int
+	sortDesc    bool
+	// 值面板使用独立的表格状态与结果来源，避免与键表和主结果互相串选。
+	detailKey     string
+	detailSet     bool
+	detail        ui.TableState
+	detailResult  dbclient.Result
+	detailRows    [][]string
+	detailSource  databaseResultSource
+	detailColumns []components.TableColumn
+	detailSplit   ui.SplitterState
+	pendingEdit   bool
 }
 
 func (w *databaseWindow) resetRedisBrowser() {
 	if w.redisBrowser == nil {
 		w.redisBrowser = &databaseRedisBrowser{}
 	}
-	*w.redisBrowser = databaseRedisBrowser{seen: make(map[string]bool), cursors: []string{"0"}}
+	database := 0
+	if value, err := strconv.Atoi(strings.TrimSpace(w.profile.Database)); err == nil && value >= 0 {
+		database = value
+	}
+	*w.redisBrowser = databaseRedisBrowser{
+		seen: make(map[string]bool), cursors: []string{"0"}, database: database,
+		dbKeys: make(map[int]int), types: make(map[string]string), ttls: make(map[string]int64),
+		sortColumn: -1, detailSplit: ui.SplitterState{Ratio: 0.62},
+	}
+	w.redisBrowser.source.rows = &w.redisBrowser.rows
+	w.redisBrowser.detailSource.rows = &w.redisBrowser.detailRows
+}
+
+// redisTTLLabel formats a Redis PTTL reply: -1 means the key has no expiry.
+func redisTTLLabel(ttlMillis int64, noExpiry string) string {
+	if ttlMillis < 0 {
+		return noExpiry
+	}
+	duration := time.Duration(ttlMillis) * time.Millisecond
+	switch {
+	case duration >= 24*time.Hour:
+		return fmt.Sprintf("%dd", int(duration/(24*time.Hour)))
+	case duration >= time.Hour:
+		hours, minutes := int(duration/time.Hour), int(duration%time.Hour/time.Minute)
+		if minutes == 0 {
+			return fmt.Sprintf("%dh", hours)
+		}
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	case duration >= time.Minute:
+		return fmt.Sprintf("%dm", int(duration/time.Minute))
+	default:
+		return fmt.Sprintf("%ds", max(int(duration/time.Second), 1))
+	}
+}
+
+// parseRedisKeySummaries pairs the flat EVAL reply into one type and TTL per key.
+func parseRedisKeySummaries(result dbclient.Result) ([]string, []int64, error) {
+	values := make([]string, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		if len(row) != 1 {
+			return nil, nil, errors.New("dbclient: invalid Redis summary row")
+		}
+		values = append(values, row[0])
+	}
+	if len(values)%2 != 0 {
+		return nil, nil, errors.New("dbclient: unbalanced Redis summary reply")
+	}
+	types := make([]string, 0, len(values)/2)
+	ttls := make([]int64, 0, len(values)/2)
+	for index := 0; index < len(values); index += 2 {
+		ttl, err := strconv.ParseInt(values[index+1], 10, 64)
+		if err != nil {
+			return nil, nil, fmt.Errorf("dbclient: invalid Redis TTL %q", values[index+1])
+		}
+		types = append(types, values[index])
+		ttls = append(ttls, ttl)
+	}
+	return types, ttls, nil
+}
+
+// parseRedisInfoKeyspace reads the dbN:keys=… lines of an INFO keyspace reply.
+func parseRedisInfoKeyspace(text string) map[int]int {
+	counts := make(map[int]int)
+	for _, line := range strings.Split(text, "\n") {
+		name, fields, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || !strings.HasPrefix(name, "db") {
+			continue
+		}
+		number, err := strconv.Atoi(strings.TrimPrefix(name, "db"))
+		if err != nil || number < 0 {
+			continue
+		}
+		for _, field := range strings.Split(fields, ",") {
+			label, value, ok := strings.Cut(field, "=")
+			if !ok || label != "keys" {
+				continue
+			}
+			if count, err := strconv.Atoi(value); err == nil {
+				counts[number] = count
+			}
+		}
+	}
+	return counts
+}
+
+// runRedisKeySummaries fetches TYPE and PTTL for one page of keys in a single
+// round trip. EVAL only reads here, so it bypasses the write confirmation path.
+func runRedisKeySummaries(ctx context.Context, client databaseClient, keys []string) (map[string]string, map[string]int64, error) {
+	const script = `local o={} for i=1,#KEYS do o[#o+1]=redis.call('TYPE',KEYS[i])['ok'] o[#o+1]=redis.call('PTTL',KEYS[i]) end return o`
+	if len(keys) == 0 {
+		return map[string]string{}, map[string]int64{}, nil
+	}
+	if len(keys) > databaseRedisKeyPageSize {
+		keys = keys[:databaseRedisKeyPageSize]
+	}
+	statement := "EVAL " + quoteRedisArgument(script) + " " + strconv.Itoa(len(keys))
+	for _, key := range keys {
+		statement += " " + quoteRedisArgument(key)
+	}
+	result, err := client.Query(ctx, statement, len(keys)*2)
+	if err != nil {
+		return nil, nil, err
+	}
+	if result.ValueTruncated || len(result.Rows) != len(keys)*2 {
+		return nil, nil, errors.New("dbclient: incomplete Redis summary reply")
+	}
+	types, ttls, err := parseRedisKeySummaries(result)
+	if err != nil {
+		return nil, nil, err
+	}
+	typeByKey := make(map[string]string, len(keys))
+	ttlByKey := make(map[string]int64, len(keys))
+	for index, key := range keys {
+		typeByKey[key] = types[index]
+		ttlByKey[key] = ttls[index]
+	}
+	return typeByKey, ttlByKey, nil
+}
+
+func redisDatabaseRowNumber(name string) (int, bool) {
+	if !strings.HasPrefix(name, "db") {
+		return 0, false
+	}
+	number, err := strconv.Atoi(strings.TrimPrefix(name, "db"))
+	if err != nil || number < 0 || number > 15 {
+		return 0, false
+	}
+	return number, true
 }
 
 func redisKeyspaceStatement(cursor, pattern string) string {
@@ -109,7 +260,8 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 		browser.pattern = strings.TrimSpace(browser.draftPattern.String())
 		browser.keys, browser.seen = nil, make(map[string]bool)
 		browser.cursors, browser.page = []string{"0"}, 0
-		browser.truncated, browser.error, browser.selected = false, "", ""
+		browser.truncated, browser.error = false, ""
+		browser.selected, browser.selectedSet = "", false
 	}
 	cursor = redisCursorValue(cursor)
 	pattern := browser.pattern
@@ -117,8 +269,32 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 	w.schemaMode, w.schemaKind = true, "redis-keys"
 	statement := redisKeyspaceStatement(cursor, pattern)
 	w.setQuery(statement)
+	var summaryTypes map[string]string
+	var summaryTTLs map[string]int64
+	var summaryFailed bool
+	var infoKeys map[int]int
+	var infoErr error
 	w.executeWith(statement, true, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
-		return runRedisKeyspacePage(ctx, client, cursor, pattern)
+		page, err := runRedisKeyspacePage(ctx, client, cursor, pattern)
+		if err != nil {
+			return page, err
+		}
+		keys := make([]string, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			if len(row) >= 2 && row[1] != "" && !slicesContains(keys, row[1]) {
+				keys = append(keys, row[1])
+			}
+		}
+		summaryTypes, summaryTTLs, err = runRedisKeySummaries(ctx, client, keys)
+		if err != nil {
+			summaryFailed = true
+		}
+		if info, execErr := client.Exec(ctx, "INFO keyspace"); execErr == nil {
+			infoKeys = parseRedisInfoKeyspace(databaseResultCell(info, 0, 0))
+		} else {
+			infoErr = execErr
+		}
+		return page, nil
 	}, true, func() {
 		if !reset && cursor != browser.cursors[browser.page] {
 			if browser.page+1 < len(browser.cursors) && browser.cursors[browser.page+1] == cursor {
@@ -142,9 +318,87 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 			browser.truncated = true
 		}
 		sort.Strings(browser.keys)
+		browser.summaryFail = summaryFailed
+		if summaryTypes != nil {
+			browser.types = summaryTypes
+		}
+		if summaryTTLs != nil {
+			browser.ttls = summaryTTLs
+		}
+		if infoErr == nil && infoKeys != nil {
+			browser.dbKeys = infoKeys
+		}
+		w.rebuildRedisKeyRows()
 		w.rebuildBrowserSchemaRows()
 	})
 	w.browseRunning = w.running
+}
+
+// rebuildRedisKeyRows projects the scanned keys into the key/type/TTL table.
+func (w *databaseWindow) rebuildRedisKeyRows() {
+	browser := w.redisBrowser
+	m := w.owner.messages.Database
+	browser.rows = browser.rows[:0]
+	for _, key := range browser.keys {
+		kind := browser.types[key]
+		if kind == "" {
+			kind = "—"
+		}
+		ttl := "—"
+		if millis, ok := browser.ttls[key]; ok && millis != -2 {
+			ttl = redisTTLLabel(millis, m.RedisNoExpiry)
+		}
+		browser.rows = append(browser.rows, []string{key, kind, ttl})
+	}
+	browser.source.rows = &browser.rows
+	if browser.detailSet && !browser.seen[browser.detailKey] {
+		browser.detailKey, browser.detailSet, browser.detailResult, browser.detailRows = "", false, dbclient.Result{}, nil
+	}
+	w.sortRedisKeyRows()
+}
+
+// sortRedisKeyRows applies the local header sort to the key table.
+func (w *databaseWindow) sortRedisKeyRows() {
+	browser := w.redisBrowser
+	if browser == nil || browser.sortColumn < 0 || browser.sortColumn > 2 {
+		return
+	}
+	column := browser.sortColumn
+	sort.SliceStable(browser.rows, func(i, j int) bool {
+		if browser.sortDesc {
+			return browser.rows[i][column] > browser.rows[j][column]
+		}
+		return browser.rows[i][column] < browser.rows[j][column]
+	})
+	browser.table.Select(-1)
+}
+
+// switchRedisDatabase issues SELECT and reloads the key space on success.
+func (w *databaseWindow) switchRedisDatabase(number int) {
+	browser := w.redisBrowser
+	if browser == nil || w.client == nil || w.running || number < 0 || number > 15 || number == browser.database {
+		return
+	}
+	statement := "SELECT " + strconv.Itoa(number)
+	w.setQuery(statement)
+	w.executeWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+		return client.Exec(ctx, statement)
+	}, true, func(err error) {
+		if err != nil {
+			w.redisBrowser.error = w.databaseErrorText(err)
+			w.invalidate()
+			return
+		}
+		switched := w.redisBrowser
+		switched.database = number
+		switched.selected, switched.selectedSet = "", false
+		switched.detailKey, switched.detailSet = "", false
+		switched.rows, switched.types, switched.ttls = nil, nil, nil
+		switched.detailResult, switched.detailRows = dbclient.Result{}, nil
+		switched.table, switched.detail = ui.TableState{}, ui.TableState{}
+		switched.sortColumn = -1
+		w.loadRedisKeyspace("0", true)
+	})
 }
 
 func slicesContains(values []string, value string) bool {
@@ -191,29 +445,77 @@ func (w *databaseWindow) resetRedisKeyspaceMatch() {
 func (w *databaseWindow) rebuildRedisTreeRows() {
 	browser := w.redisBrowser
 	query := strings.ToLower(strings.TrimSpace(w.schemaSearch.String()))
-	w.schemaRows = append(w.schemaRows[:0], databaseSchemaRow{database: w.owner.messages.Database.Keyspace, branch: true, expanded: true})
+	w.schemaRows = w.schemaRows[:0]
 	if browser == nil {
 		return
+	}
+	// 左侧先列出 db0–db15（带键数），当前库的键作为下一层。
+	for number := 0; number < 16; number++ {
+		w.schemaRows = append(w.schemaRows, databaseSchemaRow{
+			database: fmt.Sprintf("db%d", number), count: browser.dbKeys[number], selected: number == browser.database,
+		})
 	}
 	for _, key := range browser.keys {
 		if query != "" && !strings.Contains(strings.ToLower(key), query) {
 			continue
 		}
-		w.schemaRows = append(w.schemaRows, databaseSchemaRow{database: key, table: key, depth: 1})
+		w.schemaRows = append(w.schemaRows, databaseSchemaRow{
+			database: key, table: key, depth: 1, selected: browser.selectedSet && browser.selected == key,
+		})
 	}
 }
 
 func (w *databaseWindow) inspectRedisKey(key string) {
-	if key == "" || w.client == nil {
+	if w.client == nil {
 		return
 	}
+	browser := w.redisBrowser
+	if browser == nil {
+		w.resetRedisBrowser()
+		browser = w.redisBrowser
+	}
 	w.browserTab = databaseBrowserData
-	w.redisBrowser.selected = key
+	browser.selected, browser.selectedSet = key, true
+	browser.detailKey, browser.detailSet = key, true
 	statement := "TYPE " + quoteRedisArgument(key)
 	w.setQuery(statement)
 	w.executeWith(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 		return runRedisKeyInspection(ctx, client, key, limit)
-	}, true, nil)
+	}, true, func() {
+		// 检查结果复制到值面板的独立来源，避免后续扫描覆盖主结果。
+		browser.detailResult = w.result
+		browser.detailRows = w.result.Rows
+		browser.detailSource.rows = &browser.detailRows
+		browser.detailColumns = browser.detailColumns[:0]
+		for index, title := range w.result.Columns {
+			column := components.TableColumn{Title: title}
+			switch title {
+			case "Key":
+				column.Width = 240
+			case "Type", "TTL":
+				column.Width = 100
+			}
+			if index == len(w.result.Columns)-1 {
+				column.Width = 0
+			}
+			browser.detailColumns = append(browser.detailColumns, column)
+		}
+		browser.detail = ui.TableState{}
+		browser.detailKey, browser.detailSet = key, true
+		// 键表与侧栏同步高亮选中的键。
+		for index, row := range browser.rows {
+			if len(row) > 0 && row[0] == key {
+				browser.table.Select(index)
+				break
+			}
+		}
+		w.rebuildBrowserSchemaRows()
+		w.invalidate()
+		if browser.pendingEdit {
+			browser.pendingEdit = false
+			w.openResultEditor()
+		}
+	})
 }
 
 func (w *databaseWindow) openRedisKeyForm(form string) {
@@ -304,7 +606,8 @@ func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) 
 		if err != nil {
 			return dbclient.Result{}, err
 		}
-		if result.Affected == 0 && !strings.HasPrefix(pending.statement, "PERSIST ") {
+		// DEL 命中 0 个键代表键已不存在，属于正常结果；其他写入为 0 才算失败。
+		if result.Affected == 0 && !strings.HasPrefix(pending.statement, "PERSIST ") && !strings.HasPrefix(pending.statement, "DEL ") {
 			return dbclient.Result{}, errors.New(w.owner.messages.Database.RedisKeyExists)
 		}
 		return result, nil
@@ -315,59 +618,178 @@ func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) 
 	})
 }
 
-func (w *databaseWindow) declareRedisKeyspaceControls(c ui.C) {
+// declareRedisKeyspaceControls is kept as the MATCH entry of the left action
+// column; the key grid and value pane live in declareRedisDataPage.
+func (w *databaseWindow) declareRedisActions(c ui.C) {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	m := w.owner.messages.Database
-	ui.Column(c).FillWidth().Shrink(0).Gap(4).Children(func() {
-		ui.Row(c).Height(30).Gap(6).Items(ui.Center).Children(func() {
-			ui.Text(c, m.RedisMatch).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground)
-			ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(140).Height(28)
-			if ui.Button(c, m.Apply).Small().Ghost().Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.running).Clicked() {
-				c.After(func() { w.loadRedisKeyspace("0", true) })
-			}
-			if browser.pattern != "" && ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.running).Clicked() {
-				c.After(func() { w.resetRedisKeyspaceMatch() })
-			}
+	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.running, func() {
+		w.loadRedisKeyspace("0", true)
+	})
+	databaseActionButton(c, m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
+	_, selected := w.selectedObjectName()
+	databaseActionButton(c, m.RedisCopyKey, lucideIcons[iconCopy], hitDatabaseWindowRedisCopy, !selected || w.running, func() { w.copyRedisKeyName() })
+	databaseActionButton(c, m.DeleteKey, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.deleteRedisKey() })
+	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
+	databaseActionButton(c, m.RedisTTL, gfx.Icon{}, hitDatabaseWindowRedisTTL, !selected || w.running, func() { w.openRedisKeyForm("ttl") })
+	databaseActionButton(c, m.RedisRename, gfx.Icon{}, hitDatabaseWindowRedisRename, !selected || w.running, func() { w.openRedisKeyForm("rename") })
+	databaseActionButton(c, m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.running, func() {
+		w.browserTab = databaseBrowserMonitor
+		w.invalidate()
+	})
+	ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(150).Height(28)
+	databaseActionButton(c, m.Apply, gfx.Icon{}, hitDatabaseWindowRedisMatchApply, w.running, func() {
+		w.loadRedisKeyspace("0", true)
+	})
+	if browser.pattern != "" {
+		databaseActionButton(c, m.Reset, gfx.Icon{}, hitDatabaseWindowRedisMatchReset, w.running, func() { w.resetRedisKeyspaceMatch() })
+	}
+}
+
+func redisKeyColumns(m i18n.DatabaseMessages) []components.TableColumn {
+	return []components.TableColumn{
+		{Title: m.RedisKey, Width: 480, Sortable: true},
+		{Title: m.RedisType, Width: 120, Sortable: true},
+		{Title: m.RedisTTLColumn, Width: 120, Sortable: true},
+	}
+}
+
+// declareRedisDataPage paints the breadcrumb, key grid and value pane. Actions
+// stay in the left column.
+func (w *databaseWindow) declareRedisDataPage(c ui.C) {
+	browser := w.redisBrowser
+	if browser == nil {
+		return
+	}
+	m, pal := w.owner.messages.Database, w.owner.pal
+	ui.Column(c).Grow(1).Shrink(1).Children(func() {
+		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("db%d", browser.database)).FontSize(c.Theme().Metrics.FontSizeM).
+				Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(0)
+			ui.Text(c, fmt.Sprintf(m.RowsFmt, len(browser.rows))).FontSize(c.Theme().Metrics.FontSizeS).
+				Color(c.Theme().MutedForeground).Shrink(0)
 			ui.Spacer(c)
-			if ui.Button(c, m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Small().Ghost().Size(28, 28).Hit(hitDatabaseWindowRedisPrevious, m.RedisPreviousPage).Tooltip(m.RedisPreviousPage).Disabled(w.running || browser.page == 0).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisPrevious) })
+			ui.Text(c, fmt.Sprintf("%d %s", databaseRedisKeyPageSize, m.RowsPerPage)).FontSize(c.Theme().Metrics.FontSizeS).
+				Color(c.Theme().MutedForeground).Shrink(0)
+			if ui.Button(c, m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Small().Ghost().Size(28, 28).
+				Hit(hitDatabaseWindowRedisPagePrevious, m.RedisPreviousPage).Tooltip(m.RedisPreviousPage).
+				Disabled(w.running || browser.page == 0).Clicked() {
+				c.After(func() { w.previousRedisKeyspacePage() })
 			}
 			ui.TextField(c, &w.redisJumpField, m.RedisCursor, "", ui.WithID(hitDatabaseWindowRedisJump)).Width(92).Height(28)
 			if ui.Button(c, m.Apply).Small().Ghost().Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
 				c.After(func() { w.jumpRedisKeyspacePage() })
 			}
-			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Small().Ghost().Size(28, 28).Hit(hitDatabaseWindowNextPage, m.NextPage).Tooltip(m.NextPage).Disabled(w.running || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowNextPage) })
+			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Small().Ghost().Size(28, 28).
+				Hit(hitDatabaseWindowRedisPageNext, m.NextPage).Tooltip(m.NextPage).
+				Disabled(w.running || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
+				c.After(func() { w.nextRedisPage() })
 			}
 		})
-		ui.Row(c).Height(28).Gap(6).Items(ui.Center).Children(func() {
-			ui.Spacer(c)
-			if ui.Button(c, m.RedisAdd).Small().Ghost().Hit(hitDatabaseWindowRedisAdd, m.RedisAdd).Disabled(w.running).Clicked() {
-				c.After(func() { w.openRedisKeyForm("add") })
+		w.declareBrowserActions(c)
+		if browser.error != "" {
+			w.owner.problemLineC(c, browser.error)
+		} else if browser.summaryFail {
+			ui.Text(c, m.RedisSummaryUnavailable).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Shrink(0).Ellipsis()
+		} else if browser.truncated {
+			ui.Text(c, m.RedisScanTruncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
+		} else if w.running {
+			ui.Text(c, m.RedisScanHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
+		}
+		area := ui.Table(c, &browser.table, ui.TableSpec{
+			Rows: hitDatabaseWindowRedisKeys, Columns: redisKeyColumns(m),
+			Source: &browser.source, Scrollbar: hitDatabaseWindowRedisKeyScrollbar,
+			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+		}).Grow(1).Shrink(1)
+		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
+			key := browser.rows[row][0]
+			info, _ := c.Canvas().ClickInfo()
+			if info.Clicks >= 2 {
+				browser.pendingEdit = true
 			}
-			if _, selected := w.selectedObjectName(); selected {
-				if ui.Button(c, m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowInspect) })
-				}
-				if ui.Button(c, m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(w.running).Clicked() {
-					c.After(func() { w.openRedisKeyForm("rename") })
-				}
-				if ui.Button(c, m.RedisTTL).Small().Ghost().Hit(hitDatabaseWindowRedisTTL, m.RedisTTL).Disabled(w.running).Clicked() {
-					c.After(func() { w.openRedisKeyForm("ttl") })
-				}
+			c.After(func() { w.inspectRedisKey(key) })
+		}
+		column, descending, sorted := browser.table.Sort()
+		if sorted != (browser.sortColumn >= 0) || sorted && (column != browser.sortColumn || descending != browser.sortDesc) {
+			if sorted {
+				browser.sortColumn, browser.sortDesc = column, descending
+			} else {
+				browser.sortColumn, browser.sortDesc = -1, false
 			}
-		})
+			w.sortRedisKeyRows()
+		}
+		if browser.detailSplit.Ratio <= 0 {
+			browser.detailSplit.Ratio = 0.62
+		}
+		ui.Splitter(c, &browser.detailSplit).Mins(160, 120).Label(m.Value)
+		w.declareRedisDetail(c)
 	})
-	if browser.error != "" {
-		w.owner.problemLineC(c, browser.error)
-	} else if browser.truncated {
-		ui.Paragraph(c, m.RedisScanTruncated, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(16)
-	} else if w.running {
-		ui.Paragraph(c, m.RedisScanHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(16)
+}
+
+// declareRedisDetail is the read-only value pane under the key grid.
+func (w *databaseWindow) declareRedisDetail(c ui.C) {
+	browser := w.redisBrowser
+	if browser == nil {
+		return
 	}
+	m, pal := w.owner.messages.Database, w.owner.pal
+	ui.Column(c).Grow(1).Shrink(0).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+		ui.Row(c).Height(32).Shrink(0).Gap(10).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
+			title := m.RedisSelectKeyHint
+			if browser.detailSet {
+				title = browser.detailKey
+			}
+			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(1).Ellipsis()
+			if browser.detailSet {
+				meta := make([]string, 0, 2)
+				if kind := browser.types[browser.detailKey]; kind != "" {
+					meta = append(meta, kind)
+				}
+				if ttl, ok := browser.ttls[browser.detailKey]; ok {
+					meta = append(meta, redisTTLLabel(ttl, m.RedisNoExpiry))
+				}
+				ui.Text(c, strings.Join(meta, " · ")).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+				if ui.Button(c, m.Edit).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowEdit) })
+				}
+			} else {
+				ui.Spacer(c)
+			}
+		})
+		ui.Divider(c).Background(pal.line)
+		if !browser.detailSet || len(browser.detailColumns) == 0 {
+			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Paragraph(c, m.RedisSelectKeyHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).Pad(8)
+			})
+			return
+		}
+		ui.Table(c, &browser.detail, ui.TableSpec{
+			Rows: hitDatabaseWindowRedisDetail, Columns: browser.detailColumns, Source: &browser.detailSource,
+			Scrollbar: hitDatabaseWindowRedisDetailScrollbar, ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+		}).Grow(1).Shrink(1)
+	})
+}
+
+func (w *databaseWindow) copyRedisKeyName() {
+	key, ok := w.selectedObjectName()
+	if !ok {
+		return
+	}
+	m := w.owner.messages.Database
+	w.copyDatabaseText(key, m.CellCopied, m.CellCopyFailed)
+}
+
+func (w *databaseWindow) deleteRedisKey() {
+	key, ok := w.selectedObjectName()
+	if !ok || w.rejectReadOnlyWrite() {
+		return
+	}
+	m := w.owner.messages.Database
+	w.confirmWrite(m.DeleteKey, fmt.Sprintf(m.RedisDeleteMessage, key), "DEL "+quoteRedisArgument(key), nil, false, false, key, false)
+	w.pendingWrite.redisBrowser = true
 }
 
 func (w *databaseWindow) declareRedisKeyForm(c ui.C) {

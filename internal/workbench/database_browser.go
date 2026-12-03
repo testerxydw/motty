@@ -58,6 +58,9 @@ type databaseSchemaRow struct {
 	depth    int
 	branch   bool
 	expanded bool
+	// Redis 侧栏：dbN 的键数，selected 标记当前库。
+	count    int
+	selected bool
 }
 
 func (w *databaseWindow) initBrowserSchemaTree() {
@@ -70,17 +73,21 @@ func (w *databaseWindow) initBrowserSchemaTree() {
 		row := w.schemaRows[index]
 		return ui.TreeNode{
 			Depth: row.depth, Branch: row.branch, Expanded: row.expanded,
-			Selected: row.database == w.browseDatabase && row.table == w.browseTable,
+			Selected: row.selected || row.database == w.browseDatabase && row.table == w.browseTable,
 		}
 	}
 	w.schemaTree.Label = func(index int) string {
 		if index < 0 || index >= len(w.schemaRows) {
 			return ""
 		}
-		if w.schemaRows[index].table != "" {
-			return w.schemaRows[index].table
+		row := w.schemaRows[index]
+		if row.table != "" {
+			return row.table
 		}
-		return w.schemaRows[index].database
+		if row.count > 0 {
+			return fmt.Sprintf("%s (%d)", row.database, row.count)
+		}
+		return row.database
 	}
 }
 
@@ -238,9 +245,9 @@ func (w *databaseWindow) chooseBrowserSchemaRow(index int) {
 	row := w.schemaRows[index]
 	if w.profile.Kind == dbclient.Redis {
 		if row.table == "" {
-			w.schemaExpanded[row.database] = !w.schemaExpanded[row.database]
-			w.rebuildBrowserSchemaRows()
-			w.invalidate()
+			if number, ok := redisDatabaseRowNumber(row.database); ok {
+				w.switchRedisDatabase(number)
+			}
 			return
 		}
 		w.inspectRedisKey(row.table)
@@ -260,6 +267,9 @@ func (w *databaseWindow) chooseBrowserSchemaRow(index int) {
 
 func (w *databaseWindow) toggleBrowserSchemaRow(index int) {
 	if index < 0 || index >= len(w.schemaRows) || w.schemaRows[index].table != "" {
+		return
+	}
+	if w.profile.Kind == dbclient.Redis {
 		return
 	}
 	row := w.schemaRows[index]
@@ -576,11 +586,13 @@ func (w *databaseWindow) applyHeaderSort(column string, descending bool) {
 // as already reported.
 func (w *databaseWindow) syncHeaderSortState() {
 	w.table.ClearSort()
+	w.headerSort = databaseGridSort{}
 	if len(w.appliedSorts) > 0 {
 		if index := slices.Index(w.displayColumns, w.appliedSorts[0].column); index >= 0 {
-			w.table.SortBy(index)
+			// 行号列占第 0 列，表头索引需要 +1。
+			w.table.SortBy(index + 1)
 			if w.appliedSorts[0].descending {
-				w.table.SortBy(index)
+				w.table.SortBy(index + 1)
 			}
 		}
 	}

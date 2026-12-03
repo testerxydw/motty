@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -200,6 +201,15 @@ var (
 	hitDatabaseWindowRedisMonitorClear            = tree.ID(databaseWindowHits, "redis-monitor-clear")
 	hitDatabaseWindowRedisMonitorCopy             = tree.ID(databaseWindowHits, "redis-monitor-copy")
 	hitDatabaseWindowRedisMonitorChannel          = tree.ID(databaseWindowHits, "redis-monitor-channel")
+	hitDatabaseWindowRedisKeys                    = tree.Sub(databaseWindowHits, tree.Name("redis-keys"))
+	hitDatabaseWindowRedisKeyScrollbar            = tree.ID(databaseWindowHits, "redis-key-scrollbar")
+	hitDatabaseWindowRedisDetail                  = tree.Sub(databaseWindowHits, tree.Name("redis-detail"))
+	hitDatabaseWindowRedisDetailScrollbar         = tree.ID(databaseWindowHits, "redis-detail-scrollbar")
+	hitDatabaseWindowRedisCopy                    = tree.ID(databaseWindowHits, "redis-copy-key")
+	hitDatabaseWindowRedisMonitorOpen             = tree.ID(databaseWindowHits, "redis-monitor-open")
+	hitDatabaseWindowRedisPagePrevious            = tree.ID(databaseWindowHits, "redis-page-previous")
+	hitDatabaseWindowRedisPageNext                = tree.ID(databaseWindowHits, "redis-page-next")
+	hitDatabaseWindowEditProfile                  = tree.ID(databaseWindowHits, "edit-profile")
 )
 
 type databaseClient interface {
@@ -434,7 +444,8 @@ type databaseWindow struct {
 }
 
 type databaseResultSource struct {
-	rows *[][]string
+	rows     *[][]string
+	numbered bool
 }
 
 func (source *databaseResultSource) Len() int {
@@ -445,7 +456,17 @@ func (source *databaseResultSource) Len() int {
 }
 
 func (source *databaseResultSource) Cell(row, column int) string {
-	if source == nil || source.rows == nil || row < 0 || row >= len(*source.rows) || column < 0 || column >= len((*source.rows)[row]) {
+	if source == nil || source.rows == nil || row < 0 || row >= len(*source.rows) {
+		return ""
+	}
+	// 行号列在结果源里合成，数据列整体后移一列。
+	if source.numbered {
+		if column == 0 {
+			return strconv.Itoa(row + 1)
+		}
+		column--
+	}
+	if column < 0 || column >= len((*source.rows)[row]) {
 		return ""
 	}
 	return (*source.rows)[row][column]
@@ -457,6 +478,7 @@ func (w *databaseWindow) clearResultProjection() {
 	w.resultFromBrowser = false
 	w.resultSelection.Clear()
 	w.rows.rows = &w.displayRows
+	w.rows.numbered = false
 }
 
 // touchDatabaseLastOpened records the open time so the catalog can show a
@@ -954,6 +976,8 @@ func (w *databaseWindow) cancelCommand() {
 
 func (w *databaseWindow) rebuildResultColumns() {
 	w.columns = w.columns[:0]
+	// 行号列在数据页与查询结果页共用，永远是第一列且不参与排序与筛选。
+	w.columns = append(w.columns, components.TableColumn{Title: "#", Width: 56})
 	if w.resultFromBrowser {
 		w.resultView = databaseNormalizeColumnView(w.resultColumns, w.resultView)
 		w.displayColumns = databaseDisplayColumnNames(w.resultColumns, w.resultView)
@@ -973,7 +997,12 @@ func (w *databaseWindow) rebuildResultColumns() {
 			if width == 0 {
 				width = databaseAutoColumnWidth(column.name, w.displayRows, display)
 			}
-			w.columns = append(w.columns, components.TableColumn{Title: column.name, Width: float32(width), Sortable: true})
+			// 表头同时有排序与筛选两个图标，列太窄会把图标挤出单元格。
+			width = max(width, databaseHeaderMinWidth)
+			w.columns = append(w.columns, components.TableColumn{
+				Title: column.name, Width: float32(width), Sortable: true,
+				Filterable: true, Filtered: w.browserConditionApplied(column.name),
+			})
 			display++
 		}
 	} else {
@@ -995,8 +1024,23 @@ func (w *databaseWindow) rebuildResultColumns() {
 		}
 	}
 	w.rows.rows = &w.displayRows
+	w.rows.numbered = true
 	w.table.Select(-1)
 	w.previewRow, w.previewColumn = -1, 0
+}
+
+// browserConditionApplied reports whether the shown rows were loaded with an
+// enabled condition on this column, so the header funnel stays on.
+func (w *databaseWindow) browserConditionApplied(column string) bool {
+	if w.browseTable == "" {
+		return false
+	}
+	for _, condition := range w.appliedConditions {
+		if condition.enabled && condition.column == column {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *databaseWindow) act(id gfx.ID) {
@@ -1358,19 +1402,17 @@ func (w *databaseWindow) runSchemaCommand() {
 }
 
 func (w *databaseWindow) selectedObjectName() (string, bool) {
-	if w.schemaMode && (w.schemaKind == "mysql-databases" || w.schemaKind == "mysql-tables" || w.schemaKind == "redis-keys") {
+	// Redis 的选中键由键表维护，主结果表不再承载键空间。
+	if w.profile.Kind == dbclient.Redis && w.redisBrowser != nil && w.redisBrowser.selectedSet {
+		return w.redisBrowser.selected, true
+	}
+	if w.schemaMode && (w.schemaKind == "mysql-databases" || w.schemaKind == "mysql-tables") {
 		row := w.table.Selected()
 		if row >= 0 && row < len(w.result.Rows) && !w.result.ValueTruncated {
-			if w.profile.Kind == dbclient.Redis && len(w.result.Columns) >= 2 {
-				return databaseResultCell(w.result, row, 1), true
-			}
 			if w.profile.Kind == dbclient.MySQL {
 				return databaseResultCell(w.result, row, 0), true
 			}
 		}
-	}
-	if w.profile.Kind == dbclient.Redis && w.redisBrowser != nil && w.redisBrowser.selected != "" {
-		return w.redisBrowser.selected, true
 	}
 	return "", false
 }
@@ -1537,12 +1579,13 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 		return gfx.EventResult{Handled: true}
 	}
 	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && len(w.resultColumns) > 0 &&
+		w.profile.Kind != dbclient.Redis &&
 		(w.browserTab == databaseBrowserData || w.browserTab == databaseBrowserSQL) {
 		for row := 0; row < len(w.result.Rows); row++ {
-			for column := range w.displayColumns {
+			for column := 0; column < len(w.columns); column++ {
 				rect, ok := w.table.CellRect(row, column)
 				if ok && event.X >= rect.X && event.X < rect.X+rect.Width && event.Y >= rect.Y && event.Y < rect.Y+rect.Height {
-					w.previewRow, w.previewColumn = row, column
+					w.previewRow, w.previewColumn = row, max(column-1, 0)
 					w.inspectorHidden = false
 					w.invalidate()
 					break

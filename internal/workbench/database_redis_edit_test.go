@@ -473,6 +473,7 @@ func TestDatabaseNativeWindowEditsRedisCompositeTypes(t *testing.T) {
 				w.queryField.Bind(&w.query)
 				w.rows.rows = &w.result.Rows
 				w.rebuildResultColumns()
+				seedRedisSelection(t, w, test.kind)
 				w.table.Select(0)
 				window, err := application.OpenContentWindow(w.config(), nil)
 				if err != nil {
@@ -564,6 +565,7 @@ func TestDatabaseNativeWindowRedisScanPaginationAndMutationHistory(t *testing.T)
 		w.queryField.Bind(&w.query)
 		w.rows.rows = &w.result.Rows
 		w.rebuildResultColumns()
+		seedRedisSelection(t, w, "hash")
 		w.table.Select(0)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
@@ -685,6 +687,7 @@ func TestDatabaseNativeWindowRedisDeleteLastFieldClosesEditor(t *testing.T) {
 		w.queryField.Bind(&w.query)
 		w.rows.rows = &w.result.Rows
 		w.rebuildResultColumns()
+		seedRedisSelection(t, w, "hash")
 		w.table.Select(0)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
@@ -754,6 +757,7 @@ func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 		w.queryField.Bind(&w.query)
 		w.rows.rows = &w.result.Rows
 		w.rebuildResultColumns()
+		seedRedisSelection(t, w, "hash")
 		w.table.Select(0)
 		window, err := application.OpenContentWindow(w.config(), nil)
 		if err != nil {
@@ -825,4 +829,21 @@ func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 			t.Fatal("Redis write was resubmitted after its refresh baseline failed")
 		}
 	})
+}
+
+// seedRedisSelection 模拟键表选中并已检查过该键，供编辑入口测试使用。
+func seedRedisSelection(t *testing.T, w *databaseWindow, kind string) {
+	t.Helper()
+	w.resetRedisBrowser()
+	if len(w.result.Rows) == 0 || len(w.result.Columns) == 0 {
+		t.Fatal("Redis inspection result is empty")
+	}
+	key := databaseResultCell(w.result, 0, 0)
+	w.redisBrowser.selected, w.redisBrowser.selectedSet = key, true
+	w.redisBrowser.detailKey, w.redisBrowser.detailSet = key, true
+	w.redisBrowser.detailResult = w.result
+	w.redisBrowser.detailRows = w.result.Rows
+	w.redisBrowser.detailSource.rows = &w.redisBrowser.detailRows
+	w.redisBrowser.detailColumns = slices.Clone(w.columns)
+	w.redisBrowser.types[key] = kind
 }

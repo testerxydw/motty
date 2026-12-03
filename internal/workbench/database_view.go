@@ -19,9 +19,11 @@ const (
 	databaseMaxSorts            = 3
 	databaseMaxViewColumns      = 500
 	databaseMinColumnWidth      = 80
-	databaseMaxColumnWidth      = 360
-	databaseMaxColumnNameBytes  = 255
-	databaseColumnViewsLimit    = 200
+	// databaseHeaderMinWidth 是渲染下限：表头要同时放下排序与筛选两个图标。
+	databaseHeaderMinWidth     = 120
+	databaseMaxColumnWidth     = 360
+	databaseMaxColumnNameBytes = 255
+	databaseColumnViewsLimit   = 200
 
 	databaseNumberFormatRaw   = "raw"
 	databaseNumberFormatGroup = "grouped"

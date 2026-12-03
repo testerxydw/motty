@@ -461,6 +461,9 @@ func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 			t.Fatal("database window is missing wake or text-input routing")
 		}
 		driver := nativeWindowDriver(t, config)
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
 		snapshot := driver.Snapshot()
 		for index, id := range []gfx.ID{hitDatabaseWindowQuery, hitDatabaseWindowRun, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowRows.At(0)} {
 			if !slices.ContainsFunc(snapshot.Hits, func(hit gfx.Hit) bool { return hit.ID == id }) {

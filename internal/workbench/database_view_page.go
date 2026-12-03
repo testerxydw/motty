@@ -63,6 +63,34 @@ func (w *databaseWindow) addBrowserFilterCondition() {
 	w.invalidate()
 }
 
+// openHeaderBrowserFilter opens the condition panel prefilled for one column.
+// The query still waits for a value and the apply button.
+func (w *databaseWindow) openHeaderBrowserFilter(column string) {
+	if column == "" || w.browseTable == "" {
+		return
+	}
+	w.dataPanel = databasePanelConditions
+	for index := range w.filterConditions {
+		if w.filterConditions[index].column == column {
+			w.syncFilterConditionValues(true)
+			w.invalidate()
+			return
+		}
+	}
+	if len(w.filterConditions) >= databaseMaxFilterConditions {
+		w.filterError = w.databaseViewErrorMessage(errDatabaseFilterLimit)
+		w.invalidate()
+		return
+	}
+	w.syncFilterConditionValues(false)
+	w.filterConditions = append(w.filterConditions, databaseFilterCondition{
+		enabled: true, column: column, operator: "contains", joiner: "AND",
+	})
+	w.syncFilterConditionValues(true)
+	w.filterError = ""
+	w.invalidate()
+}
+
 func (w *databaseWindow) removeBrowserFilterCondition(index int) {
 	if index < 0 || index >= len(w.filterConditions) {
 		return
@@ -107,10 +135,10 @@ func (w *databaseWindow) removeBrowserSort(index int) {
 }
 
 func (w *databaseWindow) frozenDisplayColumns() int {
+	frozen := 1 // 行号列始终冻结
 	if !w.resultFromBrowser {
-		return 0
+		return frozen
 	}
-	frozen := 0
 	for _, column := range w.resultView.columns {
 		if !column.frozen || column.hidden {
 			break
@@ -461,7 +489,7 @@ func (w *databaseWindow) declareColumnView(c ui.C) {
 		for index := range view.columns {
 			column := &view.columns[index]
 			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-				ui.Text(c, column.name).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Width(180).Ellipsis()
+				ui.Text(c, column.name).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Width(140).Ellipsis()
 				visible := !column.hidden
 				if ui.Switch(c, &visible, m.Visible).Changed() {
 					columnIndex := index
@@ -484,7 +512,7 @@ func (w *databaseWindow) declareColumnView(c ui.C) {
 					columnIndex := index
 					c.After(func() { w.autoSizeResultColumn(columnIndex) })
 				}
-				slider := ui.Slider(c, &w.columnWidthSliders[index]).Range(databaseMinColumnWidth, databaseMaxColumnWidth).Step(10).Width(140).Shrink(0).Label(column.name)
+				slider := ui.Slider(c, &w.columnWidthSliders[index]).Range(databaseMinColumnWidth, databaseMaxColumnWidth).Step(10).Width(120).Shrink(0).Label(column.name)
 				if slider.Changed() {
 					columnIndex, nextWidth := index, int(w.columnWidthSliders[index].Value)
 					c.After(func() {

@@ -297,6 +297,9 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 		if !w.canDeleteResult() {
 			t.Fatal("multi-selection did not enable delete")
 		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
 		driverClick(t, driver, driverHit(t, driver, m.BatchSet, gfx.RoleButton))
 		host.until(t, func() bool { return w.batchDialog })
 		if err := driver.Paint(); err != nil {

@@ -113,7 +113,7 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 		ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 			title := "SQL"
 			if w.profile.Kind == dbclient.Redis {
-				title = m.Console
+				title = m.RedisTerminal
 			}
 			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().MutedForeground)
 			ui.Text(c, strings.ToUpper(string(w.profile.Kind))).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.accent)
@@ -121,10 +121,6 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.AISQL).Small().Ghost().Hit(hitDatabaseWindowAISQL, m.AISQL).
 				Disabled(w.client == nil).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowAISQL) })
-			}
-			if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.SQLFormat).Small().Ghost().Hit(hitDatabaseWindowSQLFormat, m.SQLFormat).
-				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowSQLFormat) })
 			}
 			if ui.Button(c, m.History).Small().Ghost().Icon(lucideIcons[iconHistory]).Hit(hitDatabaseWindowQueryHistory, m.History).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowQueryHistory) })
@@ -153,13 +149,6 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowQueryClear) })
 			}
-			if w.running {
-				if ui.Button(c, m.CancelRun).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowCancel, m.CancelRun).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowCancel) })
-				}
-			} else if ui.Button(c, m.Run).Small().Variant(components.ButtonDefault).Icon(lucideIcons[iconPlay]).Hit(hitDatabaseWindowRun, m.Run).Disabled(w.client == nil).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRun) })
-			}
 		})
 		if w.sqlAssistNotice != "" {
 			ui.Text(c, w.sqlAssistNotice).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Ellipsis()
@@ -170,6 +159,7 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 func (w *databaseWindow) declareResult(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Grow(1).Shrink(1).MarginSides(0, 0, 12, 0).Children(func() {
+		w.declareBrowserActions(c)
 		ui.Row(c).Height(30).Shrink(0).Gap(12).Items(ui.Center).Children(func() {
 			status := m.EmptyResult
 			tint := pal.muted
@@ -198,9 +188,6 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			if w.elapsed != 0 {
 				ui.Text(c, fmt.Sprintf(m.ElapsedFmt, w.elapsed.Round(time.Millisecond))).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 			}
-			if ui.Button(c, m.ToggleInspector).Small().Ghost().Icon(lucideIcons[iconColumns2]).IconOnly().Hit(hitDatabaseWindowInspectorToggle, m.ToggleInspector).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowInspectorToggle) })
-			}
 		})
 		ui.Divider(c).Background(pal.line)
 		w.declareSQLBatchResults(c)
@@ -228,7 +215,6 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			})
 			return
 		}
-		w.declareResultActions(c)
 		showInspector := !w.inspectorHidden
 		table := ui.Column(c).Shrink(1).FillWidth()
 		if !showInspector {

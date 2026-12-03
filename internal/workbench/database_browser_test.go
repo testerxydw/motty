@@ -293,7 +293,7 @@ func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
 				}
 				return dbclient.Result{Columns: []string{"Field", "Type", "Null", "Key", "Default", "Extra", "Comment"}, Rows: rows}, nil
 			case "SHOW INDEX FROM `app`.`users`":
-				return dbclient.Result{Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Index_type", "Comment"}, Rows: [][]string{{"idx_name", "1", "1", "field_0", "BTREE", "lookup"}}}, nil
+				return dbclient.Result{Columns: []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Sub_part", "Index_type", "Comment"}, Rows: [][]string{{"idx_name", "1", "1", "field_0", "0", "BTREE", "lookup"}}}, nil
 			case "SHOW CREATE TABLE `app`.`users`":
 				return dbclient.Result{Columns: []string{"Table", "Create Table"}, Rows: [][]string{{"users", "CREATE TABLE `users` (`field_0` varchar(64))"}}}, nil
 			default:

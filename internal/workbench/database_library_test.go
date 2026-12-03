@@ -903,6 +903,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
+		// 动作条在主区表格上方靠左，最小窗口下也应完整可见。
 		for _, id := range []gfx.ID{hitDatabaseWindowRun, hitDatabaseWindowExport, hitDatabaseWindowExportMenu, hitDatabaseWindowQuerySave, hitDatabaseWindowQueryLibrary, hitDatabaseWindowBrowserSearch, hitDatabaseWindowBrowserRefresh, hitDatabaseWindowEdit, hitDatabaseWindowDelete, hitDatabaseWindowImport, hitDatabaseWindowAddRow, hitDatabaseWindowCopyMenu, hitDatabaseWindowRows.At(0)} {
 			found := false
 			for _, hit := range driver.Snapshot().Hits {
@@ -1050,12 +1051,12 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		w.redisFormValueField.Bind(&w.redisBrowser.formValue)
 		w.redisFormTTLField.Bind(&w.redisBrowser.formTTL)
 		w.runSchemaCommand()
-		host.until(t, func() bool { return !w.running && len(redis.queries) == 1 })
+		host.until(t, func() bool { return !w.running && len(redis.queries) == 2 })
 		if w.redisCursor != "0" {
 			t.Fatalf("Redis cursor = %q", w.redisCursor)
 		}
 		w.inspectRedisKey("key:one")
-		host.until(t, func() bool { return !w.running && len(redis.queries) == 4 })
+		host.until(t, func() bool { return !w.running && len(redis.queries) == 5 })
 		if !reflect.DeepEqual(redis.queries[:1], []string{"SCAN 0 COUNT 200"}) || w.result.Rows[0][2] != "60" || w.result.Rows[0][3] != "value" {
 			t.Fatalf("Redis pagination/inspection queries=%#v result=%#v", redis.queries, w.result)
 		}
@@ -1063,7 +1064,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		w.schemaMode, w.schemaKind = true, "redis-keys"
 		w.result, w.resultColumns = dbclient.Result{Columns: []string{"Cursor", "Key"}, Cursor: "0", Rows: [][]string{{"0", ""}}}, []string{"Cursor", "Key"}
 		w.rebuildResultColumns()
-		w.table.Select(0)
+		w.redisBrowser.selected, w.redisBrowser.selectedSet = "", true
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
@@ -1072,8 +1073,8 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		}
 		hitOf(t, driver, hitDatabaseWindowInspect)
 		w.inspectSelectedRedisKey()
-		host.until(t, func() bool { return !w.running && len(redis.queries) == 7 })
-		if !reflect.DeepEqual(redis.queries[4:], []string{`TYPE ""`, `TTL ""`, `GET ""`}) || w.result.Rows[0][3] != "value" {
+		host.until(t, func() bool { return !w.running && len(redis.queries) == 8 })
+		if !reflect.DeepEqual(redis.queries[5:], []string{`TYPE ""`, `TTL ""`, `GET ""`}) || w.result.Rows[0][3] != "value" {
 			t.Fatalf("empty Redis key inspection queries=%#v result=%#v", redis.queries, w.result)
 		}
 	})
