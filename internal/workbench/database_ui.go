@@ -411,7 +411,11 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 					func() {
 						ui.Column(c).Height(62).Children(func() {
 							ui.Text(c, m.Transport).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4)
-							if ui.Choice(c, &form.hostChoice, state.databaseHostChoices(), state.databaseHostLabel).Fill().Height(metrics.ControlHeight).Changed() {
+							// A select, not a segmented choice: the list holds every
+							// saved SSH host, and a segmented control lays them all
+							// side by side until each label is a few pixels wide.
+							if ui.Select(c, &form.hostChoice, state.databaseHostChoices(), state.databaseHostLabel).
+								Fill().Height(metrics.ControlHeight).Changed() {
 								form.dialogError = ""
 							}
 						})
@@ -419,7 +423,8 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 					func() {
 						ui.Column(c).Height(62).Children(func() {
 							ui.Text(c, m.Credential).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4)
-							if ui.Choice(c, &form.credentialChoice, state.databaseCredentialChoices(), state.databaseCredentialLabel).Fill().Height(metrics.ControlHeight).Changed() {
+							if ui.Select(c, &form.credentialChoice, state.databaseCredentialChoices(), state.databaseCredentialLabel).
+								Fill().Height(metrics.ControlHeight).Changed() {
 								form.password = text.Editor{}
 								form.removePassword = false
 							}
