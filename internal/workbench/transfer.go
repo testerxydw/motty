@@ -359,7 +359,21 @@ func (state *State) reportTransfer(session *Session) {
 		if transfer.target != nil {
 			directory = transfer.target.dir
 		}
-		line = fmt.Sprintf(m.TransferReceivedFmt, engine.Progress().Files, directory)
+		files := engine.Progress().Files
+		line = fmt.Sprintf(m.TransferReceivedFmt, files, directory)
+		if target := transfer.target; target != nil && files > 0 {
+			location, open := directory, state.openLocalFolder
+			if files == 1 {
+				switch {
+				case session.rzsz != nil:
+					location, open = session.rzsz.localPath, state.revealTransferPath
+				case target.current != nil:
+					location, open = target.current.Name(), state.revealTransferPath
+				}
+			}
+			state.fileNotices.showAction(fileNotice{title: filepath.Base(location), detail: line, kind: components.ToastSuccess,
+				actionLabel: state.messages.Transfers.ShowInFolder, onAction: func() { open(location) }})
+		}
 	case errors.Is(err, zmodem.ErrCancelled):
 		line = m.TransferCancelled
 	default:
@@ -546,6 +560,12 @@ func (state *State) startTransfer(session *Session, engine zmodem.Engine) {
 	state.releaseTransferModal(session)
 	held := transfer.held
 	transfer.held = nil
+	if session.term != nil && session.term.shell != nil {
+		// Repeated start headers that arrived while the file or folder picker
+		// blocked the window thread are still sitting in the shell's buffer.
+		// Drain them before folding so only the newest copy reaches the engine.
+		held = session.term.shell.Drain(held)
+	}
 	fed := held
 	if transfer.protocol != transferTrzsz {
 		fed = newestTransferStart(held, transfer.sending)

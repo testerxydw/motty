@@ -146,10 +146,16 @@ func (state *State) launchReady() bool {
 
 func (state *State) openLaunch(args []string) {
 	if request, ok := ParseLocalTerminalLaunch(args); ok {
-		if !state.elevated && state.options.NewLocalTerminalWindow != nil {
-			if err := state.options.NewLocalTerminalWindow(request); err != nil {
-				state.showActionFailure(state.messages.NewWindow, err, state.messages.ActionFeedback.NewWindowFailed)
+		if state.elevated || state.options.NewLocalTerminalWindow == nil {
+			return
+		}
+		if request.ReuseWindow {
+			if state.options.Raise != nil {
+				state.options.Raise()
 			}
+			state.openInitialLocalTerminal(request)
+		} else if err := state.options.NewLocalTerminalWindow(request); err != nil {
+			state.showActionFailure(state.messages.NewWindow, err, state.messages.ActionFeedback.NewWindowFailed)
 		}
 		return
 	}
@@ -456,7 +462,8 @@ func (state *State) updateIndicatorVisible() bool {
 // announceUpdate tells the user a version is available without a dialog.
 func (state *State) announceUpdate(version string) {
 	m := state.messages.Tools
-	state.fileNotices.showAction(fmt.Sprintf(m.UpdateAvailableFmt, version), m.UpdateNoticeDetail, components.ToastInfo, hitUpdateNoticeAction, m.UpdateNoticeAction)
+	state.fileNotices.showAction(fileNotice{title: fmt.Sprintf(m.UpdateAvailableFmt, version), detail: m.UpdateNoticeDetail,
+		kind: components.ToastInfo, action: hitUpdateNoticeAction, actionLabel: m.UpdateNoticeAction})
 	if state.options.Invalidate != nil {
 		state.options.Invalidate()
 	}

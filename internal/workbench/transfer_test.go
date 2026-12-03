@@ -106,6 +106,7 @@ func TestAnIncomingTransferIsOfferedAndNothingIsSavedUntilTheUserChooses(t *test
 	if !strings.Contains(screenText(state, 0), "Received 2 files") {
 		t.Fatalf("screen = %q", screenText(state, 0))
 	}
+	clickReceivedLocation(t, state, dir, true)
 	// The shell is the terminal's again.
 	shell.say("$ ")
 	waitUntil(t, state, "the prompt", func() bool { return strings.Contains(screenText(state, 0), "$") })
@@ -155,6 +156,66 @@ func TestAReceivedFileNeverReplacesAnExistingOne(t *testing.T) {
 	}
 	if added, _ := os.ReadFile(filepath.Join(dir, "a (1).txt")); string(added) != "new" {
 		t.Fatalf("a (1).txt = %q", added)
+	}
+	clickReceivedLocation(t, state, filepath.Join(dir, "a (1).txt"), false)
+}
+
+func clickReceivedLocation(t *testing.T, state *State, want string, folder bool) {
+	t.Helper()
+	locations := make(chan string, 1)
+	unexpected := func(path string) error { locations <- "unexpected file manager action for " + path; return nil }
+	state.options.OpenFolder, state.options.RevealPath = unexpected, unexpected
+	open := func(path string) error { locations <- path; return nil }
+	if folder {
+		state.options.OpenFolder = open
+	} else {
+		state.options.RevealPath = open
+	}
+	for _, notice := range state.fileNotices.items {
+		if notice.action != (gfx.ID{}) && notice.actionLabel == state.messages.Transfers.ShowInFolder {
+			var canvas gfx.Canvas
+			state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+			if _, ok := hitByID(&canvas, notice.action); !ok {
+				t.Fatal("the completion notice has no clickable location")
+			}
+			state.Click(notice.action)
+			select {
+			case got := <-locations:
+				if got != want {
+					t.Fatalf("opened %q, want %q", got, want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("the location did not open")
+			}
+			return
+		}
+	}
+	t.Fatal("the completed download offers no way to locate it")
+}
+
+func TestCompletedDownloadsKeepSeparateActionsUntilUsed(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	var calls []int
+	for i := range 2 {
+		state.fileNotices.showAction(fileNotice{title: "Downloads", detail: "Received 2 files",
+			actionLabel: state.messages.Transfers.ShowInFolder, onAction: func() { calls = append(calls, i) }})
+	}
+	items := state.fileNotices.items
+	if len(items) != 2 || items[0].action == items[1].action {
+		t.Fatal("two downloads must have independent actions")
+	}
+	first, second := items[0].action, items[1].action
+	state.Click(second)
+	var canvas gfx.Canvas
+	canvas.SetInteraction(gfx.ID{}, gfx.ID{}, first, true)
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	if _, expired := state.fileNotices.queue.Expire(time.Now().Add(time.Minute)); expired {
+		t.Fatal("the focused download action expired")
+	}
+	state.Click(first)
+	if len(calls) != 2 || calls[0] != 1 || calls[1] != 0 {
+		t.Fatalf("download actions ran in order %v", calls)
 	}
 }
 
@@ -461,6 +522,11 @@ func TestCancellingARunningTransferEndsItAndRemovesTheUnfinishedFile(t *testing.
 	if !strings.Contains(screenText(state, 0), "cancelled") {
 		t.Fatalf("screen = %q", screenText(state, 0))
 	}
+	for _, item := range state.fileNotices.items {
+		if item.action.Scope() == hitFileNoticeAction {
+			t.Fatal("a cancelled download offered to open its location")
+		}
+	}
 }
 
 func TestAQuietTransferAsksAgainAndEventuallyGivesUp(t *testing.T) {
@@ -642,4 +708,35 @@ func TestAnUploadOfferWhoseFilesCannotBeReadFallsBackToTheDialog(t *testing.T) {
 	if session.transfer.dialogError == "" || session.transfer.phase != transferOffered {
 		t.Fatalf("transfer = %+v", session.transfer)
 	}
+}
+
+// While the native file picker blocks the window thread, remote rz repeats
+// ZRINIT into the shell's output buffer. startTransfer must drain and fold
+// those buffered copies before feeding the engine so ZFILE is sent only once.
+func TestStartTransferFoldsRepeatedHeadersBufferedDuringPicker(t *testing.T) {
+	state, session, shell := transferState(t)
+	file := filepath.Join(t.TempDir(), "delayed.bin")
+	if err := os.WriteFile(file, []byte("hello zmodem"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var writes [][]byte
+	shell.onWrite = func(p []byte) {
+		writes = append(writes, append([]byte(nil), p...))
+	}
+	state.options.OpenFiles = func(app.OpenFileOptions) ([]string, error) {
+		// Simulate remote rz repeating ZRINIT while the picker is open.
+		shell.say(zrinit)
+		shell.say(zrinit)
+		return []string{file}, nil
+	}
+	shell.say("rz waiting to receive.\r\n" + zrinit)
+	waitUntil(t, state, "the upload to start", func() bool {
+		return session.transfer.phase == transferRunning && len(writes) > 0
+	})
+	// Give the transfer loop a moment to drain anything left in the shell.
+	time.Sleep(50 * time.Millisecond)
+	if len(writes) != 1 {
+		t.Fatalf("expected 1 ZFILE write after folding buffered ZRINITs, got %d writes", len(writes))
+	}
+	state.abandonTransfer(session)
 }

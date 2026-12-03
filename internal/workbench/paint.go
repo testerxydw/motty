@@ -833,6 +833,7 @@ func (state *State) declareShell(c ui.C) {
 	state.declareAIDialogs(c)
 	state.declareCredentialDialog(c)
 	state.declareImportSessions(c)
+	state.declareImportAgent(c)
 	state.declareMobaEncoding(c)
 	state.declareSessionImportPreview(c)
 	state.declareDevelopmentImport(c)
@@ -2115,6 +2116,7 @@ func (state *State) declareImportMenu(c ui.C, anchor ui.Box) {
 			{hitImportSessions, m.Tools.ImportSessions},
 			{hitImportHostCatalog, m.ImportCatalog},
 			{hitImportSSHConfig, m.SSHConfigImport},
+			{hitImportAgent, m.Tools.ImportAgent},
 		} {
 			if menu.Item(source.label).Clicked() {
 				c.After(func() { state.click(source.id, true) })
