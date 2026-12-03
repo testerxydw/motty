@@ -232,6 +232,7 @@ var (
 // Settings: its explicit choices.
 var (
 	hitTerminalTransparency             = tree.ID(settingsHits, "terminal-transparency")
+	hitD3D11LowMemoryUploads            = tree.ID(settingsHits, "d3d11-low-memory-uploads")
 	hitTerminalLineHeight               = tree.ID(settingsHits, "terminal-line-height")
 	hitSettingsTextSizeDown             = tree.ID(settingsHits, "settings-text-size-down")
 	hitSettingsTextSizeReset            = tree.ID(settingsHits, "settings-text-size-reset")
@@ -833,6 +834,8 @@ type State struct {
 	appearanceMode       appearanceMode
 	cornerStyle          cornerStyle
 	terminalTransparency ui.SliderState
+	// Viva reads the upload preference when it creates each window's renderer.
+	d3d11LowMemoryUploads bool
 	// playback is the recording being played, while its dialog is open.
 	playback *recordingPlayback
 	// windowComposited is whether the desktop really shows through the window,
@@ -1535,6 +1538,8 @@ func (state *State) loadApplicationProfile() {
 	state.initForwardList()
 	state.initProxyList()
 	state.pristine = state.snapshot()
+	// A locked startup may already have loaded the saved D3D11 preference.
+	state.pristine.D3D11LowMemoryUploads = false
 	state.configDefaults = defaultsOf(state.pristine)
 	config, saved, configBase, report, err := state.openProfile()
 	state.config, state.configBase = config, configBase
@@ -2468,6 +2473,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		if state.history.acceptHintOff {
 			state.ghostMenu.open = false
 		}
+		state.save()
+	case id == hitSettingsCompletionTab:
+		state.history.tabCycle = !state.history.tabCycle
 		state.save()
 	case id == hitCompletionUpdate:
 		state.updateCompletions()

@@ -553,7 +553,7 @@ func (w *databaseWindow) windowPage() *ui.Page {
 func (w *databaseWindow) config() app.Config {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	base := app.Config{
-		Title: fmt.Sprintf(m.WindowTitle, w.profile.Name), Icon: AppIcon(), Tree: &tree,
+		Title: fmt.Sprintf(m.WindowTitle, w.profile.Name, w.profile.Kind), Icon: AppIcon(), Tree: &tree,
 		Width: 1440, Height: 900, WindowMode: app.WindowCustomTitlebar, TitlebarHeight: TitlebarHeight,
 		MinWidth: databaseWindowMinWidth, MinHeight: databaseWindowMinHeight,
 		ClearColor: app.Color{Red: float64(pal.workspace.Red), Green: float64(pal.workspace.Green), Blue: float64(pal.workspace.Blue), Alpha: 1},
@@ -1581,8 +1581,9 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
 	}
-	if event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary && len(w.resultColumns) > 0 &&
+	if event.Kind == gfx.PointerDown && len(w.resultColumns) > 0 &&
 		w.profile.Kind != dbclient.Redis &&
+		(event.Button == gfx.PointerButtonPrimary || event.Button == gfx.PointerButtonSecondary) &&
 		(w.browserTab == databaseBrowserData || w.browserTab == databaseBrowserSQL) {
 		for row := 0; row < len(w.result.Rows); row++ {
 			for column := 0; column < len(w.columns); column++ {

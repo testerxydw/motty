@@ -326,7 +326,7 @@ var englishDatabase = DatabaseMessages{
 	SyncScopeDatabasesDescription: "Database connection profiles and their saved passwords.",
 	HostDeleteBlockedDatabaseFmt:  "Remove the database profiles using %s before deleting this host.",
 
-	WindowTitle: "%s — Database", Reconnect: "Reconnect", Close: "Close",
+	WindowTitle: "%s — %s", Reconnect: "Reconnect", Close: "Close",
 	Query: "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
 	Run: "Run", CancelRun: "Cancel", Running: "Running…",
 	Connected: "Connected", Connecting: "Connecting…", ConnectFailed: "Connection failed",
@@ -566,7 +566,7 @@ var chineseDatabase = DatabaseMessages{
 	SyncScopeDatabasesDescription: "数据库连接配置及其保存的密码。",
 	HostDeleteBlockedDatabaseFmt:  "请先删除使用“%s”的数据库配置，再删除此主机。",
 
-	WindowTitle: "%s — 数据库", Reconnect: "重新连接", Close: "关闭",
+	WindowTitle: "%s — %s", Reconnect: "重新连接", Close: "关闭",
 	Query: "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
 	Run: "运行", CancelRun: "取消运行", Running: "正在运行…",
 	Connected: "已连接", Connecting: "正在连接…", ConnectFailed: "连接失败",
@@ -806,7 +806,7 @@ var traditionalDatabase = DatabaseMessages{
 	SyncScopeDatabasesDescription: "資料庫連線設定及其儲存的密碼。",
 	HostDeleteBlockedDatabaseFmt:  "請先刪除使用「%s」的資料庫設定，再刪除此主機。",
 
-	WindowTitle: "%s — 資料庫", Reconnect: "重新連線", Close: "關閉",
+	WindowTitle: "%s — %s", Reconnect: "重新連線", Close: "關閉",
 	Query: "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",
 	Run: "執行", CancelRun: "取消執行", Running: "正在執行…",
 	Connected: "已連線", Connecting: "正在連線…", ConnectFailed: "連線失敗",

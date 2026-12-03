@@ -381,7 +381,7 @@ func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{ID: "database_inspector", Name: "Local", Kind: dbclient.MySQL},
 			client: client, ctx: context.Background(), cancel: func() {}, browseDatabase: "app", browseTable: "users",
-			result: client.result, resultColumns: slices.Clone(client.result.Columns),
+			result: client.result, resultColumns: slices.Clone(client.result.Columns), resultFromBrowser: true,
 			browserTab: databaseBrowserData, dataPanel: databasePanelNone, inspectorHidden: true,
 		}
 		w.queryField.Bind(&w.query)
@@ -401,8 +401,11 @@ func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 		if !w.inspectorHidden {
 			t.Fatal("inspector should start hidden")
 		}
-		row := hitOf(t, driver, hitDatabaseWindowRows.At(1)).Bounds
-		x, y := row.X+row.Width/2, row.Y+row.Height/2
+		name, ok := w.table.CellRect(1, 2)
+		if !ok {
+			t.Fatal("name cell of row 1 was not painted")
+		}
+		x, y := name.X+name.Width/2, name.Y+name.Height/2
 		if err := driver.Click(x, y); err != nil {
 			t.Fatal(err)
 		}
@@ -411,6 +414,9 @@ func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 		}
 		if w.previewRow != 1 {
 			t.Fatalf("previewRow = %d, want 1", w.previewRow)
+		}
+		if w.previewColumn != 1 || w.previewColumnName() != "name" {
+			t.Fatalf("previewColumn = %d (%q), want 1 (name)", w.previewColumn, w.previewColumnName())
 		}
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
