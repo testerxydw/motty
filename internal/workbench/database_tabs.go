@@ -151,7 +151,8 @@ func (state *State) requestCloseDatabaseTab(window *databaseWindow) {
 }
 
 func (state *State) databaseTabTitle(window *databaseWindow) string {
-	return fmt.Sprintf(state.messages.Database.WindowTitle, window.profile.Name)
+	// 标签副词是连接协议（mysql/redis），不是固定词，方便区分多连接。
+	return fmt.Sprintf(state.messages.Database.WindowTitle, window.profile.Name, window.profile.Kind)
 }
 
 func (state *State) afterDatabaseTabClosed(window *databaseWindow, index int, wasActive bool) {

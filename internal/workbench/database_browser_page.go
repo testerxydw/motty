@@ -33,7 +33,7 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
 		if !w.embedded {
-			declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name), w.profile.Address)
+			declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name, w.profile.Kind), w.profile.Address)
 		}
 		ui.Row(c).Grow(1).Shrink(1).Children(func() {
 			ui.Column(c).Width(w.browserSidebar.Pos).Shrink(0).Background(c.Theme().Background).Children(func() {
@@ -467,19 +467,19 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
 			}).Grow(1).Shrink(1)
-			if row, ok := area.RowClicked(); ok {
+			if _, ok := area.RowClicked(); ok {
 				// 只有点击行/单元格才展开检查器：勾选框与键盘选择不动它。
-				w.previewRow, w.previewColumn = row, 0
+				// previewRow/previewColumn 已由 pointer() 按命中单元格定位，这里不覆盖列。
 				info, _ := c.Canvas().ClickInfo()
 				if info.Clicks >= 2 && w.canEditResult() {
 					c.After(func() { w.openResultEditor() })
 				}
 			}
 			// 右键行给出编辑、复制与删除；先选中指针下的行，菜单再按行号记录位置。
+			// 预览行列已由 pointer() 按命中单元格定位。
 			if row, event, ok := c.Canvas().PointerIn(hitDatabaseWindowRows); ok && event.Button == gfx.PointerButtonSecondary {
 				w.table.Select(row)
 				w.rowMenu, w.rowMenuAt = true, gfx.Point{X: event.X, Y: event.Y}
-				w.previewRow, w.previewColumn = row, 0
 			}
 			// 表头漏斗：点击列头打开条件面板并预填该列。
 			if column, ok := area.FilterClicked(); ok && column >= 1 && column-1 < len(w.displayColumns) {
