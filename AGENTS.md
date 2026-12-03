@@ -38,6 +38,16 @@
 - viva 仓库本地禁止任何改动：`main` 只随上游同步（`git fetch` + 快进/`git pull`），不得出现本地独立提交或未推送补丁；发现本地独立提交一律回退并同步上游。
 - 发现 viva 缺陷或缺失 API 时，产出 issue 提交方案交由用户提交：方案须含标题、复现步骤、期望/实际行为、环境信息（版本/平台）、建议修复方向，必要时附最小复现代码或测试；不代为提交，不本地改代码绕过。
 
+## 下载纪律（强制）
+
+下载 GitHub Release、CI artifacts、依赖包或工具链时统一走加速通道，不使用浏览器/单线程默认下载。
+
+- 优先国内镜像或反代地址（如 `https://ghfast.top/`、`https://gh-proxy.com/`、`https://ghproxy.net/` 前缀拼接原始 URL；Go 模块用 `GOPROXY=https://goproxy.cn,direct`，npm 用 `registry.npmmirror.com`，Electron 用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`）。镜像失败再回落官方直连，并在记录中写明实际使用的地址。
+- 一律使用分片多线程工具 `aria2c`（如 `aria2c -x 16 -s 16 -k 1M -c -d <目录> -o <文件名> <URL>`），禁止用 `curl`/`wget` 单连接拉取 GB 级或大量文件；小文本请求（API、单页 JSON）不受此限。
+- 需要认证的私有资源（`gh run download`、私有 Release）镜像不可用时，用 `gh` CLI 下载，下载后仍须核对。
+- 下载完成必须核对校验值：Release 的 `SHA256SUMS` 用 `sha256sum -c` 验证；CI artifacts 与 deb 核对版本、`BUILD-INFO.txt` 与包内二进制后再安装。校验失败或体积异常时删除重下，不得带疑点安装。
+- 下载产物只放 `build/`、`/tmp` 或缓存目录，不入库；失败重试优先换镜像，不反复重试同一失效地址。
+
 ## 验证层级
 
 按改动范围由小到大执行，并在结果中写明实际通过的层级。本地仅放行第 1–3 层（不产生持久构建产物）；第 4 层使用 CI 产物，第 5 层完全交由 CI，见下一节的磁盘占用分级。
