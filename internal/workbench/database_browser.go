@@ -244,13 +244,9 @@ func (w *databaseWindow) chooseBrowserSchemaRow(index int) {
 	}
 	row := w.schemaRows[index]
 	if w.profile.Kind == dbclient.Redis {
-		if row.table == "" {
-			if number, ok := redisDatabaseRowNumber(row.database); ok {
-				w.switchRedisDatabase(number)
-			}
-			return
+		if number, ok := redisDatabaseRowNumber(row.database); ok {
+			w.switchRedisDatabase(number)
 		}
-		w.inspectRedisKey(row.table)
 		return
 	}
 	if row.table != "" {

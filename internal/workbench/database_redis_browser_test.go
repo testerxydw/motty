@@ -278,6 +278,48 @@ func TestDatabaseRedisBrowserWriteRefreshesAndHandlesNoOp(t *testing.T) {
 	}
 }
 
+func TestDatabaseRedisDeleteSelectedKeys(t *testing.T) {
+	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
+	w.resetRedisBrowser()
+	w.redisBrowser.rows = [][]string{{`key:"a"`, "string", "—"}, {"key:b", "set", "—"}, {"key:c", "string", "—"}}
+	w.redisBrowser.keySelection.Add(0)
+	w.redisBrowser.keySelection.Add(2)
+	w.deleteSelectedRedisKeys()
+	if !w.confirmQuery || w.pendingWrite == nil {
+		t.Fatalf("no confirmation: pending = %+v", w.pendingWrite)
+	}
+	if w.pendingWrite.statement != `DEL "key:\"a\"" "key:c"` || !w.pendingWrite.redisBrowser {
+		t.Fatalf("statement = %q", w.pendingWrite.statement)
+	}
+	if w.confirmMessage != fmt.Sprintf(w.owner.messages.Database.RedisDeleteSelectedMessage, 2) {
+		t.Fatalf("message = %q", w.confirmMessage)
+	}
+	w.confirmQuery, w.pendingWrite = false, nil
+	w.redisBrowser.keySelection.Clear()
+	w.deleteSelectedRedisKeys()
+	if w.confirmQuery || w.pendingWrite != nil {
+		t.Fatal("empty selection asked for confirmation")
+	}
+}
+
+func TestDatabaseRedisSelectionClearsOnRebuildAndSort(t *testing.T) {
+	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
+	w.resetRedisBrowser()
+	w.redisBrowser.keySelection.Add(1)
+	w.redisBrowser.keys = []string{"key:z"}
+	w.rebuildRedisKeyRows()
+	if w.redisBrowser.keySelection.Len() != 0 {
+		t.Fatal("rebuild kept a stale selection")
+	}
+	w.redisBrowser.keySelection.Add(0)
+	w.redisBrowser.sortColumn, w.redisBrowser.sortDesc = 0, false
+	w.redisBrowser.rows = [][]string{{"key:a", "string", "—"}, {"key:b", "set", "—"}}
+	w.sortRedisKeyRows()
+	if w.redisBrowser.keySelection.Len() != 0 {
+		t.Fatal("sort kept a stale selection")
+	}
+}
+
 func TestDatabaseRedisProductionProtectionCoversKeyManagement(t *testing.T) {
 	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
 	w.resetRedisBrowser()

@@ -62,6 +62,8 @@ type databaseRedisBrowser struct {
 	detailColumns []components.TableColumn
 	detailSplit   ui.SplitterState
 	pendingEdit   bool
+	// 键表复选框的多选集合，键为行号；行序随扫描或排序变化时清空。
+	keySelection ui.Selection
 }
 
 func (w *databaseWindow) resetRedisBrowser() {
@@ -357,10 +359,15 @@ func (w *databaseWindow) rebuildRedisKeyRows() {
 	w.sortRedisKeyRows()
 }
 
-// sortRedisKeyRows applies the local header sort to the key table.
+// sortRedisKeyRows applies the local header sort to the key table. Any rebuild
+// or resort renumbers rows, so the checkbox selection is dropped here.
 func (w *databaseWindow) sortRedisKeyRows() {
 	browser := w.redisBrowser
-	if browser == nil || browser.sortColumn < 0 || browser.sortColumn > 2 {
+	if browser == nil {
+		return
+	}
+	browser.keySelection.Clear()
+	if browser.sortColumn < 0 || browser.sortColumn > 2 {
 		return
 	}
 	column := browser.sortColumn
@@ -444,23 +451,14 @@ func (w *databaseWindow) resetRedisKeyspaceMatch() {
 
 func (w *databaseWindow) rebuildRedisTreeRows() {
 	browser := w.redisBrowser
-	query := strings.ToLower(strings.TrimSpace(w.schemaSearch.String()))
 	w.schemaRows = w.schemaRows[:0]
 	if browser == nil {
 		return
 	}
-	// 左侧先列出 db0–db15（带键数），当前库的键作为下一层。
+	// 左侧只列出 db0–db15（带键数）；键统一在主区键表查看。
 	for number := 0; number < 16; number++ {
 		w.schemaRows = append(w.schemaRows, databaseSchemaRow{
 			database: fmt.Sprintf("db%d", number), count: browser.dbKeys[number], selected: number == browser.database,
-		})
-	}
-	for _, key := range browser.keys {
-		if query != "" && !strings.Contains(strings.ToLower(key), query) {
-			continue
-		}
-		w.schemaRows = append(w.schemaRows, databaseSchemaRow{
-			database: key, table: key, depth: 1, selected: browser.selectedSet && browser.selected == key,
 		})
 	}
 }
@@ -633,6 +631,7 @@ func (w *databaseWindow) declareRedisActions(c ui.C) {
 	_, selected := w.selectedObjectName()
 	databaseActionButton(c, m.RedisCopyKey, lucideIcons[iconCopy], hitDatabaseWindowRedisCopy, !selected || w.running, func() { w.copyRedisKeyName() })
 	databaseActionButton(c, m.DeleteKey, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.deleteRedisKey() })
+	databaseActionButton(c, m.RedisDeleteSelected, lucideIcons[iconTrash], hitDatabaseWindowRedisDeleteSelected, browser.keySelection.Len() == 0 || w.running, func() { w.deleteSelectedRedisKeys() })
 	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
 	databaseActionButton(c, m.RedisTTL, gfx.Icon{}, hitDatabaseWindowRedisTTL, !selected || w.running, func() { w.openRedisKeyForm("ttl") })
 	databaseActionButton(c, m.RedisRename, gfx.Icon{}, hitDatabaseWindowRedisRename, !selected || w.running, func() { w.openRedisKeyForm("rename") })
@@ -699,10 +698,13 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 		} else if w.running {
 			ui.Text(c, m.RedisScanHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
 		}
+		// 复选框列挂在 TableState 的 Selection 上，与行点击查看值互不影响。
+		browser.table.Selection = &browser.keySelection
 		area := ui.Table(c, &browser.table, ui.TableSpec{
 			Rows: hitDatabaseWindowRedisKeys, Columns: redisKeyColumns(m),
 			Source: &browser.source, Scrollbar: hitDatabaseWindowRedisKeyScrollbar,
 			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+			Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
 		}).Grow(1).Shrink(1)
 		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
 			key := browser.rows[row][0]
@@ -761,8 +763,9 @@ func (w *databaseWindow) declareRedisDetail(c ui.C) {
 		})
 		ui.Divider(c).Background(pal.line)
 		if !browser.detailSet || len(browser.detailColumns) == 0 {
-			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Paragraph(c, m.RedisSelectKeyHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).Pad(8)
+			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+				ui.Icon(c, lucideIcons[iconHardDrive]).Size(30, 30).Color(pal.muted).Shrink(0)
+				ui.Paragraph(c, m.RedisSelectKeyHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).TextCenter().Pad(8)
 			})
 			return
 		}
@@ -780,6 +783,61 @@ func (w *databaseWindow) copyRedisKeyName() {
 	}
 	m := w.owner.messages.Database
 	w.copyDatabaseText(key, m.CellCopied, m.CellCopyFailed)
+}
+
+// deleteSelectedRedisKeys deletes every key the grid's checkboxes chose. The
+// selection is index based and cleared whenever the rows rebuild or resort, so
+// it can only name keys of the painted page.
+func (w *databaseWindow) deleteSelectedRedisKeys() {
+	browser := w.redisBrowser
+	if browser == nil || w.rejectReadOnlyWrite() {
+		return
+	}
+	keys := make([]string, 0, browser.keySelection.Len())
+	for index := range browser.keySelection.All() {
+		if index >= 0 && index < len(browser.rows) && len(browser.rows[index]) > 0 && browser.rows[index][0] != "" {
+			keys = append(keys, browser.rows[index][0])
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	quoted := make([]string, 0, len(keys))
+	for _, key := range keys {
+		quoted = append(quoted, quoteRedisArgument(key))
+	}
+	m := w.owner.messages.Database
+	w.confirmWrite(m.DeleteKey, fmt.Sprintf(m.RedisDeleteSelectedMessage, len(keys)), "DEL "+strings.Join(quoted, " "), nil, false, false, "", false)
+	w.pendingWrite.redisBrowser = true
+}
+
+// declareRedisSidebarList keeps the left column at the db0–db15 list only;
+// keys are browsed in the main grid, not in the sidebar.
+func (w *databaseWindow) declareRedisSidebarList(c ui.C) {
+	m, pal := w.owner.messages.Database, w.owner.pal
+	ui.Column(c).Fill().Gap(8).Children(func() {
+		if len(w.schemaRows) == 0 {
+			message := m.EmptyResult
+			if w.schemaLoading {
+				message = m.Connecting
+			} else if w.schemaError != "" {
+				message = w.schemaError
+			}
+			ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
+				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).Pad(8)
+			})
+			return
+		}
+		ui.Tree(c, &w.schemaTree, len(w.schemaRows), w.schemaTree.Label, nil).Grow(1).Shrink(1).FillWidth().AlwaysScrollbars().ScrollbarSize(10)
+		if index, ok := w.schemaTree.Toggled(); ok {
+			c.After(func() { w.toggleBrowserSchemaRow(index) })
+		}
+		if index, ok := w.schemaTree.Chosen(); ok {
+			c.After(func() { w.chooseBrowserSchemaRow(index) })
+		}
+		ui.Divider(c).Background(pal.line)
+		ui.Text(c, w.profile.Address).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+	})
 }
 
 func (w *databaseWindow) deleteRedisKey() {

@@ -207,6 +207,7 @@ var (
 	hitDatabaseWindowRedisDetailScrollbar         = tree.ID(databaseWindowHits, "redis-detail-scrollbar")
 	hitDatabaseWindowRedisCopy                    = tree.ID(databaseWindowHits, "redis-copy-key")
 	hitDatabaseWindowRedisMonitorOpen             = tree.ID(databaseWindowHits, "redis-monitor-open")
+	hitDatabaseWindowRedisDeleteSelected          = tree.ID(databaseWindowHits, "redis-delete-selected")
 	hitDatabaseWindowRedisPagePrevious            = tree.ID(databaseWindowHits, "redis-page-previous")
 	hitDatabaseWindowRedisPageNext                = tree.ID(databaseWindowHits, "redis-page-next")
 	hitDatabaseWindowEditProfile                  = tree.ID(databaseWindowHits, "edit-profile")
@@ -1354,6 +1355,8 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.openRedisKeyForm("rename")
 	case id == hitDatabaseWindowRedisTTL:
 		w.openRedisKeyForm("ttl")
+	case id == hitDatabaseWindowRedisDeleteSelected:
+		w.deleteSelectedRedisKeys()
 	case id == hitDatabaseWindowRedisFormSave:
 		w.submitRedisKeyForm()
 	case id == hitDatabaseWindowRedisConsoleClear:

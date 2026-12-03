@@ -151,6 +151,9 @@ func TestDatabaseAcceptanceShots(t *testing.T) {
 		window.redisBrowser.draftPattern.ReplaceRange(text.Range{Start: 0, End: 0}, "session:*")
 		window.loadRedisKeyspace("0", true)
 		drainDatabasePosts(t, posted, func() bool { return !window.running && len(window.redisBrowser.keys) > 0 })
+		// 未选键时的值面板空状态：居中图标 + 提示文字。
+		state.activateDatabaseTab(window.id)
+		shotDatabaseState(t, state, dir, "10-database-redis-value-empty-1400x900", 1400, 900)
 		window.inspectRedisKey("session:1001")
 		drainDatabasePosts(t, posted, func() bool { return !window.running && window.redisBrowser.detailSet })
 		state.activateDatabaseTab(window.id)

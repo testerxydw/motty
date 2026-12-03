@@ -189,6 +189,10 @@ func (w *databaseWindow) browserTabLabel(tab databaseBrowserTab) string {
 func (w *databaseWindow) declareBrowserSidebar(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Pad(10).Gap(8).Children(func() {
+		if w.profile.Kind == dbclient.Redis {
+			w.declareRedisSidebarList(c)
+			return
+		}
 		ui.Text(c, m.Title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 		ui.TextField(c, &w.schemaSearchField, m.SearchObjects, m.SearchPlaceholder, ui.WithID(hitDatabaseWindowBrowserSearch)).FillWidth().Height(32)
 		if ui.Button(c, m.Refresh).Small().Ghost().Icon(lucideIcons[iconRefresh]).Hit(hitDatabaseWindowBrowserRefresh, m.Refresh).

@@ -249,6 +249,7 @@ type DatabaseMessages struct {
 	RedisTerminal, RedisType, RedisTTLColumn                  string
 	RedisNoExpiry, RedisSelectKeyHint, RedisCopyKey           string
 	RedisDeleteMessage, RedisSummaryUnavailable               string
+	RedisDeleteSelected, RedisDeleteSelectedMessage           string
 	RedisSwitchDatabaseFmt, Actions, BrowseStatsFmt           string
 }
 
@@ -487,6 +488,7 @@ var englishDatabase = DatabaseMessages{
 	RedisTerminal:        "Terminal", RedisType: "Type", RedisTTLColumn: "TTL",
 	RedisNoExpiry: "No expiry", RedisSelectKeyHint: "Select a key to view its value", RedisCopyKey: "Copy key name",
 	RedisDeleteMessage: "Delete key %s?", RedisSummaryUnavailable: "Type/TTL unavailable (EVAL disabled)",
+	RedisDeleteSelected: "Delete selected", RedisDeleteSelectedMessage: "Delete %d selected Redis keys?",
 	RedisSwitchDatabaseFmt: "Switched to db%d", Actions: "Actions",
 	BrowseStatsFmt: "Rows: %d Total: %d Editable: %dx",
 }
@@ -724,8 +726,9 @@ var chineseDatabase = DatabaseMessages{
 	RedisMonitorHint:     "MONITOR 会持续输出服务器上的所有命令；用完后请停止。",
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "终端", RedisType: "类型", RedisTTLColumn: "TTL",
-	RedisNoExpiry: "无过期", RedisSelectKeyHint: "选择一个键查看值", RedisCopyKey: "复制键名",
+	RedisNoExpiry: "无", RedisSelectKeyHint: "点击另一个键", RedisCopyKey: "复制键名",
 	RedisDeleteMessage: "删除键 %s？", RedisSummaryUnavailable: "类型/TTL 不可用（服务器未启用 EVAL）",
+	RedisDeleteSelected: "删除选中", RedisDeleteSelectedMessage: "删除选中的 %d 个 Redis 键？",
 	RedisSwitchDatabaseFmt: "已切换到 db%d", Actions: "动作",
 	BrowseStatsFmt: "统计: %d 总: %d 编辑: %dx",
 }
@@ -963,8 +966,9 @@ var traditionalDatabase = DatabaseMessages{
 	RedisMonitorHint:     "MONITOR 會持續輸出伺服器上的所有指令；用完後請停止。",
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "終端", RedisType: "類型", RedisTTLColumn: "TTL",
-	RedisNoExpiry: "無過期", RedisSelectKeyHint: "選擇一個鍵以檢視值", RedisCopyKey: "複製鍵名",
+	RedisNoExpiry: "無", RedisSelectKeyHint: "點擊另一個鍵", RedisCopyKey: "複製鍵名",
 	RedisDeleteMessage: "刪除鍵 %s？", RedisSummaryUnavailable: "類型/TTL 無法取得（伺服器未啟用 EVAL）",
+	RedisDeleteSelected: "刪除選取", RedisDeleteSelectedMessage: "刪除選取的 %d 個 Redis 鍵？",
 	RedisSwitchDatabaseFmt: "已切換至 db%d", Actions: "動作",
 	BrowseStatsFmt: "統計: %d 總: %d 編輯: %dx",
 }
