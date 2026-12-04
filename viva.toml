@@ -20,6 +20,7 @@ uti = "net.daringfireball.markdown"
 
 [[app.file_types]]
 name = "Folder"
+extensions = ["folder"]
 uti = "public.folder"
 
 [build]
