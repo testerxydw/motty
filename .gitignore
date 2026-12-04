@@ -20,3 +20,5 @@ __pycache__/
 
 # Qoder canvas viewer caches
 *.format-dot.canvas.data.json
+# ide
+/.idea/
