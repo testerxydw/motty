@@ -170,8 +170,14 @@ const (
 // authentication. The plain password method is one secret question without
 // wording.
 type Question struct {
-	// Text is the server's own wording.
+	// Text is the server's own wording of what to answer: the last line of
+	// the prompt, as a terminal client leaves the cursor after it.
 	Text string
+	// Context is what the server said before that line and the user must read
+	// to answer it: the round's name and instruction ahead of the first
+	// question, then the earlier lines of a multi-line prompt such as a menu
+	// of second factors. Empty for most questions.
+	Context string
 	// Secret marks an answer that must not be shown as it is typed.
 	Secret bool
 }
@@ -219,11 +225,22 @@ type Status struct {
 	// were evidently not the whole of what it accepts. The owner should retry
 	// with Config.InteractiveOnly, which is what such a server requires.
 	ProbeRefused bool
+	// ProbesAnswered reports that the server ran one of the client's optional
+	// command probes, so it permits command sessions. A close of such a
+	// connection is never a probe refusal, and neither is one of the host's
+	// later connections.
+	ProbesAnswered bool
 	// Negotiated is what the last endpoint agreed on, once its handshake is done.
 	Negotiated Negotiated
 	// Skipped names identity files not offered to the server: those the user
 	// chose not to unlock, and unusable ones, which carry the reason.
 	Skipped []string
+	// AgentErr is why the ssh-agent supplied no key to an endpoint whose login
+	// depends on it: no agent, an unreachable one, or one holding no keys. It
+	// lets a refused login say the agent was never used instead of blaming the
+	// server. Nil when the agent listed keys, or when the endpoint's other
+	// credentials made the agent unnecessary.
+	AgentErr error
 	// Err describes a failed connection attempt or an unexpected end to an
 	// established connection. It is nil when Close or Cancel ended the session.
 	Err error
@@ -313,6 +330,13 @@ type Config struct {
 	// none of those may be sent to one. The cost is that the host's system and
 	// default shell stay unknown, and that directories cannot be followed.
 	InteractiveOnly bool
+	// DeviceConsole says the interactive session is a network device's command
+	// line rather than a shell: one command line at a time, a prompt when it
+	// returns, no shell syntax and no exit status. The shell is reported as
+	// shellkind.Console. A device takes nothing beside its CLI, so this implies
+	// InteractiveOnly. A server whose identification string names a device
+	// vendor is treated the same way without it.
+	DeviceConsole bool
 	// PrimaryShell says this connection will carry an interactive shell, so the
 	// optional command sessions must not open before it. sshd sends the
 	// connection's login message (PAM's MOTD, pam_lastlog) to the first session
@@ -332,6 +356,10 @@ type Config struct {
 	// Status. It must be safe to call from any goroutine and must not block.
 	Notify func()
 }
+
+// interactiveOnly reports whether the connection is confined to its interactive
+// session: by the owner's choice, or because that session is a device CLI.
+func (config *Config) interactiveOnly() bool { return config.InteractiveOnly || config.DeviceConsole }
 
 // Conn is one SSH connection. Methods are safe for concurrent use.
 type Conn struct {
@@ -363,15 +391,23 @@ type Conn struct {
 	// written by the target handshake and read by the keepalive worker and the
 	// probe methods, always under mu.
 	tcpKeepAlive bool
+	// alive is the target transport's byte watcher, written by the target
+	// handshake and read by Verify under mu. It is what lets Verify tell a
+	// keepalive answer queued behind a transfer's data from one that never
+	// comes.
+	alive *aliveSocket
+	// verifySilence overrides verifyTimeout for tests; zero keeps the package
+	// bound.
+	verifySilence time.Duration
 
 	// x11 serves the X11 channels of the current client for every tab on it.
 	x11mu     sync.Mutex
 	x11client *ssh.Client
 	x11       *x11fwd.Hub
 
-	// agentClient is the local ssh-agent, dialed once for authentication and
-	// agent forwarding alike; agentForwardClient is the client whose
-	// "auth-agent@openssh.com" channels are already being served from it.
+	// agentClient is the local ssh-agent, dialed once for authentication;
+	// agentForwardClient is the client whose "auth-agent@openssh.com" channels
+	// are already being served, each over its own link to the agent.
 	agentmu            sync.Mutex
 	agentClient        agent.ExtendedAgent
 	agentForwardClient *ssh.Client
@@ -534,6 +570,18 @@ func (conn *Conn) DialContext(ctx context.Context, network, address string) (net
 func IsChannelRefused(err error) bool {
 	var refused *ssh.OpenChannelError
 	return errors.As(err, &refused) && refused.Reason == ssh.Prohibited
+}
+
+// IsRemoteForwardRefused reports whether err is the server declining a
+// tcpip-forward request, such as when AllowTcpForwarding is disabled or
+// PermitListen forbids the requested listener. The vendored ssh package reports
+// the refusal as a plain error (third_party/golang.org/x/crypto/ssh/tcpip.go),
+// so the text is the only thing to match; update this with that file.
+func IsRemoteForwardRefused(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "tcpip-forward request denied by peer")
 }
 
 // Listen asks the authenticated SSH server to open one remote listener.
@@ -776,7 +824,7 @@ func (conn *Conn) connect() error {
 	// until the answer arrives, so a guess that is about to be checked is not
 	// published at all.
 	guess := classifyBanner(serverVersion)
-	ask := !conn.config.InteractiveOnly && !conn.config.NoProbes && standardImplementation(serverVersion) &&
+	ask := !conn.config.interactiveOnly() && !conn.config.NoProbes && standardImplementation(serverVersion) &&
 		(guess == SystemUnknown || guess == SystemUbuntu || guess == SystemDebian)
 	conn.update(func(status *Status) {
 		status.Phase = PhaseConnected
@@ -885,27 +933,39 @@ func (conn *Conn) handshake(endpoint Endpoint, socket net.Conn, known *hostKeys)
 	target := (Endpoint{Host: conn.config.Host, Port: conn.config.Port, User: conn.config.User}).normalized()
 	// Restricted gateways can end the transport on a global keepalive request;
 	// TCP probes detect a lost network path without sending SSH protocol traffic.
-	useTCP := keepAlive.UseTCP || conn.config.InteractiveOnly && endpoint.normalized() == target
-	tcpKeepAlive := useTCP && configureTCPKeepAlive(socket, keepAlive)
+	useTCP := keepAlive.UseTCP || conn.config.interactiveOnly() && endpoint.normalized() == target
+	tcpKeepAlive := useTCP && ConfigureTCPKeepAlive(socket, keepAlive)
 	if endpoint.normalized() == target {
 		conn.mu.Lock()
 		conn.tcpKeepAlive = tcpKeepAlive
 		conn.mu.Unlock()
 	}
+	// Watch the bytes every SSH transport delivers, even one whose keepalive is
+	// off: a link change still asks Verify, and a busy transfer is evidence the
+	// transport is up whether or not the user asked for probes.
 	var monitored *aliveSocket
-	if !tcpKeepAlive && keepAlive.Interval > 0 && keepAlive.CountMax != nil {
+	if !tcpKeepAlive {
 		monitored = &aliveSocket{Conn: socket, received: make(chan struct{}, 1)}
 		socket = monitored
+		if endpoint.normalized() == target {
+			conn.mu.Lock()
+			conn.alive = monitored
+			conn.mu.Unlock()
+		}
 	}
 	address := endpoint.address()
 	wanted := conn.config.Algorithms[address]
+	keyExchanges := wanted.KeyExchanges
+	if len(keyExchanges) == 0 {
+		keyExchanges = defaultKeyExchanges()
+	}
 	authentication := conn.authentication(endpoint)
 	if authentication.Methods&AuthKerberos != 0 && !KerberosAvailable {
 		socket.Close()
 		return nil, "", errors.New("Kerberos authentication is not available in this build")
 	}
 	clientConfig := &ssh.ClientConfig{
-		Config: ssh.Config{KeyExchanges: wanted.KeyExchanges, Ciphers: wanted.Ciphers, MACs: wanted.MACs},
+		Config: ssh.Config{KeyExchanges: keyExchanges, Ciphers: wanted.Ciphers, MACs: wanted.MACs},
 		User:   endpoint.User,
 		Auth:   conn.authMethods(endpoint.Host, authentication),
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
@@ -937,7 +997,7 @@ func (conn *Conn) handshake(endpoint Endpoint, socket net.Conn, known *hostKeys)
 		conn.update(func(status *Status) { status.Negotiated = negotiated })
 	}
 	client := ssh.NewClient(sshConn, channels, requests)
-	if monitored != nil {
+	if monitored != nil && keepAlive.Interval > 0 && keepAlive.CountMax != nil {
 		conn.startCountKeepAlive(client, monitored, keepAlive)
 	}
 	return client, string(sshConn.ServerVersion()), nil

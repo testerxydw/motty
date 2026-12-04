@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"motty/internal/sftpclient"
@@ -33,11 +34,11 @@ type sftpRow struct {
 	entry                sftpclient.Entry
 	sortName             string
 	selected             bool
-	cells                [5]string
-	icon                 *gfx.Icon     // the file-type glyph, chosen when the listing arrives
-	mono                 bool          // the glyph has no colors of its own and is tinted
-	appIcon              *fileIconSlot // the system's icon for a local application bundle, once it has answered
-	typeIcon             *fileIconSlot // the system's icon for this file type, shared by every row with the extension
+	cells                [1 + sftpColumnCount]string // selection mark followed by display columns
+	icon                 *gfx.Icon                   // the file-type glyph, chosen when the listing arrives
+	mono                 bool                        // the glyph has no colors of its own and is tinted
+	appIcon              *fileIconSlot               // the system's icon for a local application bundle, once it has answered
+	typeIcon             *fileIconSlot               // the system's icon for this file type, shared by every row with the extension
 	hidden               bool
 	matchStart, matchEnd int // byte range highlighted by the current folder filter
 	// where is the folder a search result is in, relative to where the search
@@ -92,18 +93,19 @@ var sftpDeleteMethods = [...]sftpDeleteMethod{sftpDeleteNormal, sftpDeleteForce}
 // sftpFolder is a folder on show: where it is, its rows and the user's place in
 // them. The panel has one for the server and one for this computer.
 type sftpFolder struct {
-	history      sftpHistory
-	navigation   sftpNavigation
-	path         string
-	allRows      []sftpRow
-	rows         []sftpRow
-	crumbs       []sftpCrumb
-	selected     int
-	anchor       int // where a Shift-click range starts: the row last chosen without Shift
-	first        int
-	visibleRows  int     // rows the last paint had room for
-	wheel        float32 // wheel travel not yet worth a whole row
-	scrollOffset float32
+	history          sftpHistory
+	navigation       sftpNavigation
+	path             string
+	filenameEncoding string
+	allRows          []sftpRow
+	rows             []sftpRow
+	crumbs           []sftpCrumb
+	selected         int
+	anchor           int // where a Shift-click range starts: the row last chosen without Shift
+	first            int
+	visibleRows      int     // rows the last paint had room for
+	wheel            float32 // wheel travel not yet worth a whole row
+	scrollOffset     float32
 	// The row list is a Viva List: it keeps the scroll offset, the row the
 	// keys are on and the multi-selection. selected/anchor/row.selected stay
 	// the model the actions read; they are seeded into the List and mirrored
@@ -155,6 +157,10 @@ type sftpView struct {
 	detached  *sftpWindow // optional native dual-pane owner; transport/navigation stay per view
 	worker    *sftpclient.Worker
 	openFiles func() (sftpclient.Remote, error) // the server's files again, outside the worker's queue; nil when unavailable
+	// shared is the one subsystem this panel's documents read through (see
+	// sftpclient.Shared): a window with eight documents holds one SSH channel,
+	// not eight, on servers that bound the sessions one connection may carry.
+	shared *sftpclient.Shared
 	// transport is the SSH connection this panel's worker opens files on: the
 	// session's own or, when the server refused another channel there, the
 	// panel's separate connection (see sftp_connection.go).
@@ -254,6 +260,7 @@ type sftpView struct {
 	dialogEntry           sftpclient.Entry
 	dialogEntries         []sftpclient.Entry
 	chmodRecursive        bool
+	extractIntoCurrent    bool
 	deleteMethod          sftpDeleteMethod
 	deleteRemaining       []sftpclient.Entry
 	deleteCompleted       int
@@ -268,6 +275,7 @@ type sftpView struct {
 	dialogError           string
 	dialogErrorSelection  ui.TextSelectionState // what the user selected of dialogError, to copy it
 	moveAfterRename       bool
+	keepRenameSelection   bool
 	moveTargetDir         string
 	panelDrag             sftpPanelDrag
 	deferredPanelListings [2]func()
@@ -314,6 +322,9 @@ type sftpView struct {
 	downloadPending       []sftpDownloadRequest
 	downloadConflictName  string
 	downloadConflictCount int
+
+	// revealed is what the latest reveal came to, until settleReveal reads it.
+	revealed sftpRevealed
 }
 
 // sftpListing is one folder as it was last read.
@@ -340,6 +351,7 @@ func (state *State) openSFTP(session *Session) {
 	saved := savedHistoryFor(session)
 	if session != nil && session.isLocal() && session.files == nil {
 		view := &sftpView{local: true, localOnly: true}
+		view.lfolder.showHidden = state.sftpLocalShowHidden
 		view.adoptHistory(saved)
 		view.selected, view.lfolder.selected = -1, -1
 		session.files = view
@@ -355,13 +367,27 @@ func (state *State) openSFTP(session *Session) {
 	}
 	if session.files != nil {
 		if session.files.worker == nil {
+			// The worker outlives this panel: closing it stops the loop, but a
+			// request already in flight still calls openFiles once more. Hold
+			// the view rather than the session, whose files field the teardown
+			// clears, so that last call reads a transport and reports an error
+			// instead of walking into a nil view.
+			files := session.files
 			connection, transfer := session.conn, session.host.Transfer
-			session.files.transport = &filesTransport{conn: connection}
-			session.files.openFiles = func() (sftpclient.Remote, error) {
-				return openRemoteFiles(session.files.transport.connection(), transfer)
+			files.transport = &filesTransport{conn: connection}
+			files.resetSharedFiles()
+			files.openFiles = func() (sftpclient.Remote, error) {
+				return openRemoteFiles(files.transport.connection(), transfer)
 			}
-			session.files.worker = sftpclient.NewWorker(session.files.openFiles, state.notifyFor(session))
-			state.configureSFTPWorker(session.files)
+			files.worker = sftpclient.NewWorker(files.openFiles, state.notifyFor(session))
+			files.adoptSFTPFilenameEncoding(session.host.Encoding)
+			state.configureSFTPWorker(files)
+			// The folders the panel listed while it was away are still on
+			// screen; read the shown one again in the background so the rows
+			// catch up without taking the listing off screen.
+			if !files.local && files.path != "" {
+				state.refreshSFTPDirectory(files, files.path)
+			}
 		}
 		return
 	}
@@ -369,13 +395,15 @@ func (state *State) openSFTP(session *Session) {
 	view := &sftpView{busy: true, operation: sftpclient.OperationList}
 	view.adoptHistory(saved)
 	view.startListingStatus(state.messages.SFTPLoading)
-	view.sftpFolder.showHidden = true
+	view.sftpFolder.showHidden = state.sftpShowHidden
+	view.lfolder.showHidden = state.sftpLocalShowHidden
 	view.transferServer, view.transferAddress = session.Title, session.Address
 	view.transferHost = transferHostFor(session)
 	view.selected, view.lfolder.selected = -1, -1
 	view.transport = &filesTransport{conn: connection}
 	view.openFiles = func() (sftpclient.Remote, error) { return openRemoteFiles(view.transport.connection(), transfer) }
 	view.worker = sftpclient.NewWorker(view.openFiles, state.notifyFor(session))
+	view.adoptSFTPFilenameEncoding(session.host.Encoding)
 	state.configureSFTPWorker(view)
 	session.files = view
 	if session.term != nil {
@@ -445,6 +473,29 @@ func (state *State) closeSFTP(session *Session) {
 	session.files = nil
 }
 
+// acquireFiles is the opener a document window's worker uses: a lease on the
+// subsystem every document of this panel shares, opened on first use. The pool
+// is created against openFiles at the moment the first document opens, so it
+// follows the transport the panel is using then.
+func (view *sftpView) acquireFiles() func() (sftpclient.Remote, error) {
+	if view.shared == nil {
+		view.shared = sftpclient.NewShared(view.openFiles)
+	}
+	return view.shared.Acquire
+}
+
+// resetSharedFiles drops the subsystem the documents share. A caller that
+// replaces openFiles with one on another transport or privilege calls it so the
+// next document opens where the panel now reads, never on the connection it
+// left.
+func (view *sftpView) resetSharedFiles() {
+	shared := view.shared
+	view.shared = nil
+	if shared != nil {
+		_ = shared.Close()
+	}
+}
+
 // filesPanelShown reports whether the file panel is open in the active
 // workspace.
 func (state *State) filesPanelShown() bool {
@@ -494,6 +545,7 @@ func (state *State) cancelSFTPOperation(view *sftpView) {
 	if view.extracting && view.cancelExtract != nil {
 		view.cancelExtract()
 	} else {
+		clear(view.prefetching)
 		view.worker.Cancel()
 	}
 	view.status = state.messages.SFTPCanceling
@@ -512,16 +564,14 @@ func (state *State) clickSFTP(id gfx.ID) {
 		state.showFilesPanel(session)
 		return
 	}
-	if id == hitSFTPDetach {
+	// The rail and the panel's title row both open the manager; only the control
+	// they paint differs.
+	if id == hitSFTPDetach || id == hitSFTPDetachPanel {
 		state.openSFTPWindow(session)
 		return
 	}
 	if id == hitSFTPClose || id == hitSFTPDrawerClose {
 		state.hideFilesPanel(session)
-		return
-	}
-	if id == hitSFTPPanelSide {
-		state.toggleSFTPPanelSide()
 		return
 	}
 	view := session.files
@@ -540,10 +590,20 @@ func (state *State) clickSFTP(id gfx.ID) {
 		sftpPlaceBrowser{owner: state, session: session, view: view}.clickDirectoryPlace(id)
 		return
 	}
+	if id == hitSFTPCopyName {
+		if err := state.copySFTPNames(view.active()); err != nil {
+			state.showActionError(state.messages.SFTPWindow.Title, err.Error())
+		}
+		return
+	}
 	if id == hitSFTPCopyPath {
 		if err := state.copySFTPPaths(view.active(), view.local); err != nil {
 			state.showActionError(state.messages.SFTPWindow.Title, err.Error())
 		}
+		return
+	}
+	if id == hitSFTPCopyCurrentPath {
+		state.copySFTPCurrentPath(view)
 		return
 	}
 	if id == hitSFTPCopyFiles {
@@ -552,13 +612,17 @@ func (state *State) clickSFTP(id gfx.ID) {
 		}
 		return
 	}
+	if id == hitSFTPCutFiles {
+		state.cutSFTPSelection(view)
+		return
+	}
 	if id == hitSFTPPasteFiles {
 		state.pasteSFTPClipboard(view)
 		return
 	}
 	if id == hitSFTPProperties {
-		if state.openSFTPProperties(view.active(), view.local) && canCalculateSFTPFolderSize(view) {
-			state.calculateSFTPFolderSize(view, &state.fileProperties)
+		if folder := view.active(); state.openSFTPProperties(folder, view.local) {
+			state.calculateSFTPPropertiesSize(view, folder, &state.fileProperties)
 		}
 		return
 	}
@@ -631,7 +695,7 @@ func (state *State) clickSFTP(id gfx.ID) {
 			state.navigateSFTPDirectory(view, view.crumbs[index].path)
 		}
 	case id.Scope() == hitSFTPEntryList && view.searching():
-		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), 1)
+		state.pressSFTPSearchResult(view, &view.sftpFolder, view.first+item(id), false)
 	case id.Scope() == hitSFTPEntryList && !view.busy:
 		index := view.first + item(id)
 		if index < len(view.rows) {
@@ -683,7 +747,7 @@ func (state *State) sftpEditor(hit gfx.ID) *text.Editor {
 	if hit == hitSFTPDialogField2 && (session.files.dialog == sftpDialogSymlink || session.files.dialog == sftpDialogChown) {
 		return &session.files.dialogEditor2
 	}
-	if hit != hitSFTPDialogField || session.files.dialog == sftpDialogNone || session.files.dialog == sftpDialogDelete || session.files.dialog == sftpDialogDeleteForce || session.files.dialog == sftpDialogDiscardEdit || session.files.dialog == sftpDialogReloadEdit || session.files.dialog == sftpDialogRemoteChanged || session.files.dialog == sftpDialogBrowseCreateDirectory {
+	if hit != hitSFTPDialogField || session.files.dialog == sftpDialogNone || session.files.dialog == sftpDialogDelete || session.files.dialog == sftpDialogDeleteForce || session.files.dialog == sftpDialogDiscardEdit || session.files.dialog == sftpDialogReloadEdit || session.files.dialog == sftpDialogRemoteChanged || session.files.dialog == sftpDialogBrowseCreateDirectory || (session.files.dialog == sftpDialogExtract && session.files.extractIntoCurrent) {
 		return nil
 	}
 	return &session.files.dialogEditor
@@ -946,7 +1010,7 @@ func (state *State) openSelectedSFTP(view *sftpView) {
 	if view.worker.OpenText(remotePath) {
 		view.busy = true
 		view.operation = sftpclient.OperationOpenText
-		view.status = fmt.Sprintf(state.messages.SFTPEditOpeningFmt, entry.Name)
+		view.status = fmt.Sprintf(state.messages.SFTPEditOpeningFmt, view.displayFilename(entry.Name))
 		view.errorText = ""
 	} else {
 		view.errorText = state.messages.SFTPUnavailable
@@ -1031,14 +1095,7 @@ func (view *sftpView) remember(remotePath string, entries []sftpclient.Entry) {
 	if len(entries) > maxSFTPListingEntries {
 		return
 	}
-	// A newer reading of a path replaces the older one, including its bytes.
-	for index := range view.listings {
-		if view.listings[index].path == remotePath {
-			view.listingBytes -= view.listings[index].bytes
-			view.listings = slices.Delete(view.listings, index, index+1)
-			break
-		}
-	}
+	view.forgetListing(remotePath)
 	size := sftpListingSize(entries)
 	limit := view.listingLimitBytes
 	if limit <= 0 {
@@ -1053,6 +1110,16 @@ func (view *sftpView) remember(remotePath string, entries []sftpclient.Entry) {
 	}
 	view.listings = append(view.listings, sftpListing{path: remotePath, entries: entries, bytes: size})
 	view.listingBytes += size
+}
+
+func (view *sftpView) forgetListing(remotePath string) {
+	for index := range view.listings {
+		if view.listings[index].path == remotePath {
+			view.listingBytes -= view.listings[index].bytes
+			view.listings = slices.Delete(view.listings, index, index+1)
+			return
+		}
+	}
 }
 
 // sftpListingSize estimates what a listing costs, so the cache can be bounded
@@ -1186,7 +1253,7 @@ func (state *State) showSFTPListingNavigation(view *sftpView, remotePath string,
 	if nav.id != 0 && nav.id != view.navigation.id {
 		return
 	}
-	state.applySFTPListingNavigation(view, remotePath, prepareSFTPRows(view.allRows, entries), nav, listID)
+	state.applySFTPListingNavigation(view, remotePath, prepareRemoteSFTPRows(view.allRows, entries, view.filenameEncoding), nav, listID)
 }
 
 // applySFTPListing puts prepared rows on screen. It is separate from the row
@@ -1204,7 +1271,11 @@ func (state *State) applySFTPListingNavigation(view *sftpView, remotePath string
 		return
 	}
 	changed := !sameDirectoryTreePath(false, view.path, remotePath)
+	defer state.settleReveal(view)
 	place, restore := view.sftpFolder.acceptNavigation(remotePath, nav)
+	if changed {
+		view.sftpFolder.leaveFilter()
+	}
 	view.acceptedListID = listID
 	view.preparingID = 0
 	view.remoteSeq++ // a shown listing invalidates an older one still being prepared
@@ -1219,6 +1290,9 @@ func (state *State) applySFTPListingNavigation(view *sftpView, remotePath string
 	view.allRows = rows
 	state.loadTypeIcons(view, rows)
 	view.crumbs = prepareSFTPCrumbs(view.crumbs, remotePath)
+	for index := range view.crumbs {
+		view.crumbs[index].label = view.displayFilename(view.crumbs[index].label)
+	}
 	if view.detached != nil {
 		entries := make([]sftpclient.Entry, len(rows))
 		for index := range rows {
@@ -1257,8 +1331,15 @@ func (state *State) finishSFTPPrefetch(view *sftpView, result sftpclient.Result)
 	if result.ListID != 0 && view.prefetching[result.Path] != result.ListID {
 		return
 	}
-	delete(view.prefetching, result.Path)
 	waited := view.waiting != "" && view.waiting == result.Path && (result.ListID == 0 || result.ListID == view.waitingID)
+	if result.Err == nil && result.LinksPending && !result.FollowUp && !waited {
+		// Wait for the resolved follow-up before touching the cache, file list,
+		// or directory tree. Applying an unresolved background listing drops
+		// directory symlinks (such as /bin, /lib, /sbin) and then re-inserts
+		// them milliseconds later.
+		return
+	}
+	delete(view.prefetching, result.Path)
 	nav := view.waitingNavigation
 	if waited {
 		view.waiting = ""
@@ -1266,6 +1347,13 @@ func (state *State) finishSFTPPrefetch(view *sftpView, result sftpclient.Result)
 		view.busy = false
 	}
 	if result.Err != nil {
+		if !errors.Is(result.Err, sftpclient.ErrCanceled) {
+			view.forgetListing(result.Path)
+			if !waited && view.path == result.Path && !view.busy {
+				state.updateSFTPRows(view, nil)
+				view.errorText = state.formatSFTPError(result.Err)
+			}
+		}
 		if waited {
 			view.navigation = sftpNavigation{}
 			view.terminalPath, view.terminalLocate = "", false
@@ -1277,17 +1365,24 @@ func (state *State) finishSFTPPrefetch(view *sftpView, result sftpclient.Result)
 		}
 		return
 	}
-	view.remember(result.Path, result.Entries)
-	if view.detached != nil {
-		view.detached.observeDirectoryTreeListing(false, result.Path, result.Entries)
+	entries := result.Entries
+	if result.LinksPending {
+		entries = seedKnownSFTPLinks(view, result.Path, entries)
 	}
+	view.remember(result.Path, entries)
 	switch {
 	case waited:
-		state.showSFTPListingNavigation(view, result.Path, result.Entries, nav, result.ListID)
+		state.showSFTPListingNavigation(view, result.Path, entries, nav, result.ListID)
 	case view.path == result.Path && !view.busy:
 		view.acceptedListID = result.ListID
-		if !sameSFTPListing(view.allRows, result.Entries) {
-			state.updateSFTPRows(view, result.Entries)
+		if !sameResolvedSFTPListing(view.allRows, entries) {
+			state.updateSFTPRows(view, entries)
+		} else if view.detached != nil {
+			view.detached.observeDirectoryTreeListing(false, result.Path, entries)
+		}
+	default:
+		if view.detached != nil {
+			view.detached.observeDirectoryTreeListing(false, result.Path, entries)
 		}
 	}
 }
@@ -1309,7 +1404,7 @@ func (state *State) updateSFTPRows(view *sftpView, entries []sftpclient.Entry) {
 			selected[view.rows[index].entry.Name] = struct{}{}
 		}
 	}
-	view.allRows = prepareSFTPRows(view.allRows, entries)
+	view.allRows = prepareRemoteSFTPRows(view.allRows, entries, view.filenameEncoding)
 	state.loadTypeIcons(view, view.allRows)
 	if view.detached != nil {
 		view.detached.observeDirectoryTreeListing(false, view.path, entries)
@@ -1360,6 +1455,115 @@ func sameSFTPEntry(left, right sftpclient.Entry) bool {
 	return left.Name == right.Name && left.Size == right.Size && left.Mode == right.Mode && left.ModTime.Equal(right.ModTime)
 }
 
+func sameResolvedSFTPListing(rows []sftpRow, entries []sftpclient.Entry) bool {
+	if len(rows) != len(entries) {
+		return false
+	}
+	for index := range rows {
+		if !sameResolvedSFTPEntry(rows[index].entry, entries[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameResolvedSFTPEntry(left, right sftpclient.Entry) bool {
+	return sameSFTPEntry(left, right) &&
+		left.HasOwner == right.HasOwner &&
+		left.UID == right.UID &&
+		left.GID == right.GID &&
+		left.Owner == right.Owner &&
+		left.Group == right.Group &&
+		left.LinkTarget == right.LinkTarget &&
+		left.LinkDir == right.LinkDir &&
+		left.LinkBroken == right.LinkBroken
+}
+
+// seedKnownSFTPLinks carries forward previously resolved symlink metadata onto
+// a fresh listing whose links are still resolving in the background. Known
+// folder links (such as /bin, /lib, /sbin on Linux root) keep their resolved
+// position and directory tree nodes while the follow-up confirms their targets.
+func seedKnownSFTPLinks(view *sftpView, directory string, entries []sftpclient.Entry) []sftpclient.Entry {
+	if view == nil || len(entries) == 0 {
+		return entries
+	}
+	var known map[string]sftpclient.Entry
+	collect := func(entry sftpclient.Entry) {
+		if !entry.IsLink() || (entry.LinkTarget == "" && !entry.LinkDir && !entry.LinkBroken) {
+			return
+		}
+		if known == nil {
+			known = make(map[string]sftpclient.Entry)
+		}
+		known[entry.Name] = entry
+	}
+	if cached, ok := view.listing(directory); ok {
+		for _, entry := range cached {
+			collect(entry)
+		}
+	}
+	if sameDirectoryTreePath(false, view.path, directory) {
+		for index := range view.allRows {
+			collect(view.allRows[index].entry)
+		}
+	}
+	var treeDirs map[string]struct{}
+	if view.detached != nil && view.detached.directoryTree[1].enabled {
+		if node := directoryTreeResolveNode(&view.detached.directoryTree[1], false, directory); node != nil && len(node.children) > 0 {
+			treeDirs = make(map[string]struct{}, len(node.children))
+			for _, child := range node.children {
+				treeDirs[child.name] = struct{}{}
+			}
+		}
+	}
+	if len(known) == 0 && len(treeDirs) == 0 {
+		return entries
+	}
+	var seeded []sftpclient.Entry
+	dirChanged := false
+	for index, entry := range entries {
+		if !entry.IsLink() || entry.LinkTarget != "" || entry.LinkDir || entry.LinkBroken {
+			continue
+		}
+		if prev, ok := known[entry.Name]; ok {
+			if prev.Mode == entry.Mode && prev.ModTime.Equal(entry.ModTime) {
+				if seeded == nil {
+					seeded = slices.Clone(entries)
+				}
+				seeded[index].LinkTarget = prev.LinkTarget
+				seeded[index].LinkDir = prev.LinkDir
+				seeded[index].LinkBroken = prev.LinkBroken
+				if prev.LinkDir {
+					dirChanged = true
+				}
+			}
+			continue
+		}
+		if _, ok := treeDirs[entry.Name]; ok {
+			if seeded == nil {
+				seeded = slices.Clone(entries)
+			}
+			seeded[index].LinkDir = true
+			dirChanged = true
+		}
+	}
+	if seeded == nil {
+		return entries
+	}
+	if dirChanged {
+		slices.SortFunc(seeded, func(left, right sftpclient.Entry) int {
+			if left.IsDir() != right.IsDir() {
+				if left.IsDir() {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(left.Name, right.Name)
+		})
+	}
+	return seeded
+}
+
 func (state *State) listSFTP(view *sftpView, remotePath string) {
 	nav := state.beginSFTPNavigation(view, false, remotePath, sftpNavigationPassive, 0)
 	state.queueSFTPListing(view, remotePath, nav)
@@ -1383,22 +1587,13 @@ func (state *State) downloadSFTP(view *sftpView) {
 		return
 	}
 	configuredDirectory := state.sftpDownloadDirectory
-	if directory, ok := state.ensureSFTPDownloadDirectory(view); ok {
-		requests := make([]sftpDownloadRequest, 0, len(selected))
-		for index := range selected {
-			requests = append(requests, sftpDownloadRequest{
-				view: view, remoteDir: view.path, entry: selected[index].entry,
-				localPath: filepath.Join(directory, safeLocalName(selected[index].entry.Name)),
-			})
-		}
-		state.queueSFTPDownloads(view, requests)
-		return
-	}
-	if len(selected) == 1 && !selected[0].entry.IsDir() {
+	directory, configured := state.ensureSFTPDownloadDirectory(view)
+	if !configured && len(selected) == 1 && !selected[0].entry.IsDir() {
 		entry := selected[0].entry
-		extension := strings.TrimPrefix(path.Ext(entry.Name), ".")
+		name := selected[0].filenameLabel()
+		extension := strings.TrimPrefix(path.Ext(name), ".")
 		localPath, err := state.options.SaveFile(app.SaveFileOptions{
-			Title: state.messages.SFTPSaveTitle, SuggestedName: entry.Name, DefaultExtension: extension,
+			Title: state.messages.SFTPSaveTitle, SuggestedName: name, DefaultExtension: extension,
 		})
 		if state.handleSFTPPickerError(view, err, state.messages.SFTPSaveCanceled) {
 			return
@@ -1409,21 +1604,52 @@ func (state *State) downloadSFTP(view *sftpView) {
 		state.queueSFTPDownload(view, entry, localPath)
 		return
 	}
-	localDirectory, err := state.options.OpenDirectory(app.OpenDirectoryOptions{Title: state.messages.SFTPDownloadDirectoryTitle})
-	if state.handleSFTPPickerError(view, err, state.messages.SFTPSaveCanceled) {
-		return
+	if !configured {
+		var err error
+		directory, err = state.options.OpenDirectory(app.OpenDirectoryOptions{Title: state.messages.SFTPDownloadDirectoryTitle})
+		if state.handleSFTPPickerError(view, err, state.messages.SFTPSaveCanceled) {
+			return
+		}
+		if configuredDirectory != "" {
+			state.rememberSFTPDownloadDirectory(directory)
+		}
 	}
-	if configuredDirectory != "" {
-		state.rememberSFTPDownloadDirectory(localDirectory)
+	if state.sftpDownloadByHostDate {
+		var err error
+		directory, err = state.datedSFTPDownloadDirectory(view, directory)
+		if err != nil {
+			view.errorText = fmt.Sprintf(state.messages.Tools.FilesDownloadOrganizeFailedFmt, directory, err)
+			return
+		}
 	}
 	requests := make([]sftpDownloadRequest, 0, len(selected))
 	for index := range selected {
 		requests = append(requests, sftpDownloadRequest{
 			view: view, remoteDir: view.path, entry: selected[index].entry,
-			localPath: filepath.Join(localDirectory, safeLocalName(selected[index].entry.Name)),
+			localPath: filepath.Join(directory, safeLocalName(selected[index].filenameLabel())),
 		})
 	}
 	state.queueSFTPDownloads(view, requests)
+}
+
+// datedSFTPDownloadDirectory uses the server this browser is connected to. A
+// saved host may already have been edited for its next connection.
+func (state *State) datedSFTPDownloadDirectory(view *sftpView, directory string) (string, error) {
+	session, _ := state.sftpSession(view)
+	if view.dedicated != nil && view.dedicated.ready {
+		session = &view.dedicated.session
+	}
+	if session == nil || session.endpoint.Host == "" {
+		return directory, errors.New(state.messages.SFTPUnavailable)
+	}
+	relative := filepath.Join(sftpclient.SafeLocalComponent(session.endpoint.Host), state.wallNow().Local().Format(time.DateOnly))
+	target := filepath.Join(directory, relative)
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return target, err
+	}
+	defer root.Close()
+	return target, root.MkdirAll(relative, 0o755)
 }
 
 func (state *State) ensureSFTPDownloadDirectory(view *sftpView) (string, bool) {
@@ -1531,7 +1757,7 @@ func (state *State) startSFTPDownloads(view *sftpView, requests []sftpDownloadRe
 	}
 	if queued > 0 {
 		if len(requests) == 1 {
-			view.status = fmt.Sprintf(state.messages.SFTPQueuedFmt, requests[0].entry.Name)
+			view.status = fmt.Sprintf(state.messages.SFTPQueuedFmt, requests[0].view.displayFilename(requests[0].entry.Name))
 		} else {
 			view.status = fmt.Sprintf(state.messages.SFTPQueuedFmt, fmt.Sprintf("%d → %s", queued, filepath.Dir(requests[0].localPath)))
 		}
@@ -1587,17 +1813,14 @@ func numberedDownloadPath(target string, directory bool, taken map[string]bool) 
 		return target
 	}
 	directoryPath, name := filepath.Split(target)
-	extension := ""
-	stem := name
-	if !directory {
-		extension = filepath.Ext(name)
-		stem = strings.TrimSuffix(name, extension)
-		if stem == "" {
-			stem, extension = name, ""
-		}
-	}
 	for attempt := 1; attempt <= 1000; attempt++ {
-		candidate := filepath.Join(directoryPath, fmt.Sprintf("%s (%d)%s", stem, attempt, extension))
+		var copyName string
+		if directory {
+			copyName = fmt.Sprintf("%s (%d)", name, attempt)
+		} else {
+			copyName = sftpclient.NumberedCopyName(name, attempt)
+		}
+		candidate := filepath.Join(directoryPath, copyName)
 		if free(candidate) {
 			taken[strings.ToLower(filepath.Clean(candidate))] = true
 			return candidate
@@ -1609,6 +1832,15 @@ func numberedDownloadPath(target string, directory bool, taken map[string]bool) 
 
 func (state *State) uploadSFTP(view *sftpView) {
 	localPaths, err := state.options.OpenFiles(app.OpenFileOptions{Title: state.messages.SFTPUploadTitle, AllowMultiple: true})
+	state.queuePickedSFTPUploads(view, localPaths, err, false)
+}
+
+func (state *State) uploadSFTPDirectory(view *sftpView) {
+	localPaths, err := state.options.OpenDirectories(app.OpenDirectoryOptions{Title: state.messages.SFTPUploadDirectoryTitle})
+	state.queuePickedSFTPUploads(view, localPaths, err, true)
+}
+
+func (state *State) queuePickedSFTPUploads(view *sftpView, localPaths []string, err error, recursive bool) {
 	if state.handleSFTPPickerError(view, err, state.messages.SFTPUploadCanceled) {
 		return
 	}
@@ -1616,35 +1848,36 @@ func (state *State) uploadSFTP(view *sftpView) {
 		view.status = state.messages.SFTPUploadCanceled
 		return
 	}
+	var firstError string
 	for _, localPath := range localPaths {
-		state.queueSFTPUpload(view, localPath, false)
+		if id := state.queueSFTPUpload(view, localPath, recursive); id == 0 && firstError == "" {
+			firstError = view.errorText
+		}
 	}
+	view.errorText = firstError
 }
 
-func (state *State) uploadSFTPDirectory(view *sftpView) {
-	localPath, err := state.options.OpenDirectory(app.OpenDirectoryOptions{Title: state.messages.SFTPUploadDirectoryTitle})
-	if state.handleSFTPPickerError(view, err, state.messages.SFTPUploadCanceled) {
-		return
-	}
-	state.queueSFTPUpload(view, localPath, true)
-}
-
-func (state *State) queueSFTPUpload(view *sftpView, localPath string, recursive bool) {
-	state.queueSFTPUploadTo(view, localPath, recursive, view.path)
+func (state *State) queueSFTPUpload(view *sftpView, localPath string, recursive bool) uint64 {
+	return state.queueSFTPUploadTo(view, localPath, recursive, view.path)
 }
 
 // queueSFTPUploadTo uploads localPath into the server's folder remoteDir.
 // queueSFTPUploadTo queues one upload and returns the id of its transfer, or
 // zero when the worker would not take it.
 func (state *State) queueSFTPUploadTo(view *sftpView, localPath string, recursive bool, remoteDir string) uint64 {
-	name := filepath.Base(filepath.Clean(localPath))
+	base := filepath.Base(filepath.Clean(localPath))
+	name, err := view.remoteFilename(base)
+	if err != nil {
+		view.errorText = state.sftpNameEncodingError(view, base)
+		return 0
+	}
 	remotePath := path.Join(remoteDir, name)
 	id, queued := view.worker.QueueUpload(localPath, remotePath, recursive, sftpclient.ExistingFail)
 	if !queued {
 		view.errorText = state.messages.SFTPUnavailable
 		return 0
 	}
-	view.status = fmt.Sprintf(state.messages.SFTPQueuedFmt, name)
+	view.status = fmt.Sprintf(state.messages.SFTPQueuedFmt, base)
 	view.errorText = ""
 	state.transfers.host = nil
 	state.openTransferCenterForQueued()
@@ -1866,6 +2099,7 @@ func (state *State) openSFTPDialog(view *sftpView, dialog sftpDialogKind) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogEntries = nil
 	view.chmodRecursive = false
+	view.extractIntoCurrent = false
 	view.dialogError = ""
 	view.deleteMethod = sftpDeleteNormal
 	if dialog != sftpDialogCreateDirectory && dialog != sftpDialogCreateFile {
@@ -1886,7 +2120,7 @@ func (state *State) openSFTPDialog(view *sftpView, dialog sftpDialogKind) {
 	}
 	switch dialog {
 	case sftpDialogMove:
-		view.dialogEditor.Insert(view.path)
+		view.dialogEditor.Insert(view.displayFilename(view.path))
 	case sftpDialogChmod:
 		view.dialogEditor.Restrict(func(value rune) bool { return value >= '0' && value <= '7' }, 3)
 		// A single mode is safe to prefill. With mixed modes the field stays
@@ -1936,6 +2170,7 @@ func (state *State) closeSFTPDialog(view *sftpView) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogEntries = nil
 	view.chmodRecursive = false
+	view.extractIntoCurrent = false
 	view.deleteMethod = sftpDeleteNormal
 	view.downloadPending = nil
 	view.downloadConflictName = ""
@@ -2001,7 +2236,7 @@ func (state *State) startSFTPDelete(view *sftpView, force bool) {
 	}
 	state.closeSFTPDialog(view)
 	view.busy = true
-	view.status = fmt.Sprintf(state.messages.SFTPDeletingFmt, entry.Name)
+	view.status = fmt.Sprintf(state.messages.SFTPDeletingFmt, view.displayFilename(entry.Name))
 	view.errorText = ""
 }
 
@@ -2045,7 +2280,7 @@ func (state *State) queueNextSFTPDelete(view *sftpView) bool {
 		if view.deleteTotal > 1 {
 			view.status = fmt.Sprintf(state.messages.SFTPDeletingCountFmt, view.deleteDone+1, view.deleteTotal)
 		} else {
-			view.status = fmt.Sprintf(state.messages.SFTPDeletingFmt, entry.Name)
+			view.status = fmt.Sprintf(state.messages.SFTPDeletingFmt, view.displayFilename(entry.Name))
 		}
 	}
 	return queued
@@ -2211,6 +2446,11 @@ func (state *State) dropSFTPDeletedRows(view *sftpView, folder *sftpFolder, name
 }
 
 func (state *State) clickSFTPDialog(view *sftpView, id gfx.ID) {
+	if view.dialog == sftpDialogExtract && id == hitSFTPExtractDirect {
+		view.extractIntoCurrent = !view.extractIntoCurrent
+		view.dialogError = ""
+		return
+	}
 	if view.dialog == sftpDialogChown {
 		if state.clickSFTPOwnership(view, id) {
 			return
@@ -2602,10 +2842,15 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 			view.dialogError = state.messages.SFTPErrRenameInvalid
 			return
 		}
-		remotePath := sftpRemotePath(view.path, value)
+		name, err := view.remoteFilename(value)
+		if err != nil {
+			view.dialogError = state.sftpNameEncodingError(view, value)
+			return
+		}
+		remotePath := sftpRemotePath(view.path, name)
 		queued = view.worker.CreateFile(remotePath)
 		operation = sftpclient.OperationCreateFile
-		status = fmt.Sprintf(state.messages.SFTPCreatingFileFmt, remotePath)
+		status = fmt.Sprintf(state.messages.SFTPCreatingFileFmt, view.displayFilename(remotePath))
 	case sftpDialogCreateDirectory:
 		if view.local {
 			state.submitLocalDirectory(view, value)
@@ -2619,10 +2864,15 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 			view.dialogError = state.messages.SFTPErrRenameInvalid
 			return
 		}
-		remotePath := sftpRemotePath(view.path, value)
+		name, err := view.remoteFilename(value)
+		if err != nil {
+			view.dialogError = state.sftpNameEncodingError(view, value)
+			return
+		}
+		remotePath := sftpRemotePath(view.path, name)
 		queued = view.worker.CreateDirectory(remotePath)
 		operation = sftpclient.OperationCreateDirectory
-		status = fmt.Sprintf(state.messages.SFTPCreatingDirectoryFmt, remotePath)
+		status = fmt.Sprintf(state.messages.SFTPCreatingDirectoryFmt, view.displayFilename(remotePath))
 	case sftpDialogMove:
 		if value == "" {
 			view.dialogError = state.messages.SFTPErrMoveRequired
@@ -2632,7 +2882,12 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 			view.dialogError = state.messages.SFTPErrMoveInvalid
 			return
 		}
-		folder := sftpRemotePath(view.path, value)
+		typed, err := view.remotePathFromInput(value)
+		if err != nil {
+			view.dialogError = state.sftpNameEncodingError(view, value)
+			return
+		}
+		folder := sftpRemotePath(view.path, typed)
 		if path.Clean(folder) == path.Clean(view.path) {
 			view.dialogError = state.messages.SFTPErrMoveSame
 			return
@@ -2656,7 +2911,7 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 		destination := path.Join(folder, view.dialogEntry.Name)
 		queued = view.worker.Rename(source, destination)
 		operation = sftpclient.OperationRename
-		status = fmt.Sprintf(state.messages.SFTPMovingFmt, view.dialogEntry.Name)
+		status = fmt.Sprintf(state.messages.SFTPMovingFmt, view.displayFilename(view.dialogEntry.Name))
 		view.moveAfterRename = queued
 	case sftpDialogDelete:
 		if view.deleteMethod == sftpDeleteForce {
@@ -2682,11 +2937,17 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 			view.dialogError = state.messages.SFTPUnavailable
 			return
 		}
+		recursive := view.chmodRecursive && sftpChmodRecursiveAvailable(view)
+		if view.local {
+			// This computer's entries take the mode from os.Chmod; the dialog
+			// and its recursive option are the server's dialog unchanged.
+			state.submitLocalChmod(view, uint32(mode), entries, recursive)
+			return
+		}
 		sources := make([]string, 0, len(entries))
 		for _, entry := range entries {
 			sources = append(sources, path.Join(view.path, entry.Name))
 		}
-		recursive := view.chmodRecursive && sftpChmodRecursiveAvailable(view)
 		if len(sources) > 1 || recursive {
 			queued = view.worker.ChmodSelection(sources, os.FileMode(mode), recursive)
 			operation = sftpclient.OperationChmodSelection
@@ -2694,7 +2955,7 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 		} else {
 			queued = view.worker.Chmod(sources[0], os.FileMode(mode))
 			operation = sftpclient.OperationChmod
-			status = fmt.Sprintf(state.messages.SFTPChangingPermissionsFmt, view.dialogEntry.Name)
+			status = fmt.Sprintf(state.messages.SFTPChangingPermissionsFmt, view.displayFilename(view.dialogEntry.Name))
 		}
 	case sftpDialogChown:
 		owner := value
@@ -2710,7 +2971,7 @@ func (state *State) submitSFTPDialog(view *sftpView) {
 		remotePath := path.Join(view.path, view.dialogEntry.Name)
 		queued = view.worker.Chown(remotePath, owner, group)
 		operation = sftpclient.OperationChown
-		status = fmt.Sprintf(state.messages.SFTPChangingOwnershipFmt, view.dialogEntry.Name)
+		status = fmt.Sprintf(state.messages.SFTPChangingOwnershipFmt, view.displayFilename(view.dialogEntry.Name))
 	}
 	if !queued {
 		view.dialogError = state.messages.SFTPUnavailable
@@ -2785,9 +3046,16 @@ func (state *State) pumpSFTP(session *Session) {
 			}
 			if result.Operation == sftpclient.OperationList && result.Err == nil {
 				view.approximate = result.Approximate
+				view.adoptSFTPFilenameEncoding(session.host.Encoding)
 			}
 			if result.Operation == sftpclient.OperationList && result.Background && view.detached != nil && view.detached.acceptDirectoryTreeResult(result) {
 				continue
+			}
+			if result.Background && result.FollowUp {
+				if id, pending := view.prefetching[result.Path]; pending && (result.ListID == 0 || id == result.ListID) {
+					state.finishSFTPPrefetch(view, result)
+					continue
+				}
 			}
 			if result.FollowUp {
 				if result.ListID != 0 {
@@ -2802,7 +3070,9 @@ func (state *State) pumpSFTP(session *Session) {
 				// listing already in flight supersedes this one.
 				view.remember(result.Path, result.Entries)
 				if view.path == result.Path && !view.busy {
-					state.updateSFTPRows(view, result.Entries)
+					if !sameResolvedSFTPListing(view.allRows, result.Entries) {
+						state.updateSFTPRows(view, result.Entries)
+					}
 				} else if view.preparingPath == result.Path && (result.ListID == 0 || result.ListID == view.preparingID) {
 					// The first rows are still being prepared; the follow-up has the
 					// targets and must win over the initial entries.
@@ -2911,6 +3181,7 @@ func (state *State) pumpSFTP(session *Session) {
 					state.fileOpenNotice(view.detached, state.messages.SFTPRename, state.formatSFTPError(result.Err), components.ToastError)
 				}
 				view.moveAfterRename = false
+				view.keepRenameSelection = false
 			}
 			if result.Operation == sftpclient.OperationList && result.ListID == 0 && view.abandonedPath != "" && result.Path == view.abandonedPath {
 				// The user canceled this navigation: keep the listing they are
@@ -2973,23 +3244,28 @@ func (state *State) pumpSFTP(session *Session) {
 			switch result.Operation {
 			case sftpclient.OperationList:
 				nav := view.navigation
-				view.remember(result.Path, result.Entries)
+				entries := result.Entries
+				if result.LinksPending {
+					entries = seedKnownSFTPLinks(view, result.Path, entries)
+				}
+				view.remember(result.Path, entries)
 				view.remoteSeq++
 				view.preparingPath, view.followUpPath, view.followUpEntries = "", "", nil
-				if len(result.Entries) > sftpPrepInlineEntries {
+				if len(entries) > sftpPrepInlineEntries {
 					view.busy = true // navigation completes only when its prepared rows are published
-					seq, entries := view.remoteSeq, result.Entries
+					seq := view.remoteSeq
 					view.preparingPath = result.Path
 					view.preparingID = result.ListID
 					view.startListingStatus(state.messages.SFTPLoading)
+					encoding := view.filenameEncoding
 					go func() {
-						rows := prepareSFTPRows(nil, entries)
+						rows := prepareRemoteSFTPRows(nil, entries, encoding)
 						state.aiPost(func(*State) {
 							if seq != view.remoteSeq {
 								return
 							}
 							if view.followUpPath == result.Path && view.followUpEntries != nil {
-								rows = prepareSFTPRows(nil, view.followUpEntries)
+								rows = prepareRemoteSFTPRows(nil, view.followUpEntries, encoding)
 							}
 							view.preparingPath, view.followUpPath, view.followUpEntries = "", "", nil
 							state.applySFTPListingNavigation(view, result.Path, rows, nav, result.ListID)
@@ -2997,7 +3273,7 @@ func (state *State) pumpSFTP(session *Session) {
 					}()
 					continue
 				}
-				state.showSFTPListingNavigation(view, result.Path, result.Entries, nav, result.ListID)
+				state.showSFTPListingNavigation(view, result.Path, entries, nav, result.ListID)
 			case sftpclient.OperationDownload:
 				view.status = fmt.Sprintf(state.messages.SFTPDownloadedFmt, formatBytes(result.Bytes), result.LocalPath)
 			case sftpclient.OperationUpload:
@@ -3021,15 +3297,21 @@ func (state *State) pumpSFTP(session *Session) {
 				if wasMove {
 					view.refreshStatus = fmt.Sprintf(state.messages.SFTPMovedFmt, result.Path, result.Destination)
 				} else {
-					if path.Dir(result.Destination) == view.path {
+					if !view.keepRenameSelection && path.Dir(result.Destination) == view.path {
 						view.reveal = sftpReveal{dir: view.path, name: path.Base(result.Destination)}
 					}
 					state.fileOpenNotice(view.detached, state.messages.SFTPRename,
-						fmt.Sprintf(state.messages.SFTPRenamedFmt, path.Base(result.Path), path.Base(result.Destination)), components.ToastSuccess)
+						fmt.Sprintf(state.messages.SFTPRenamedFmt, view.displayFilename(path.Base(result.Path)), view.displayFilename(path.Base(result.Destination))), components.ToastSuccess)
 				}
 				view.moveAfterRename = false
 				view.moveTargetDir = ""
-				state.listSFTP(view, view.path)
+				if view.keepRenameSelection {
+					nav := state.beginSFTPNavigation(view, false, view.path, sftpNavigationRefresh, 0)
+					state.queueSFTPListing(view, view.path, nav)
+				} else {
+					state.listSFTP(view, view.path)
+				}
+				view.keepRenameSelection = false
 				if wasMove && view.detached != nil {
 					view.detached.refreshDirectoryTreeNode(false, view.path)
 					view.detached.refreshDirectoryTreeNode(false, targetDir)
@@ -3088,6 +3370,11 @@ func sftpTransfersActive(transfers []sftpclient.TransferSnapshot) bool {
 	return false
 }
 
+// sftpModifiedLayout is the modification time both file lists show. The
+// columns measure this same layout, so a wider interface font or text size
+// cannot cut the time off.
+const sftpModifiedLayout = "2006/01/02 15:04"
+
 func prepareSFTPRows(rows []sftpRow, entries []sftpclient.Entry) []sftpRow {
 	if cap(rows) < len(entries) {
 		rows = make([]sftpRow, len(entries))
@@ -3095,7 +3382,6 @@ func prepareSFTPRows(rows []sftpRow, entries []sftpclient.Entry) []sftpRow {
 		rows = rows[:len(entries)]
 	}
 	for index, entry := range entries {
-		kind := entry.Mode.String()
 		size := formatBytes(entry.Size)
 		if entry.IsDir() {
 			size = "—"
@@ -3103,10 +3389,33 @@ func prepareSFTPRows(rows []sftpRow, entries []sftpclient.Entry) []sftpRow {
 		icon, mono := sftpFileIcon(entry)
 		rows[index] = sftpRow{
 			entry: entry, icon: icon, mono: mono, hidden: strings.HasPrefix(entry.Name, "."),
-			cells: [5]string{"", entry.Name, size, entry.ModTime.Local().Format("2006/01/02 15:04"), kind},
+			cells: [1 + sftpColumnCount]string{
+				"", entry.Name, size, entry.ModTime.Local().Format(sftpModifiedLayout),
+				sftpOwnershipValue(entry.Owner, entry.UID, entry.HasOwner),
+				sftpOwnershipValue(entry.Group, entry.GID, entry.HasOwner), sftpPermissionText(entry.Mode),
+			},
 		}
 	}
 	return rows
+}
+
+// sftpPermissionText includes the special POSIX bits above the nine rwx bits.
+func sftpPermissionText(mode os.FileMode) string {
+	bits := uint32(mode.Perm())
+	if mode&os.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if mode&os.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if mode&os.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return fmt.Sprintf("%04o", bits)
+}
+
+func (row *sftpRow) columnText(key sftpColumnKey) string {
+	return row.cells[1+key]
 }
 
 func prepareSFTPCrumbs(crumbs []sftpCrumb, remotePath string) []sftpCrumb {
@@ -3157,7 +3466,11 @@ func (state *State) scrollSFTP(view *sftpView, event gfx.ScrollEvent) gfx.EventR
 		return gfx.EventResult{Handled: true}
 	}
 	if view.editPath != "" && pointInRect(event.X, event.Y, view.editRect) {
-		view.editLayout.ScrollBy(event.DeltaY)
+		step := event.DeltaY
+		if event.Pages != 0 {
+			step = event.StepYIn(1, view.editLayout.Content.Height)
+		}
+		view.editLayout.ScrollBy(step)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	folder := view.active()
@@ -3207,7 +3520,7 @@ func (state *State) sftpListActivateKey(event gfx.KeyEvent) (gfx.EventResult, bo
 		return gfx.EventResult{}, false
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, 2)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if index >= len(folder.rows) {
@@ -3299,7 +3612,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			state.closeSFTPDialog(view)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		case gfx.KeyEnter:
-			if event.Target == hitSFTPDialogField || event.Target == hitSFTPDialogField2 || event.Target == hitSFTPDialogSubmit {
+			if event.Target == hitSFTPDialogField || event.Target == hitSFTPDialogField2 || event.Target == hitSFTPDialogSubmit || (view.dialog == sftpDialogExtract && event.Target == hitSFTPExtractDirect && event.Modifiers == 0) {
 				if view.dialog == sftpDialogCompress || view.dialog == sftpDialogExtract {
 					if editor := state.sftpEditor(event.Target); editor != nil {
 						if _, composing := editor.Composition(); composing {
@@ -3355,7 +3668,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			index := folder.first + item(event.Target)
 			if folder.searching() {
 				// Enter on a result is a double click on it.
-				state.pressSFTPSearchResult(view, folder, index, 2)
+				state.pressSFTPSearchResult(view, folder, index, true)
 				return gfx.EventResult{Handled: true, Repaint: true}, true
 			}
 			if index < len(folder.rows) {
@@ -3389,7 +3702,9 @@ func (state *State) sftpPathPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 
 // sftpRowPointer opens the row that was double-clicked: a folder is entered, a
 // file is opened for editing. The first click of the pair has already selected
-// the row, so what opens is what was pointed at.
+// the row, so what opens is what was pointed at. The press after a double click
+// is a new single click, so a triple click enters the folder and then selects the
+// row that is now under the pointer.
 func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, bool) {
 	if event.Kind != gfx.PointerDown || event.Button == gfx.PointerButtonSecondary || event.ClickCount < 1 {
 		return gfx.EventResult{}, false
@@ -3411,7 +3726,7 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true}, true
 	}
 	var preSelect []int
-	if event.Button == gfx.PointerButtonPrimary && event.ClickCount == 1 && !folder.searching() &&
+	if event.Button == gfx.PointerButtonPrimary && !event.DoubleClick() && !folder.searching() &&
 		folder.rows[index].selected && event.Modifiers == 0 && selectedSFTPCount(view) > 1 {
 		for i := range folder.rows {
 			if folder.rows[i].selected {
@@ -3419,11 +3734,11 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 			}
 		}
 	}
-	if listRow && event.ClickCount == 1 {
+	if listRow && !event.DoubleClick() {
 		// The List's embedded canvas does not receive ClickInfo, so the panel
 		// keeps applying the click modifiers itself, as before the List.
 		if folder.searching() {
-			state.pressSFTPSearchResult(view, folder, index, 1)
+			state.pressSFTPSearchResult(view, folder, index, false)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 		folder.selectRow(index, event.Modifiers)
@@ -3440,10 +3755,10 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	if folder.searching() {
-		state.pressSFTPSearchResult(view, folder, index, event.ClickCount)
+		state.pressSFTPSearchResult(view, folder, index, true)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
-	if event.ClickCount == 1 {
+	if !event.DoubleClick() {
 		// A press, not yet half of a double click. Handling it here keeps the
 		// runtime from also sending a click that would toggle the row again.
 		folder.selectRow(index, event.Modifiers)
@@ -3482,8 +3797,6 @@ func (state *State) clickSFTPPanelHeaderAction(session *Session, view *sftpView,
 		state.clickSFTPFilter(view, hitSFTPFilterToggle)
 	case hitSFTPHeaderEditor:
 		state.openSFTPInEditor(view)
-	case hitSFTPHeaderHidden:
-		state.clickSFTPFilter(view, hitSFTPHiddenToggle)
 	case hitSFTPHeaderFollow:
 		state.toggleSFTPFollow(session)
 	case hitSFTPCalculateDirectorySize:

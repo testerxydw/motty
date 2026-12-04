@@ -1,0 +1,230 @@
+package workbench
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/ui"
+	"motty/internal/ai/llm"
+	"motty/internal/dbclient"
+)
+
+// AI-generated SQL is written to the query editor only; it never runs on its
+// own, so the normal write guard and confirmation still apply.
+
+type databaseAISQLDialog struct {
+	open        bool
+	prompt      text.Editor
+	promptField ui.Field
+	statement   string
+	running     bool
+	error       string
+	cancel      func()
+	lastPost    time.Time
+}
+
+func (w *databaseWindow) openAISQL() {
+	if w.profile.Kind != dbclient.MySQL || w.client == nil {
+		return
+	}
+	w.aiSQLSerial++
+	w.aiSQL = databaseAISQLDialog{open: true}
+	w.aiSQL.promptField.Bind(&w.aiSQL.prompt)
+	if _, _, err := w.owner.aiModel(); err != nil {
+		w.aiSQL.error = w.owner.messages.Database.AISQLUnavailable
+	}
+	w.invalidate()
+}
+
+func (w *databaseWindow) closeAISQL() {
+	if w.aiSQL.cancel != nil {
+		w.aiSQL.cancel()
+	}
+	w.aiSQLSerial++
+	w.aiSQL = databaseAISQLDialog{}
+	w.invalidate()
+}
+
+func (w *databaseWindow) aiSQLSystemPrompt() string {
+	var builder strings.Builder
+	builder.WriteString("You write exactly one MySQL statement for the connection described below.\n")
+	builder.WriteString("Reply with SQL only: no prose, no explanation, no code fences.\n")
+	if w.browseDatabase != "" {
+		builder.WriteString("Database: " + w.browseDatabase + "\n")
+	}
+	if w.browseTable != "" {
+		builder.WriteString("Table: " + w.browseTable + "\n")
+	}
+	if len(w.resultColumns) > 0 {
+		builder.WriteString("Columns: " + strings.Join(w.resultColumns, ", ") + "\n")
+	}
+	return builder.String()
+}
+
+func (w *databaseWindow) generateAISQL() {
+	dialog := &w.aiSQL
+	m := w.owner.messages.Database
+	if !dialog.open || dialog.running {
+		return
+	}
+	prompt := strings.TrimSpace(dialog.prompt.String())
+	if prompt == "" {
+		dialog.error = m.AISQLPromptRequired
+		w.invalidate()
+		return
+	}
+	provider, model, err := w.owner.aiModel()
+	if err != nil {
+		dialog.error = m.AISQLUnavailable
+		w.invalidate()
+		return
+	}
+	stream := w.owner.aiProvider(provider)
+	if stream == nil {
+		dialog.error = m.AISQLUnavailable
+		w.invalidate()
+		return
+	}
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.aiSQLSerial++
+	serial := w.aiSQLSerial
+	generation := w.generation
+	system := w.aiSQLSystemPrompt()
+	dialog.running, dialog.error, dialog.statement, dialog.cancel = true, "", "", cancel
+	w.invalidate()
+	go func() {
+		events, err := stream.Stream(ctx, llm.Request{
+			Model: model, System: system,
+			Messages:  []llm.Message{{Role: llm.RoleUser, Text: prompt}},
+			MaxTokens: 1024,
+		})
+		if err != nil {
+			w.post(generation, func() {
+				if serial != w.aiSQLSerial {
+					return
+				}
+				w.aiSQL.running, w.aiSQL.cancel = false, nil
+				w.aiSQL.error = w.databaseErrorText(err)
+				w.invalidate()
+			}, nil)
+			return
+		}
+		var builder strings.Builder
+		for event := range events {
+			if event.Kind == llm.EventText {
+				builder.WriteString(event.Text)
+				text := builder.String()
+				w.post(generation, func() {
+					if serial != w.aiSQLSerial {
+						return
+					}
+					w.aiSQL.statement = text
+					if time.Since(w.aiSQL.lastPost) < 120*time.Millisecond {
+						return
+					}
+					w.aiSQL.lastPost = time.Now()
+					w.invalidate()
+				}, nil)
+			}
+			if event.Kind == llm.EventError {
+				err = event.Err
+			}
+			if event.Kind == llm.EventDone || event.Kind == llm.EventError {
+				break
+			}
+		}
+		w.post(generation, func() {
+			if serial != w.aiSQLSerial {
+				return
+			}
+			w.aiSQL.running, w.aiSQL.cancel = false, nil
+			if err != nil || ctx.Err() != nil {
+				if err == nil {
+					err = ctx.Err()
+				}
+				if !errors.Is(err, context.Canceled) {
+					w.aiSQL.error = w.databaseErrorText(err)
+				}
+				w.invalidate()
+				return
+			}
+			statement := databaseAISQLStatement(builder.String())
+			if statement == "" {
+				w.aiSQL.error = m.AISQLFailed
+				w.invalidate()
+				return
+			}
+			w.closeAISQL()
+			w.setQuery(statement)
+			w.browserTab = databaseBrowserSQL
+			w.invalidate()
+		}, nil)
+	}()
+}
+
+// databaseAISQLStatement drops surrounding prose fences models still add
+// despite the instruction, keeping the statement itself untouched.
+func databaseAISQLStatement(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "```") {
+		if index := strings.Index(trimmed, "\n"); index >= 0 {
+			trimmed = trimmed[index+1:]
+		}
+		trimmed = strings.TrimSuffix(strings.TrimSpace(trimmed), "```")
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+func (w *databaseWindow) declareAISQL(c ui.C) {
+	m, pal := w.owner.messages.Database, w.owner.pal
+	dialog := &w.aiSQL
+	modal := ui.Dialog(c, ui.DialogSpec{
+		Title: m.AISQLTitle, Width: 640, Height: 420,
+		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowAISQLClose,
+		InitialFocusID: hitDatabaseWindowAISQLPrompt,
+	})
+	modal.Body(func() {
+		ui.Column(c).FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
+			ui.Paragraph(c, m.AISQLHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
+			ui.Text(c, m.AISQLPrompt).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+			ui.Container(c).FillWidth().Height(96).Shrink(0).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+				ui.TextArea(c, &dialog.promptField, m.AISQLPrompt, "", ui.WithID(hitDatabaseWindowAISQLPrompt)).Fill().FontSize(c.Theme().Metrics.FontSizeM).Disabled(dialog.running)
+			})
+			if dialog.running || dialog.statement != "" {
+				ui.Text(c, m.AISQLPreview).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+				ui.Container(c).FillWidth().Grow(1).Shrink(1).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+					ui.Scroll(c).Fill().Children(func() {
+						text := dialog.statement
+						if text == "" {
+							text = m.AISQLRunning
+						}
+						ui.Paragraph(c, text, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18).Pad(8)
+					})
+				})
+			}
+			if dialog.error != "" {
+				w.owner.problemLineC(c, dialog.error)
+			}
+		})
+	})
+	modal.Footer(func() {
+		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowAISQLClose, m.Cancel).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowAISQLClose) })
+		}
+		label := m.AISQLGenerate
+		if dialog.running {
+			label = m.AISQLRunning
+		}
+		if dialogButton(c, label, components.ButtonDefault, dialog.running).Hit(hitDatabaseWindowAISQLGenerate, label).Clicked() {
+			c.After(func() { w.generateAISQL() })
+		}
+	})
+	if modal.Dismissed() {
+		c.After(func() { w.act(hitDatabaseWindowAISQLClose) })
+	}
+}

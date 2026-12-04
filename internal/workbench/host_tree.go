@@ -135,7 +135,7 @@ func (state *State) hostListNode(i int) ui.TreeNode {
 		group := state.hostGroups[entry.GroupIndex]
 		return ui.TreeNode{
 			Depth: int(entry.Depth), Branch: true, Height: hostGroupRowHeight,
-			Expanded: group.Expanded || strings.TrimSpace(state.visibleQuery) != "",
+			Expanded: state.hostSearchGroups.expanded(group),
 		}
 	}
 	host := state.hosts[entry.HostIndex]
@@ -514,8 +514,8 @@ func (state *State) beginHostsPaint() {
 // and border. declareShell lays the slot out from the same state; the size here
 // only decides the header's rows and the bar's strip.
 func (state *State) hostsWorkspaceSize() (width, height float32) {
-	width = state.viewport.Width - state.toolbarDockSideReserveFor(true, false) - navigationWidth - state.chrome.shellCardRight - 2*workspaceBorder
-	height = state.viewport.Height - windowBarHeight - state.toolbarDockBottomReserve(false) - sectionCardMargin - 2*workspaceBorder
+	width = state.viewport.Width - state.toolbarDockSideReserveFor(true, false) - navigationWidth - state.chrome.shellCardAssistant - state.chrome.shellCardRight - 2*workspaceBorder
+	height = state.viewport.Height - windowBarHeight - state.toolbarDockBottomReserve(false) - state.sectionCardBottom() - 2*workspaceBorder
 	return max(width, 0), max(height, 0)
 }
 

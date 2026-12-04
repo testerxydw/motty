@@ -2,6 +2,9 @@ package workbench
 
 import (
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
@@ -21,10 +24,18 @@ var (
 	hitDialogClipboard            = tree.ID(hostProtocolUiHits, "dialog-clipboard")
 	hitDialogConsole              = tree.ID(hostProtocolUiHits, "dialog-console")
 	hitDialogRemoteAudio          = tree.ID(hostProtocolUiHits, "dialog-remote-audio")
+	hitDialogMicrophone           = tree.ID(hostProtocolUiHits, "dialog-microphone")
+	hitDialogAllMonitors          = tree.ID(hostProtocolUiHits, "dialog-all-monitors")
 	hitDialogStandardSecurity     = tree.ID(hostProtocolUiHits, "dialog-standard-security")
 	hitDialogStandardSecurityHelp = tree.ID(hostProtocolUiHits, "dialog-standard-security-help")
+	hitDialogTLSOnly              = tree.ID(hostProtocolUiHits, "dialog-tls-only")
+	hitDialogTLSOnlyHelp          = tree.ID(hostProtocolUiHits, "dialog-tls-only-help")
 	hitDialogLegacyTLS            = tree.ID(hostProtocolUiHits, "dialog-legacy-tls")
 	hitDialogLegacyTLSHelp        = tree.ID(hostProtocolUiHits, "dialog-legacy-tls-help")
+	hitDialogRawNTLM              = tree.ID(hostProtocolUiHits, "dialog-raw-ntlm")
+	hitDialogRawNTLMHelp          = tree.ID(hostProtocolUiHits, "dialog-raw-ntlm-help")
+	hitDialogH264                 = tree.ID(hostProtocolUiHits, "dialog-h264")
+	hitDialogH264Help             = tree.ID(hostProtocolUiHits, "dialog-h264-help")
 	hitDialogResolution           = tree.ID(hostProtocolUiHits, "dialog-resolution")
 	hitDialogEffectWallpaper      = tree.ID(hostProtocolUiHits, "dialog-effect-wallpaper")
 	hitDialogEffectFontSmoothing  = tree.ID(hostProtocolUiHits, "dialog-effect-font-smoothing")
@@ -35,18 +46,23 @@ var (
 	hitDialogEffectCursorShadow   = tree.ID(hostProtocolUiHits, "dialog-effect-cursor-shadow")
 	hitDialogChromeless           = tree.ID(hostProtocolUiHits, "dialog-chromeless")
 	hitDialogPortsTrigger         = tree.ID(hostProtocolUiHits, "dialog-ports-trigger")
+	hitDialogBaud                 = tree.ID(hostProtocolUiHits, "dialog-baud")
 	hitDialogAlgorithms           = tree.ID(hostProtocolUiHits, "dialog-algorithms")
+	hitDialogSetEnv               = tree.ID(hostProtocolUiHits, "dialog-set-env")
 	hitDialogLoginCommand         = tree.ID(hostProtocolUiHits, "dialog-login-command")
 	hitDialogLoginCommandPolicy   = tree.ID(hostProtocolUiHits, "dialog-login-command-policy")
+	hitDialogNotes                = tree.ID(hostProtocolUiHits, "dialog-notes")
 	hitDialogAdvanced             = tree.ID(hostProtocolUiHits, "dialog-advanced")
 	hitDialogForwardX11           = tree.ID(hostProtocolUiHits, "dialog-forward-x11")
 	hitDialogAgentForward         = tree.ID(hostProtocolUiHits, "dialog-agent-forward")
 	hitDialogInteractiveOnly      = tree.ID(hostProtocolUiHits, "dialog-interactive-only")
+	hitDialogDeviceConsole        = tree.ID(hostProtocolUiHits, "dialog-device-console")
 	hitDialogNoHistory            = tree.ID(hostProtocolUiHits, "dialog-no-history")
 	hitDialogIdentitiesOnly       = tree.ID(hostProtocolUiHits, "dialog-identities-only")
 	hitDialogIdentitiesOnlyHelp   = tree.ID(hostProtocolUiHits, "dialog-identities-only-help")
 	hitDialogAgentAccess          = tree.ID(hostProtocolUiHits, "dialog-agent-access")
 	hitDialogAgentAccessHelp      = tree.ID(hostProtocolUiHits, "dialog-agent-access-help")
+	hitDialogLoginPassword        = tree.ID(hostProtocolUiHits, "dialog-login-password")
 	hitDialogOTP                  = tree.ID(hostProtocolUiHits, "dialog-otp")
 	hitDialogOTPRemove            = tree.ID(hostProtocolUiHits, "dialog-otp-remove")
 	hitDialogOTPScan              = tree.ID(hostProtocolUiHits, "dialog-otp-scan")
@@ -58,13 +74,15 @@ var (
 const maxListedPorts = 12
 
 // hostConnectionType is one entry of the host form's connection-type choice.
-// Mosh is a connection type to the user even though the saved host is an SSH
-// host whose terminal transport is mosh.
+// Mosh and Eternal Terminal are connection types to the user even though the
+// saved host is an SSH host whose terminal transport is theirs.
 type hostConnectionType uint8
 
 const (
-	connectionSSH hostConnectionType = iota
+	connectionAll hostConnectionType = iota // unfiltered host search
+	connectionSSH
 	connectionMosh
+	connectionET
 	connectionTelnet
 	connectionSerial
 	connectionVNC
@@ -74,7 +92,7 @@ const (
 
 func (kind hostConnectionType) protocol() hostProtocol {
 	switch kind {
-	case connectionMosh, connectionSSH:
+	case connectionMosh, connectionET, connectionSSH:
 		return protocolSSH
 	case connectionTelnet:
 		return protocolTelnet
@@ -91,8 +109,11 @@ func (kind hostConnectionType) protocol() hostProtocol {
 }
 
 func (kind hostConnectionType) terminal() hostTerminal {
-	if kind == connectionMosh {
+	switch kind {
+	case connectionMosh:
 		return terminalMosh
+	case connectionET:
+		return terminalET
 	}
 	return terminalSSH
 }
@@ -100,8 +121,11 @@ func (kind hostConnectionType) terminal() hostTerminal {
 // connectionType is the form's current connection type.
 func (editor *hostEditor) connectionType() hostConnectionType {
 	if editor.protocol == protocolSSH {
-		if editor.terminal == terminalMosh {
+		switch editor.terminal {
+		case terminalMosh:
 			return connectionMosh
+		case terminalET:
+			return connectionET
 		}
 		return connectionSSH
 	}
@@ -123,7 +147,7 @@ func (editor *hostEditor) connectionType() hostConnectionType {
 // The segmented choices of the host form. Each is a Choice of the form's own
 // page, declared at the row its layout reserved.
 var (
-	hostConnectionChoices  = [...]hostConnectionType{connectionSSH, connectionTelnet, connectionSerial, connectionVNC, connectionRDP, connectionMosh, connectionWSL}
+	hostConnectionChoices  = [...]hostConnectionType{connectionSSH, connectionTelnet, connectionSerial, connectionVNC, connectionRDP, connectionMosh, connectionET, connectionWSL}
 	hostFlowChoices        = [...]serial.Flow{serial.FlowNone, serial.FlowHardware, serial.FlowSoftware}
 	hostBackspaceChoices   = [...]backspaceKey{backspaceDEL, backspaceCtrlH}
 	hostAlgoChoices        = [...]algoMode{algoDefault, algoCompatible, algoCustom}
@@ -133,8 +157,13 @@ var (
 // hostConnectionChoiceLabel names one connection type as the form's choice
 // shows it.
 func (state *State) hostConnectionChoiceLabel(kind hostConnectionType) string {
-	if kind == connectionMosh {
+	switch kind {
+	case connectionAll:
+		return state.messages.SessionLogs.ProtocolAll
+	case connectionMosh:
 		return state.messages.Tools.ProtocolMosh
+	case connectionET:
+		return state.messages.Tools.ProtocolET
 	}
 	return state.hostProtocolChoiceLabel(kind.protocol())
 }
@@ -275,11 +304,16 @@ func (state *State) declareHostEndpointSlots(c ui.C, parent ui.Box, rowHeight fl
 				slots.picker = ui.Slot(c).WidthPercent(30)
 				state.declareHostPortsSelect(c, slots.picker, rowHeight)
 			})
+			// The common rate list sits beside the line field: the field still
+			// takes any rate and frame, and the list writes the rate it names.
+			ui.Row(c).Height(rowHeight).Gap(8).Children(func() {
+				slots.second = ui.Slot(c).Grow(1)
+				state.declareHostTextField(c, slots.second, &form.fieldPort, hitDialogPort, &editor.port, tools.FieldLine, tools.FieldLinePlaceholder, false, rowHeight)
+				state.declareHostBaudSelect(c, ui.Slot(c).Width(hostBaudWidth).Shrink(0), rowHeight)
+			})
 			// The flow control is a three-way choice: it takes the row under
 			// the line settings rather than sharing one with them, where its
 			// labels would be cut.
-			slots.second = ui.Slot(c).Height(rowHeight)
-			state.declareHostTextField(c, slots.second, &form.fieldPort, hitDialogPort, &editor.port, tools.FieldLine, tools.FieldLinePlaceholder, false, rowHeight)
 			slots.third = ui.Slot(c).Height(rowHeight)
 		case protocolTelnet:
 			ui.Row(c).Height(rowHeight).Gap(8).Children(func() {
@@ -329,6 +363,10 @@ func (state *State) declareHostEndpointSlots(c ui.C, parent ui.Box, rowHeight fl
 			if state.hostAsksKeyPassphrase() {
 				slots.passphrase = ui.Slot(c).Height(rowHeight)
 				state.declareHostTextField(c, slots.passphrase, &form.fieldPassphrase, hitDialogPassphrase, &editor.passphrase, m.KeyPassphraseLabel, state.hostPassphraseHint(), true, rowHeight)
+			}
+			if editor.etTerminal() {
+				slots.etPort = ui.Slot(c).Height(rowHeight)
+				state.declareHostTextField(c, slots.etPort, &form.fieldETPort, hitDialogETPort, &editor.etPort, tools.FieldETPort, "", false, rowHeight)
 			}
 		case protocolRDP:
 			ui.Row(c).Height(rowHeight).Gap(8).Children(func() {
@@ -418,6 +456,64 @@ func (state *State) declareHostAuthenticationChoice(c ui.C, parent ui.Box, rowHe
 				editor.identityOpen, editor.credentialOpen = false, false
 				state.dialogError = ""
 				c.After(func() { state.prefillKeyPassphrase() })
+			}
+		})
+	})
+}
+
+// hostBaudWidth is the width of the common-rate select beside the line field:
+// six digits and the chevron fit.
+const hostBaudWidth = 126
+
+// serialLineSeparator splits a line into its rate and frame, as serial.ParseLine
+// does.
+func serialLineSeparator(r rune) bool { return r == ' ' || r == ',' || r == '\t' }
+
+// serialBaudPresets are the rates the line field offers beside it. The line
+// takes any rate from 50 to the serial maximum; these are the ones devices
+// commonly use.
+var serialBaudPresets = [...]string{"1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"}
+
+// serialLineBaud is the rate the line field starts with, which the common-rate
+// select shows. It reads only the first word, so a frame still being typed does
+// not empty the select. Empty when the line does not start with a rate.
+func serialLineBaud(line string) string {
+	fields := strings.FieldsFunc(line, serialLineSeparator)
+	if len(fields) == 0 {
+		return ""
+	}
+	rate, err := strconv.Atoi(fields[0])
+	if err != nil || rate < 50 || rate > serial.MaxBaud {
+		return ""
+	}
+	return strconv.Itoa(rate)
+}
+
+// baudChoices lists the common rates and, at the end, the rate the line holds
+// when it is not one of them: a select shows its value only among its choices.
+func baudChoices(choices []string, current string) []string {
+	choices = append(choices, serialBaudPresets[:]...)
+	if current != "" && !slices.Contains(serialBaudPresets[:], current) {
+		choices = append(choices, current)
+	}
+	return choices
+}
+
+// declareHostBaudSelect declares the common baud rates as a page select beside
+// the serial line field. A choice rewrites the rate in the line and keeps the
+// frame it names.
+func (state *State) declareHostBaudSelect(c ui.C, parent ui.Box, rowHeight float32) {
+	editor, form := &state.editor, &state.editor.form
+	form.baudChoice = serialLineBaud(editor.value(fieldPort))
+	form.baudChoices = baudChoices(form.baudChoices[:0], form.baudChoice)
+	label := state.messages.Tools.FieldBaudRates
+	parent.Children(func() {
+		ui.FormField(c, &form.baudField, "").FillWidth().Height(rowHeight).Children(func() {
+			form.baudBox = ui.Select(c, &form.baudChoice, form.baudChoices, nil).
+				Label(label).Placeholder("…")
+			if form.baudBox.Changed() {
+				editor.chooseBaud(form.baudChoice)
+				state.dialogError = ""
 			}
 		})
 	})
@@ -521,10 +617,26 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 		editor.console = !editor.console
 	case id == hitDialogRemoteAudio:
 		editor.noAudio = !editor.noAudio
+	case id == hitDialogMicrophone:
+		editor.microphone = !editor.microphone
+	case id == hitDialogAllMonitors:
+		editor.allMonitors = !editor.allMonitors
 	case id == hitDialogStandardSecurity:
 		editor.standardSecurity = !editor.standardSecurity
+		if editor.standardSecurity {
+			editor.tlsOnly = false
+		}
+	case id == hitDialogTLSOnly:
+		editor.tlsOnly = !editor.tlsOnly
+		if editor.tlsOnly {
+			editor.standardSecurity = false
+		}
 	case id == hitDialogLegacyTLS:
 		editor.legacyTLS = !editor.legacyTLS
+	case id == hitDialogRawNTLM:
+		editor.rawNTLM = !editor.rawNTLM
+	case id == hitDialogH264:
+		editor.noH264 = !editor.noH264
 	case state.clickDesktopQuality(id):
 		// An RDP effect switch flipped its own setting.
 	case id == hitDialogWSLUseUser:
@@ -539,6 +651,8 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 		editor.agentForward = !editor.agentForward
 	case id == hitDialogInteractiveOnly:
 		editor.interactiveOnly = !editor.interactiveOnly
+	case id == hitDialogDeviceConsole:
+		editor.deviceConsole = !editor.deviceConsole
 	case id == hitDialogIdentitiesOnly:
 		editor.identitiesOnly = !editor.identitiesOnly
 	case id == hitDialogNoHistory:
@@ -589,10 +703,14 @@ func (state *State) hostEndpointRows() int {
 	case protocolTelnet:
 		return 2
 	case protocolSSH:
+		rows := 2
 		if state.hostAsksKeyPassphrase() {
-			return 3
+			rows++
 		}
-		return 2
+		if state.editor.etTerminal() {
+			rows++
+		}
+		return rows
 	}
 	return 2
 }
@@ -616,18 +734,23 @@ func (state *State) hostPassphraseHint() string {
 	return state.messages.FieldPasswordHint
 }
 
+// hostNotesAreaHeight matches the login command textarea so multiline notes fit
+// directly inside the host form alongside the host's general metadata.
+const hostNotesAreaHeight = loginCommandAreaHeight
+
 // Size the body from its rows; short viewports scroll instead of shrinking them.
-// The fixed rows are Label/Color, Group/Tags and the Icon row, which carries the
-// file transfer mode and, on a protocol with a shell, the encoding.
+// The fixed rows are Label/Color, Group/Tags, the Icon row (which carries the
+// file transfer mode and, on a protocol with a shell, the encoding), and the
+// multiline Notes field.
 func (state *State) hostFormHeight() float32 {
-	height := float32(2+44+(3+state.hostEndpointRows())*hostFormRowHeight) + state.hostDialogExtra()
+	height := float32(2+44+(3+state.hostEndpointRows())*hostFormRowHeight) + hostNotesAreaHeight + state.hostDialogExtra()
 	if state.editor.protocol != protocolSerial && state.editor.protocol != protocolWSL {
 		height += hostFormRowHeight
 	}
 	if state.editor.protocol == protocolSSH {
 		// The terminal transport choice (with its hint when mosh is chosen)
 		// sits under the protocol choice.
-		if state.editor.terminal == terminalMosh {
+		if state.editor.bootTerminal() {
 			height += 36
 		}
 	}
@@ -636,11 +759,8 @@ func (state *State) hostFormHeight() float32 {
 		// desktops are both reached through one.
 		height += hostFormRowHeight
 	}
-	if state.dialogError != "" {
-		height += 32
-		if state.isHostDialogKeyLost() {
-			height += 38
-		}
+	if state.hostErrorInBody() {
+		height += 32 + 38
 	}
 	return height
 }
@@ -697,10 +817,14 @@ func (state *State) sshAdvancedRowsHeight() float32 {
 	if state.editor.algoMode == algoCustom {
 		rows++
 	}
-	if !state.editor.moshTerminal() {
-		rows++
+	height := rows*hostFormRowHeight + loginCommandAreaHeight + hostFormRowHeight + otpFieldHeight + otpButtonsRow + state.sshSwitchRowsHeight()
+	if !state.editor.bootTerminal() {
+		height += hostFormRowHeight + loginCommandAreaHeight // Backspace and SetEnv
 	}
-	return rows*hostFormRowHeight + loginCommandAreaHeight + hostFormRowHeight + otpFieldHeight + otpButtonsRow + state.sshSwitchRowsHeight()
+	if state.editor.loginPasswordShown() {
+		height += hostFormRowHeight
+	}
+	return height
 }
 
 // idleAdvancedRowsHeight is the room of the idle keepalive rows: a heading, the
@@ -794,13 +918,13 @@ const (
 
 // hostVNCRowsBody is where the desktop switches' body put each checkbox row.
 type hostVNCRowsBody struct {
-	standardSecurityHelp, legacyTLSHelp ui.Box
+	standardSecurityHelp, tlsOnlyHelp, legacyTLSHelp, rawNTLMHelp, h264Help ui.Box
 }
 
 // hostAlgoRowsBody is where the SSH algorithm rows put each control.
 type hostAlgoRowsBody struct {
-	algo, custom, login, loginPolicy, backspace, otp, scan, paste, remove ui.Box
-	identitiesOnlyHelp, agentHelp                                         ui.Box
+	algo, custom, login, loginPolicy, loginPassword, backspace, otp, scan, paste, remove ui.Box
+	identitiesOnlyHelp, agentHelp                                                        ui.Box
 }
 
 // paintAlgorithmRows draws the SSH algorithm choice and, for a custom one, the
@@ -843,6 +967,10 @@ func (state *State) declareHostAlgoRows(c ui.C) {
 		if b.loginPolicy.Changed() {
 			state.dialogError = ""
 		}
+		if form.loginPasswordLayout {
+			b.loginPassword = ui.Slot(c).Height(rowHeight)
+			state.declareHostTextField(c, b.loginPassword, &form.fieldLoginPassword, hitDialogLoginPassword, &editor.loginPassword, m.LoginPasswordField, m.LoginPasswordPlaceholder, true, rowHeight)
+		}
 		ui.Row(c).Height(otpFieldHeight).Gap(8).Children(func() {
 			b.otp = ui.Slot(c).Grow(1)
 			placeholder := m.OTPPlaceholder
@@ -872,7 +1000,9 @@ func (state *State) declareHostAlgoRows(c ui.C) {
 			})
 		}
 		heading(m.AdvancedSession)
-		if !editor.moshTerminal() {
+		if !editor.bootTerminal() {
+			slot := ui.Slot(c).Height(loginCommandAreaHeight)
+			state.declareHostTextAreaField(c, slot, &form.fieldSetEnv, hitDialogSetEnv, &editor.setEnv, m.SetEnvField, m.SetEnvPlaceholder, loginCommandAreaHeight)
 			b.backspace = hostFormChoice(c, m.FieldBackspace, rowHeight, &editor.backspace, hostBackspaceChoices[:], state.hostBackspaceChoiceLabel)
 			if b.backspace.Changed() {
 				state.dialogError = ""
@@ -881,7 +1011,14 @@ func (state *State) declareHostAlgoRows(c ui.C) {
 		state.declareDialogCheck(c, hitDialogForwardX11, m.X11Forward, editor.forwardX11, 4, 0)
 		state.declareDialogCheck(c, hitDialogAgentForward, m.AgentForward, editor.agentForward, 12, 0)
 		state.declareDialogCheck(c, hitDialogNoHistory, state.messages.History.HostNoRecord, editor.noHistory, 12, 0)
-		state.declareDialogCheck(c, hitDialogInteractiveOnly, m.InteractiveOnly, editor.interactiveOnly, 12, 0)
+		// A device CLI is reached only interactively, so its switch implies
+		// this one, which then shows checked and cannot be turned off.
+		if editor.deviceConsole {
+			state.declareDialogCheckDisabled(c, hitDialogInteractiveOnly, m.InteractiveOnly, true, 12, 0)
+		} else {
+			state.declareDialogCheck(c, hitDialogInteractiveOnly, m.InteractiveOnly, editor.interactiveOnly, 12, 0)
+		}
+		state.declareDialogCheck(c, hitDialogDeviceConsole, m.DeviceConsole, editor.deviceConsole, 12, 0)
 		if editor.auth == authAutomatic {
 			_, b.identitiesOnlyHelp = state.declareDialogCheckHelp(c, hitDialogIdentitiesOnly, m.IdentitiesOnly, editor.identitiesOnly, 12, 0)
 		}
@@ -898,23 +1035,27 @@ func (state *State) declareHostAlgoRows(c ui.C) {
 // vncRowsHeight is the room of the three switches every remote desktop host has.
 const vncRowsHeight = 4 + 20 + (12 + 20) + (12 + 20) + 16
 
-// rdpRowsHeight adds the four switches only an RDP host has: the console
-// session, remote audio, Standard RDP Security and legacy TLS.
-const rdpRowsHeight = vncRowsHeight + 4*(12+20)
+// rdpSwitchCount is the switches only an RDP host has: the console session,
+// remote audio, H.264, microphone, all monitors, TLS without NLA, legacy TLS, raw
+// NTLM tokens and Standard RDP Security.
+const rdpSwitchCount = 9
+
+const rdpRowsHeight = vncRowsHeight + rdpSwitchCount*(12+20)
 
 // desktopRowsHeight is the room paintVNCRows takes for the protocol on screen.
 func (state *State) desktopRowsHeight() float32 {
 	if state.editor.protocol == protocolRDP {
-		return rdpRowsHeight + desktopQualityRowsHeight(protocolRDP, state.editor.resolution == customDesktopSize)
+		return rdpRowsHeight + desktopQualityRowsHeight(protocolRDP)
 	}
-	return vncRowsHeight + desktopQualityRowsHeight(protocolVNC, false)
+	return vncRowsHeight + desktopQualityRowsHeight(protocolVNC)
 }
 
 // paintVNCRows paints the switches of a VNC or RDP host in the slots the host
 // form's page laid out: connecting through SSH, sharing the clipboard, showing
 // the picture without the bars around it and, for RDP, asking Windows for its
-// console (administrative) session, playing remote sound, choosing Standard
-// RDP Security and allowing the legacy TLS suites. A host whose route carries
+// console (administrative) session, playing remote sound, starting CredSSP
+// with raw NTLM tokens, choosing Standard RDP Security and allowing the legacy
+// TLS suites. A host whose route carries
 // the connection cannot also use the same-machine tunnel, so that switch is
 // dimmed and inert.
 func (state *State) paintVNCRows(canvas *gfx.Canvas) {
@@ -926,7 +1067,10 @@ func (state *State) paintVNCRows(canvas *gfx.Canvas) {
 	if editor.form.layoutProtocol == protocolRDP {
 		// After the checkbox, whose words reach to the end of the row, so that
 		// this is the hit on top where the two meet.
+		state.paintHelpIcon(canvas, hitDialogH264Help, m.H264Note, b.h264Help.Rect())
+		state.paintHelpIcon(canvas, hitDialogRawNTLMHelp, m.RawNTLMNote, b.rawNTLMHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogLegacyTLSHelp, m.LegacyTLSNote, b.legacyTLSHelp.Rect())
+		state.paintHelpIcon(canvas, hitDialogTLSOnlyHelp, m.TLSOnlyNote, b.tlsOnlyHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogStandardSecurityHelp, m.StandardSecurityNote, b.standardSecurityHelp.Rect())
 	}
 }
@@ -955,6 +1099,11 @@ func (state *State) declareHostVNCRows(c ui.C) {
 		if editor.protocol == protocolRDP {
 			state.declareDialogCheck(c, hitDialogConsole, m.ConsoleSession, editor.console, 12, 0)
 			state.declareDialogCheck(c, hitDialogRemoteAudio, m.RemoteAudio, !editor.noAudio, 12, 0)
+			_, b.h264Help = state.declareDialogCheckHelp(c, hitDialogH264, m.H264, !editor.noH264, 12, 0)
+			state.declareDialogCheck(c, hitDialogMicrophone, m.Microphone, editor.microphone, 12, 0)
+			state.declareDialogCheck(c, hitDialogAllMonitors, m.AllMonitors, editor.allMonitors, 12, 0)
+			_, b.tlsOnlyHelp = state.declareDialogCheckHelp(c, hitDialogTLSOnly, m.TLSOnly, editor.tlsOnly, 12, 0)
+			_, b.rawNTLMHelp = state.declareDialogCheckHelp(c, hitDialogRawNTLM, m.RawNTLM, editor.rawNTLM, 12, 0)
 			_, b.legacyTLSHelp = state.declareDialogCheckHelp(c, hitDialogLegacyTLS, m.LegacyTLS, editor.legacyTLS, 12, 0)
 			_, b.standardSecurityHelp = state.declareDialogCheckHelp(c, hitDialogStandardSecurity, m.StandardSecurity, editor.standardSecurity, 12, 0)
 		}

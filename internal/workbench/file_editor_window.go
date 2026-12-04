@@ -552,7 +552,7 @@ func (m *fileWindowManager) declareTabsSection(c ui.C, width float32) {
 			break
 		}
 	}
-	scroll := m.tabStrip.layoutIndex(gfx.Rect{Width: available}, float32(len(m.order))*pitch, len(m.order), activeIndex, pitch, tabWidth)
+	scroll := m.tabStrip.layoutIndex(gfx.Rect{Width: available}, float32(len(m.order))*pitch, len(m.order), activeIndex, pitch, tabWidth, nil)
 	m.tabs.contentWidth = contentWidth
 	sectionHeight := barTabHeight
 	if overflow {
@@ -595,11 +595,8 @@ func (m *fileWindowManager) declareDocumentTabRows(c ui.C, activeDocument *fileD
 			fill, foreground = pal.tabHover, pal.text
 		}
 		color := d.hostColor()
+		fill = tabFill(pal, fill, color, active)
 		edge := tabBorderColor(pal, color, active)
-		if color != "" {
-			fill = tabFill(pal, fill, color, active, hovered)
-			foreground = tabInk(pal, color, foreground)
-		}
 		label := m.tabLabel(d)
 		hint, icon := d.source+" · "+d.location, lucideIcons[iconFile]
 		if d.note != nil {
@@ -693,7 +690,7 @@ func (m *fileWindowManager) paintTabsScrollbar(canvas *gfx.Canvas) {
 		base.ScrollAreaLayout{OffsetX: m.tabStrip.offset, BarSize: scrollbarHoverSize})
 	paintScrollbarBar(canvas, active.owner.Theme(), m.tabs.geometry, false,
 		hitDocumentTabBar, active.owner.messages.FileWindow.TabsScrollbar, "",
-		m.tabs.hovered || m.tabs.dragging)
+		m.tabs.hovered || m.tabs.dragging, false)
 }
 
 func (m *fileWindowManager) trackTabPointer(event gfx.PointerEvent) bool {
@@ -749,8 +746,11 @@ func (m *fileWindowManager) scrollTabs(event gfx.ScrollEvent) (gfx.EventResult, 
 		return gfx.EventResult{Handled: true}, true
 	}
 	delta := event.DeltaX
+	if event.Pages != 0 {
+		delta = event.StepXIn(1, m.tabStrip.area.Width)
+	}
 	if delta == 0 {
-		delta = event.DeltaY
+		delta = event.StepYIn(1, m.tabStrip.area.Width)
 	}
 	previous := m.tabStrip.offset
 	m.tabStrip.offset = min(max(m.tabStrip.offset+delta, 0), m.tabStrip.max)

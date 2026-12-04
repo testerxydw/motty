@@ -1,19 +1,23 @@
 package workbench
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
@@ -49,6 +53,7 @@ type databaseEditField struct {
 	value  text.Editor
 	field  ui.Field
 	null   bool
+	mode   string
 }
 
 type databasePendingWrite struct {
@@ -61,6 +66,9 @@ type databasePendingWrite struct {
 	redisKey      string
 	redisDelete   bool
 	redisEditor   bool
+	redisBrowser  bool
+	batch         *databaseBatchPlan
+	importContext *databaseImportContext
 }
 
 type databaseImportData struct {
@@ -166,37 +174,59 @@ func databaseRedisSetStatement(key, value, ttl string) (string, error) {
 }
 
 func (w *databaseWindow) selectedRedisInspection() (key, kind, ttl string, ok bool) {
-	row := w.table.Selected()
-	if w.profile.Kind != dbclient.Redis || row < 0 || row >= len(w.result.Rows) || len(w.result.Rows[row]) < 4 || len(w.result.Columns) < 4 || w.result.Columns[0] != "Key" || w.result.Columns[1] != "Type" || w.result.Columns[2] != "TTL" {
+	browser := w.redisBrowser
+	if w.profile.Kind != dbclient.Redis || browser == nil || !browser.selectedSet || !browser.detailSet || browser.detailKey != browser.selected {
 		return "", "", "", false
 	}
-	return databaseResultCell(w.result, row, 0), databaseResultCell(w.result, row, 1), databaseResultCell(w.result, row, 2), true
+	result := browser.detailResult
+	if len(result.Rows) == 0 || len(result.Rows[0]) < 4 || len(result.Columns) < 4 ||
+		result.Columns[0] != "Key" || result.Columns[1] != "Type" || result.Columns[2] != "TTL" ||
+		databaseResultCell(result, 0, 0) != browser.selected {
+		return "", "", "", false
+	}
+	return databaseResultCell(result, 0, 0), databaseResultCell(result, 0, 1), databaseResultCell(result, 0, 2), true
 }
 
 func (w *databaseWindow) canEditResult() bool {
-	if w.running || w.client == nil || w.table.Selected() < 0 || w.result.ValueTruncated {
+	if w.running || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
 		_, kind, _, ok := w.selectedRedisInspection()
 		return ok && (strings.EqualFold(kind, "string") || databaseRedisEditorKind(kind))
 	}
-	return w.browseTable != "" && len(w.result.Columns) > 0
+	return w.table.Selected() >= 0 && w.browseTable != "" && len(w.result.Columns) > 0
 }
 
 func (w *databaseWindow) canDeleteResult() bool {
-	if w.running || w.client == nil || w.table.Selected() < 0 || w.result.ValueTruncated {
+	if w.hasBatchSelection() {
+		return true
+	}
+	if w.running || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
 		_, _, _, ok := w.selectedRedisInspection()
 		return ok
 	}
-	return w.browseTable != "" && len(w.result.Columns) > 0
+	return w.table.Selected() >= 0 && w.browseTable != "" && len(w.result.Columns) > 0
 }
 
 func (w *databaseWindow) canImportResult() bool {
-	return !w.running && w.client != nil && w.profile.Kind == dbclient.MySQL && w.browseTable != "" && len(w.result.Columns) > 0
+	return !w.running && w.client != nil && w.profile.Kind == dbclient.MySQL && w.browseTable != "" && len(w.resultColumns) > 0
+}
+
+func (w *databaseWindow) canAddResult() bool {
+	return w.canImportResult()
+}
+
+func (w *databaseWindow) canCopyResults() bool {
+	return len(w.result.Columns) > 0 && len(w.result.Rows) > 0 && !w.result.ValueTruncated
+}
+
+func (w *databaseWindow) canCopyResultRow() bool {
+	row := w.table.Selected()
+	return w.canCopyResults() && row >= 0 && row < len(w.result.Rows)
 }
 
 func (w *databaseWindow) openResultEditor() {
@@ -204,7 +234,12 @@ func (w *databaseWindow) openResultEditor() {
 		return
 	}
 	row := w.table.Selected()
-	w.editRow, w.editError, w.editDialog = row, "", true
+	result := w.result
+	if w.profile.Kind == dbclient.Redis {
+		// 检查结果固定一行，键表选中项已由 selectedRedisInspection 校验。
+		row, result = 0, w.redisBrowser.detailResult
+	}
+	w.editRow, w.editError, w.editDialog, w.inserting = row, "", true, false
 	w.editFields = w.editFields[:0]
 	if w.profile.Kind == dbclient.Redis {
 		key, kind, _, _ := w.selectedRedisInspection()
@@ -212,16 +247,16 @@ func (w *databaseWindow) openResultEditor() {
 			w.openRedisEditor(key, kind)
 			return
 		}
-		w.editFields = append(w.editFields, databaseEditField{column: key, value: *text.NewEditor(databaseResultCell(w.result, row, 3))})
+		w.editFields = append(w.editFields, databaseEditField{column: key, value: *text.NewEditor(databaseResultCell(result, row, 3))})
 	} else {
-		if len(w.result.Rows[row]) != len(w.result.Columns) {
+		if len(result.Rows[row]) != len(result.Columns) {
 			w.failAction(w.owner.messages.Database.ErrorEditResult)
 			w.closeRowEditor()
 			return
 		}
-		for column, name := range w.result.Columns {
+		for column, name := range result.Columns {
 			value := ""
-			if !databaseResultIsNull(w.result, row, column) {
+			if !databaseResultIsNull(result, row, column) {
 				value = w.result.Rows[row][column]
 			}
 			w.editFields = append(w.editFields, databaseEditField{column: name, value: *text.NewEditor(value), null: databaseResultIsNull(w.result, row, column)})
@@ -233,16 +268,43 @@ func (w *databaseWindow) openResultEditor() {
 	w.invalidate()
 }
 
+func (w *databaseWindow) openAddRowEditor() {
+	if !w.canAddResult() {
+		return
+	}
+	seen := make(map[string]bool, len(w.resultColumns))
+	for _, column := range w.resultColumns {
+		if column == "" || seen[column] {
+			w.failAction(w.owner.messages.Database.ErrorAddRow)
+			return
+		}
+		seen[column] = true
+	}
+	w.editRow, w.editError, w.editDialog, w.inserting = -1, "", true, true
+	w.editFields = w.editFields[:0]
+	for _, column := range w.resultColumns {
+		w.editFields = append(w.editFields, databaseEditField{column: column, value: *text.NewEditor(""), mode: "default"})
+	}
+	for index := range w.editFields {
+		w.editFields[index].field.Bind(&w.editFields[index].value)
+	}
+	w.invalidate()
+}
+
 func (w *databaseWindow) closeRowEditor() {
 	if w.redisEditor != nil && w.running {
 		w.cancelCommand()
 	}
-	w.editDialog, w.editError, w.redisEditor = false, "", nil
+	w.editDialog, w.editError, w.redisEditor, w.inserting = false, "", nil, false
 	w.editFields = nil
 	w.invalidate()
 }
 
 func (w *databaseWindow) submitRowEditor() {
+	if w.inserting {
+		w.submitAddRow()
+		return
+	}
 	if w.editRow < 0 || w.editRow >= len(w.result.Rows) {
 		w.closeRowEditor()
 		return
@@ -281,7 +343,7 @@ func (w *databaseWindow) submitRowEditor() {
 }
 
 func (w *databaseWindow) deleteSelectedResult() {
-	if !w.canDeleteResult() {
+	if !w.canDeleteResult() || w.rejectReadOnlyWrite() {
 		return
 	}
 	row := w.table.Selected()
@@ -295,6 +357,33 @@ func (w *databaseWindow) deleteSelectedResult() {
 		return
 	}
 	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
+	if w.hasBatchSelection() {
+		rows, err := w.selectedBatchRows()
+		if err == nil {
+			plan, planErr := databaseBuildBatchPlan(table, w.result, rows, databaseBatchModeDelete, "", nil, "", "", false, false)
+			if planErr == nil {
+				plan.title = m.DeleteRowTitle
+				plan.message = fmt.Sprintf(m.BatchDeleteMessageFmt, plan.table, plan.selected)
+				if plan.conflicts > 0 {
+					plan.message += "\n" + m.BatchConflictWarning
+				}
+				plan.title, plan.message = w.writeConfirmation(plan.title, plan.message)
+				w.confirmTitle, w.confirmMessage = plan.title, plan.message
+				w.pendingWrite = &databasePendingWrite{
+					title: plan.title, message: plan.message, statement: plan.summary,
+					parameterized: true, refresh: true, batch: &plan,
+				}
+				w.pendingQuery, w.confirmQuery = plan.summary, true
+				w.invalidate()
+				return
+			}
+		}
+		w.failAction(m.BatchNoSelection)
+		if w.resultSelection.Len() > databaseBatchMaxRows {
+			w.failAction(m.BatchTooMany)
+		}
+		return
+	}
 	statement, args, err := databaseDeleteStatement(table, w.result, row)
 	if err != nil {
 		w.failAction(m.ErrorEditResult)
@@ -304,6 +393,11 @@ func (w *databaseWindow) deleteSelectedResult() {
 }
 
 func (w *databaseWindow) confirmWrite(title, message, statement string, args []any, parameterized, refresh bool, redisKey string, redisDelete bool) {
+	if w.rejectReadOnlyWrite() {
+		return
+	}
+	title, message = w.writeConfirmation(title, message)
+	w.confirmTitle, w.confirmMessage = title, message
 	w.pendingQuery, w.pendingWrite, w.confirmQuery = statement, &databasePendingWrite{
 		title: title, message: message, statement: statement, args: args,
 		parameterized: parameterized, refresh: refresh, redisKey: redisKey, redisDelete: redisDelete,
@@ -312,16 +406,28 @@ func (w *databaseWindow) confirmWrite(title, message, statement string, args []a
 }
 
 func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
-	if w.client == nil {
+	if pending.importContext != nil && !w.databaseImportContextCurrent(*pending.importContext) {
+		w.failAction(w.owner.messages.Database.ImportStale)
+		return
+	}
+	if w.client == nil || w.rejectReadOnlyWrite() {
+		return
+	}
+	if pending.batch != nil {
+		w.executeDatabaseBatch(pending)
 		return
 	}
 	if w.profile.Kind == dbclient.Redis {
+		if pending.redisBrowser {
+			w.executeRedisBrowserWrite(pending)
+			return
+		}
 		if pending.redisEditor {
 			w.executeRedisEditorWrite(pending)
 			return
 		}
 		key := pending.redisKey
-		w.executeWith(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+		w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 			if pending.redisDelete {
 				return runDatabaseCommand(ctx, client, dbclient.Redis, pending.statement, limit)
 			}
@@ -333,30 +439,35 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
 				return dbclient.Result{}, errors.New(w.owner.messages.Database.ErrorRedisTTL)
 			}
 			return runRedisKeyInspection(ctx, client, key, limit)
-		}, false)
+		}, false, nil)
 		return
 	}
-	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
 	statement, args := pending.statement, pending.args
-	w.executeWith(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
-		writeResult, err := client.ExecParams(ctx, statement, args...)
-		if err != nil {
-			return dbclient.Result{}, err
+	columns := slices.Clone(w.resultColumns)
+	var done func()
+	if pending.refresh {
+		done = func() {
+			w.resultColumns = columns
+			w.browseMySQLData(false)
 		}
-		if !pending.refresh {
-			return writeResult, nil
+	}
+	w.executeWriteWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+		return client.ExecParams(ctx, statement, args...)
+	}, false, func(err error) {
+		if err == nil && done != nil {
+			done()
 		}
-		return client.Query(ctx, "SELECT * FROM "+table+" LIMIT "+strconv.Itoa(databaseResultLimit), limit)
-	}, false)
+	})
 }
 
 func (w *databaseWindow) importResultFile() {
-	if !w.canImportResult() {
+	if !w.canImportResult() || w.rejectReadOnlyWrite() {
 		return
 	}
 	m := w.owner.messages.Database
+	generation, browseSerial, commandSerial := w.generation, w.browseSerial, w.commandSerial
 	paths, err := w.owner.options.OpenFiles(app.OpenFileOptions{
-		Title: m.Import, Filters: []app.FileFilter{{Name: "CSV, JSON", Pattern: "*.csv;*.json"}},
+		Title: m.Import, Filters: []app.FileFilter{{Name: "CSV, TSV, JSON, JSONL", Pattern: "*.csv;*.tsv;*.json;*.jsonl"}},
 	})
 	if errors.Is(err, app.ErrCanceled) || err == nil && len(paths) == 0 {
 		return
@@ -365,14 +476,16 @@ func (w *databaseWindow) importResultFile() {
 		w.failAction(fmt.Sprintf(m.ImportFailedFmt, err))
 		return
 	}
-	data, err := parseDatabaseImport(paths[0], w.result.Columns)
+	if generation != w.generation || browseSerial != w.browseSerial || commandSerial != w.commandSerial || !w.canImportResult() {
+		w.failAction(m.ImportStale)
+		return
+	}
+	imported, err := parseDatabaseImport(paths[0])
 	if err != nil {
 		w.failAction(fmt.Sprintf(m.ImportFailedFmt, err))
 		return
 	}
-	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
-	statement, args := databaseInsertStatement(table, data)
-	w.confirmWrite(m.ImportTitle, fmt.Sprintf(m.ImportMessage, len(data.rows), table), statement, args, true, true, "", false)
+	w.openDatabaseImport(paths[0], imported)
 }
 
 func readDatabaseImportFile(path string) ([]byte, error) {
@@ -398,19 +511,27 @@ func readDatabaseImportFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-func parseDatabaseImport(path string, targetColumns []string) (databaseImportData, error) {
+func parseDatabaseImport(path string) (databaseImportData, error) {
+	extension := strings.ToLower(filepath.Ext(path))
+	switch extension {
+	case ".json", ".csv", ".tsv", ".jsonl":
+	default:
+		return databaseImportData{}, errors.New("choose a CSV, TSV, JSON or JSONL file")
+	}
 	data, err := readDatabaseImportFile(path)
 	if err != nil {
 		return databaseImportData{}, err
 	}
 	var imported databaseImportData
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch extension {
 	case ".json":
 		imported, err = parseDatabaseJSONImport(data)
 	case ".csv":
 		imported, err = parseDatabaseCSVImport(data)
-	default:
-		err = errors.New("choose a CSV or JSON file")
+	case ".tsv":
+		imported, err = parseDatabaseTSVImport(data)
+	case ".jsonl":
+		imported, err = parseDatabaseJSONLImport(data)
 	}
 	if err != nil {
 		return databaseImportData{}, err
@@ -418,29 +539,34 @@ func parseDatabaseImport(path string, targetColumns []string) (databaseImportDat
 	if len(imported.columns) == 0 || len(imported.columns) > databaseImportMaxColumns || len(imported.rows) == 0 || len(imported.rows) > databaseImportMaxRows {
 		return databaseImportData{}, errors.New("import has no rows or exceeds its limits")
 	}
-	available := make(map[string]bool, len(targetColumns))
-	for _, column := range targetColumns {
-		if column == "" || available[column] {
-			return databaseImportData{}, errors.New("target columns are empty or ambiguous")
-		}
-		available[column] = true
-	}
 	seen := make(map[string]bool, len(imported.columns))
 	for _, column := range imported.columns {
-		if column == "" || seen[column] || !available[column] {
-			return databaseImportData{}, fmt.Errorf("unknown or duplicate column %q", column)
+		if len(column) > databaseImportMaxFieldBytes {
+			return databaseImportData{}, errors.New("import column name exceeds 65536 bytes")
+		}
+		if column == "" || seen[column] {
+			return databaseImportData{}, fmt.Errorf("empty or duplicate source column %q", column)
 		}
 		seen[column] = true
+	}
+	for _, row := range imported.rows {
+		if len(row) != len(imported.columns) {
+			return databaseImportData{}, errors.New("import row width does not match its columns")
+		}
 	}
 	return imported, nil
 }
 
-func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
+func parseDatabaseDelimitedImport(data []byte, delimiter rune) (databaseImportData, error) {
 	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\ufeff")))
+	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	columns, err := reader.Read()
 	if err != nil {
 		return databaseImportData{}, err
+	}
+	if len(columns) > databaseImportMaxColumns {
+		return databaseImportData{}, errors.New("import exceeds 64 columns")
 	}
 	for index := range columns {
 		columns[index] = strings.TrimSpace(columns[index])
@@ -455,7 +581,7 @@ func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
 			return databaseImportData{}, err
 		}
 		if len(row) != len(columns) {
-			return databaseImportData{}, errors.New("CSV row width does not match its header")
+			return databaseImportData{}, errors.New("delimited row width does not match its header")
 		}
 		if len(imported.rows) == databaseImportMaxRows {
 			return databaseImportData{}, errors.New("import exceeds 1000 rows")
@@ -463,7 +589,7 @@ func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
 		values := make([]any, len(row))
 		for index, value := range row {
 			if len(value) > databaseImportMaxFieldBytes {
-				return databaseImportData{}, errors.New("CSV field exceeds 65536 bytes")
+				return databaseImportData{}, errors.New("delimited field exceeds 65536 bytes")
 			}
 			if value == "" {
 				continue
@@ -473,6 +599,14 @@ func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
 		imported.rows = append(imported.rows, values)
 	}
 	return imported, nil
+}
+
+func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
+	return parseDatabaseDelimitedImport(data, ',')
+}
+
+func parseDatabaseTSVImport(data []byte) (databaseImportData, error) {
+	return parseDatabaseDelimitedImport(data, '\t')
 }
 
 func parseDatabaseJSONImport(data []byte) (databaseImportData, error) {
@@ -515,9 +649,24 @@ func parseDatabaseJSONImport(data []byte) (databaseImportData, error) {
 	var document struct {
 		Columns []string            `json:"columns"`
 		Rows    [][]json.RawMessage `json:"rows"`
+		Nulls   json.RawMessage     `json:"nulls"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
 		return databaseImportData{}, err
+	}
+	var nulls [][]bool
+	if len(document.Nulls) > 0 {
+		if err := json.Unmarshal(document.Nulls, &nulls); err != nil || nulls == nil {
+			return databaseImportData{}, errors.New("JSON NULL matrix must be an array")
+		}
+		if len(nulls) != len(document.Rows) {
+			return databaseImportData{}, errors.New("JSON NULL matrix does not match its rows")
+		}
+		for _, row := range nulls {
+			if len(row) != len(document.Columns) {
+				return databaseImportData{}, errors.New("JSON NULL matrix row width does not match its columns")
+			}
+		}
 	}
 	imported := databaseImportData{columns: document.Columns}
 	for _, row := range document.Rows {
@@ -534,10 +683,133 @@ func parseDatabaseJSONImport(data []byte) (databaseImportData, error) {
 				return databaseImportData{}, err
 			}
 			values[index] = value
+			if nulls != nil && nulls[len(imported.rows)][index] {
+				values[index] = nil
+			}
 		}
 		imported.rows = append(imported.rows, values)
 	}
 	return imported, nil
+}
+
+func parseDatabaseJSONLImport(data []byte) (databaseImportData, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})))
+	scanner.Buffer(make([]byte, 64<<10), databaseImportMaxBytes+1)
+	imported := databaseImportData{}
+	columnIndexes := make(map[string]int)
+	selfDescribing := false
+	plainObjects := false
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if len(imported.rows) == databaseImportMaxRows {
+			return databaseImportData{}, errors.New("import exceeds 1000 rows")
+		}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(line, &object); err != nil || object == nil {
+			return databaseImportData{}, errors.New("JSONL record must be an object")
+		}
+		columns, values, self, err := databaseJSONLRecord(object)
+		if err != nil {
+			return databaseImportData{}, err
+		}
+		if self && plainObjects || !self && selfDescribing {
+			return databaseImportData{}, errors.New("JSONL cannot mix object and self-describing records")
+		}
+		if self {
+			selfDescribing = true
+		} else {
+			plainObjects = true
+		}
+		for _, column := range columns {
+			if _, ok := columnIndexes[column]; ok {
+				continue
+			}
+			columnIndexes[column] = len(imported.columns)
+			imported.columns = append(imported.columns, column)
+			for row := range imported.rows {
+				imported.rows[row] = append(imported.rows[row], nil)
+			}
+		}
+		row := make([]any, len(imported.columns))
+		for index, column := range columns {
+			row[columnIndexes[column]] = values[index]
+		}
+		imported.rows = append(imported.rows, row)
+	}
+	if err := scanner.Err(); err != nil {
+		return databaseImportData{}, err
+	}
+	if len(imported.rows) == 0 {
+		return databaseImportData{}, errors.New("JSONL file has no records")
+	}
+	if !selfDescribing {
+		order := make([]int, len(imported.columns))
+		for index := range order {
+			order[index] = index
+		}
+		sort.Slice(order, func(left, right int) bool {
+			return imported.columns[order[left]] < imported.columns[order[right]]
+		})
+		columns := make([]string, len(order))
+		for index, old := range order {
+			columns[index] = imported.columns[old]
+		}
+		for row := range imported.rows {
+			values := make([]any, len(order))
+			for index, old := range order {
+				values[index] = imported.rows[row][old]
+			}
+			imported.rows[row] = values
+		}
+		imported.columns = columns
+	}
+	return imported, nil
+}
+
+func databaseJSONLRecord(object map[string]json.RawMessage) ([]string, []any, bool, error) {
+	rawColumns, hasColumns := object["columns"]
+	rawRow, hasRow := object["row"]
+	if hasColumns != hasRow {
+		return nil, nil, false, errors.New("JSONL self-describing record requires both columns and row")
+	}
+	if hasColumns && hasRow {
+		var columns []string
+		var values []json.RawMessage
+		if json.Unmarshal(rawColumns, &columns) == nil && json.Unmarshal(rawRow, &values) == nil && columns != nil && values != nil {
+			if len(columns) != len(values) {
+				return nil, nil, true, errors.New("JSONL columns and row widths differ")
+			}
+			seen := make(map[string]bool, len(columns))
+			for _, column := range columns {
+				if column == "" || seen[column] {
+					return nil, nil, true, errors.New("JSONL source columns are empty or duplicated")
+				}
+				seen[column] = true
+			}
+			row := make([]any, len(values))
+			for index, raw := range values {
+				value, err := databaseJSONValue(raw)
+				if err != nil {
+					return nil, nil, true, err
+				}
+				row[index] = value
+			}
+			return columns, row, true, nil
+		}
+	}
+	columns := make([]string, 0, len(object))
+	for column := range object {
+		columns = append(columns, column)
+	}
+	sort.Strings(columns)
+	values, err := databaseJSONRow(object, columns)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return columns, values, false, nil
 }
 
 func databaseJSONRow(record map[string]json.RawMessage, columns []string) ([]any, error) {
@@ -595,46 +867,399 @@ func databaseInsertStatement(table string, imported databaseImportData) (string,
 	return "INSERT INTO " + table + " (" + strings.Join(quoted, ", ") + ") VALUES " + strings.Join(rows, ", "), args
 }
 
+func databaseInsertEditorStatement(table string, fields []databaseEditField) (string, []any, error) {
+	if table == "" || len(fields) == 0 {
+		return "", nil, errors.New("invalid row editor state")
+	}
+	imported := databaseImportData{rows: [][]any{make([]any, 0, len(fields))}}
+	seen := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		if field.column == "" || seen[field.column] {
+			return "", nil, errors.New("result columns are empty or ambiguous")
+		}
+		seen[field.column] = true
+		switch field.mode {
+		case "default":
+			continue
+		case "value":
+			imported.columns = append(imported.columns, field.column)
+			imported.rows[0] = append(imported.rows[0], field.value.String())
+		case "null":
+			imported.columns = append(imported.columns, field.column)
+			imported.rows[0] = append(imported.rows[0], nil)
+		default:
+			return "", nil, errors.New("invalid insert field mode")
+		}
+	}
+	if len(imported.columns) == 0 {
+		return "INSERT INTO " + table + " () VALUES ()", nil, nil
+	}
+	statement, args := databaseInsertStatement(table, imported)
+	return statement, args, nil
+}
+
+func (w *databaseWindow) submitAddRow() {
+	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
+	statement, args, err := databaseInsertEditorStatement(table, w.editFields)
+	if err != nil {
+		w.editError = w.owner.messages.Database.ErrorAddRow
+		w.invalidate()
+		return
+	}
+	m := w.owner.messages.Database
+	w.closeRowEditor()
+	w.confirmWrite(m.AddRowTitle, fmt.Sprintf(m.AddRowMessage, table), statement, args, true, true, "", false)
+}
+
+func databaseResultTSV(result dbclient.Result, rows []int, header bool) string {
+	var data strings.Builder
+	writeRow := func(values []string) {
+		for index, value := range values {
+			if index > 0 {
+				data.WriteByte('\t')
+			}
+			value = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(value)
+			data.WriteString(databaseCSVCell(value))
+		}
+		data.WriteByte('\n')
+	}
+	if header {
+		writeRow(result.Columns)
+	}
+	for _, row := range rows {
+		if row < 0 || row >= len(result.Rows) {
+			continue
+		}
+		values := make([]string, len(result.Columns))
+		for column := range values {
+			if !databaseResultIsNull(result, row, column) {
+				values[column] = databaseResultCell(result, row, column)
+			}
+		}
+		writeRow(values)
+	}
+	return strings.TrimSuffix(data.String(), "\n")
+}
+
+func (w *databaseWindow) resultDisplayColumnIndexes() []int {
+	if !w.resultFromBrowser {
+		indexes := make([]int, len(w.result.Columns))
+		for index := range indexes {
+			indexes[index] = index
+		}
+		return indexes
+	}
+	return w.columnIndexes
+}
+
+func databaseResultForColumns(result dbclient.Result, indexes []int) dbclient.Result {
+	projected := dbclient.Result{Columns: make([]string, 0, len(indexes))}
+	for _, index := range indexes {
+		if index >= 0 && index < len(result.Columns) {
+			projected.Columns = append(projected.Columns, result.Columns[index])
+		}
+	}
+	projected.Rows = make([][]string, len(result.Rows))
+	if len(result.Nulls) > 0 {
+		projected.Nulls = make([][]bool, len(result.Nulls))
+	}
+	for row := range result.Rows {
+		projected.Rows[row] = make([]string, len(indexes))
+		if row < len(projected.Nulls) {
+			projected.Nulls[row] = make([]bool, len(indexes))
+		}
+		for column, index := range indexes {
+			if index < 0 || index >= len(result.Rows[row]) {
+				continue
+			}
+			projected.Rows[row][column] = result.Rows[row][index]
+			if row < len(projected.Nulls) && index < len(projected.Nulls[row]) {
+				projected.Nulls[row][column] = result.Nulls[row][index]
+			}
+		}
+	}
+	return projected
+}
+
+func (w *databaseWindow) copyDatabaseText(value, copied, failed string) {
+	if w.owner.options.SetClipboardText == nil {
+		w.owner.fileNotices.show(failed, "", components.ToastError)
+		return
+	}
+	if err := w.owner.options.SetClipboardText(value); err != nil {
+		w.owner.fileNotices.show(failed, err.Error(), components.ToastError)
+		return
+	}
+	w.owner.fileNotices.show(copied, "", components.ToastSuccess)
+}
+
+func (w *databaseWindow) copySelectedResultRow() {
+	row := w.table.Selected()
+	if !w.canCopyResultRow() {
+		return
+	}
+	m := w.owner.messages.Database
+	result := databaseResultForColumns(w.result, w.resultDisplayColumnIndexes())
+	w.copyDatabaseText(databaseResultTSV(result, []int{row}, false), m.ResultCopied, m.ResultCopyFailed)
+}
+
+func (w *databaseWindow) copyLoadedResults() {
+	if !w.canCopyResults() {
+		return
+	}
+	result := databaseResultForColumns(w.result, w.resultDisplayColumnIndexes())
+	rows := make([]int, len(result.Rows))
+	for index := range rows {
+		rows[index] = index
+	}
+	m := w.owner.messages.Database
+	w.copyDatabaseText(databaseResultTSV(result, rows, true), m.ResultCopied, m.ResultCopyFailed)
+}
+
+func databaseMySQLInsertLiteral(value any) (string, error) {
+	switch value := value.(type) {
+	case nil:
+		return "NULL", nil
+	case string:
+		if value == "" {
+			return "''", nil
+		}
+		return "CONVERT(0x" + hex.EncodeToString([]byte(value)) + " USING utf8mb4)", nil
+	case []byte:
+		return "X'" + hex.EncodeToString(value) + "'", nil
+	case time.Time:
+		return databaseMySQLInsertLiteral(value.Format(time.RFC3339Nano))
+	case bool:
+		if value {
+			return "1", nil
+		}
+		return "0", nil
+	case int:
+		return strconv.Itoa(value), nil
+	case int8:
+		return strconv.FormatInt(int64(value), 10), nil
+	case int16:
+		return strconv.FormatInt(int64(value), 10), nil
+	case int32:
+		return strconv.FormatInt(int64(value), 10), nil
+	case int64:
+		return strconv.FormatInt(value, 10), nil
+	case uint:
+		return strconv.FormatUint(uint64(value), 10), nil
+	case uint8:
+		return strconv.FormatUint(uint64(value), 10), nil
+	case uint16:
+		return strconv.FormatUint(uint64(value), 10), nil
+	case uint32:
+		return strconv.FormatUint(uint64(value), 10), nil
+	case uint64:
+		return strconv.FormatUint(value, 10), nil
+	case float32:
+		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
+			return "", errors.New("non-finite result value")
+		}
+		return strconv.FormatFloat(float64(value), 'g', -1, 32), nil
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return "", errors.New("non-finite result value")
+		}
+		return strconv.FormatFloat(value, 'g', -1, 64), nil
+	default:
+		return "", errors.New("unsupported result value")
+	}
+}
+
+func databaseResultSQLColumns(columns []string) ([]string, error) {
+	quoted := make([]string, len(columns))
+	seen := make(map[string]bool, len(columns))
+	for index, column := range columns {
+		if column == "" || seen[column] {
+			return nil, errors.New("empty or ambiguous result column")
+		}
+		seen[column] = true
+		quoted[index] = quoteMySQLIdentifier(column)
+	}
+	if len(quoted) == 0 {
+		return nil, errors.New("result has no columns")
+	}
+	return quoted, nil
+}
+
+func databaseResultSQLRow(table string, columns []string, result dbclient.Result, row int) (string, error) {
+	args, err := databaseOriginalRowArgs(result, row)
+	if err != nil {
+		return "", err
+	}
+	values := make([]string, len(args))
+	for index, value := range args {
+		if value == nil && !databaseResultIsNull(result, row, index) {
+			return "", errors.New("missing original result value")
+		}
+		values[index], err = databaseMySQLInsertLiteral(value)
+		if err != nil {
+			return "", err
+		}
+	}
+	return "INSERT INTO " + table + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ");", nil
+}
+
+func databaseResultSQL(table string, result dbclient.Result) ([]byte, error) {
+	if table == "" || result.ValueTruncated || len(result.Rows) == 0 || len(result.Rows) > databaseSQLExportMaxRows {
+		return nil, errors.New("invalid or oversized result for SQL export")
+	}
+	columns, err := databaseResultSQLColumns(result.Columns)
+	if err != nil {
+		return nil, err
+	}
+	var data strings.Builder
+	data.WriteString("-- Review table, columns and values before executing.\n")
+	for row := range result.Rows {
+		statement, err := databaseResultSQLRow(table, columns, result, row)
+		if err != nil {
+			return nil, err
+		}
+		data.WriteString(statement)
+		data.WriteByte('\n')
+		if data.Len() > databaseSQLExportMaxBytes {
+			return nil, errors.New("SQL export exceeds 16777216 bytes")
+		}
+	}
+	return []byte(data.String()), nil
+}
+
+func databaseResultInsertSQL(table string, result dbclient.Result, row int) (string, error) {
+	if table == "" || result.ValueTruncated || len(result.Columns) == 0 {
+		return "", errors.New("invalid result row")
+	}
+	columns, err := databaseResultSQLColumns(result.Columns)
+	if err != nil {
+		return "", err
+	}
+	return databaseResultSQLRow(table, columns, result, row)
+}
+
+func (w *databaseWindow) canCopyInsertResult() bool {
+	return w.profile.Kind == dbclient.MySQL && w.browseTable != "" && w.canCopyResultRow()
+}
+
+func (w *databaseWindow) copySelectedResultInsert() {
+	if !w.canCopyInsertResult() {
+		return
+	}
+	statement, err := databaseResultInsertSQL(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), w.result, w.table.Selected())
+	if err != nil {
+		w.failAction(w.owner.messages.Database.ResultCopyFailed)
+		return
+	}
+	m := w.owner.messages.Database
+	w.copyDatabaseText(statement, m.ResultCopied, m.ResultCopyFailed)
+}
+
+// declareExportActions is the export group of the action row: one export entry
+// plus the scope/format menu anchor.
+func (w *databaseWindow) declareExportActions(c ui.C) {
+	m := w.owner.messages.Database
+	databaseActionButton(c, m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
+	exportMenu := ui.Button(c, m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
+		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
+	if exportMenu.Clicked() {
+		w.exportMenu = !w.exportMenu
+	}
+	w.exportAnchor = exportMenu
+}
+
 func (w *databaseWindow) declareResultActions(c ui.C) {
 	m := w.owner.messages.Database
-	ui.Row(c).Height(32).Shrink(0).Gap(8).Items(ui.Center).MarginSides(0, 0, 6, 0).Children(func() {
-		ui.Text(c, w.browseTable).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
-		if ui.Button(c, m.Edit).Small().Ghost().Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowEdit) })
+	// 顺序对齐 electerm：新增数据 → 复制 → 编辑 → 删除 → 导入 → 批量。
+	if w.profile.Kind == dbclient.MySQL {
+		databaseActionButton(c, m.AddRow, lucideIcons[iconPlus], hitDatabaseWindowAddRow, !w.canAddResult(), func() { w.act(hitDatabaseWindowAddRow) })
+	}
+	// 三种复制合并成一个菜单，动作条只留一个入口。
+	copyButton := ui.Button(c, m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
+		Disabled(!w.canCopyResultRow() && !w.canCopyResults() && !w.canCopyInsertResult())
+	if copyButton.Clicked() {
+		w.copyMenu = !w.copyMenu
+	}
+	w.copyAnchor = copyButton
+	databaseActionButton(c, m.Edit, gfx.Icon{}, hitDatabaseWindowEdit, !w.canEditResult(), func() { w.act(hitDatabaseWindowEdit) })
+	deleteLabel := m.DeleteRow
+	if w.canBatchResult() {
+		deleteLabel = fmt.Sprintf("%s (%d)", m.DeleteRow, w.resultSelection.Len())
+	}
+	if w.profile.Kind == dbclient.Redis {
+		deleteLabel = m.DeleteKey
+	}
+	databaseActionButton(c, deleteLabel, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.act(hitDatabaseWindowDelete) })
+	if w.profile.Kind == dbclient.MySQL {
+		databaseActionButton(c, m.ImportTitle, gfx.Icon{}, hitDatabaseWindowImport, !w.canImportResult(), func() { w.act(hitDatabaseWindowImport) })
+	}
+	if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.resultSelection.Len() > 0 {
+		ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+		databaseActionButton(c, m.BatchSet, gfx.Icon{}, hitDatabaseWindowBatchSet, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchSet) })
+		databaseActionButton(c, m.BatchFindReplace, gfx.Icon{}, hitDatabaseWindowBatchFindReplace, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchFindReplace) })
+	}
+}
+
+// declareCopyMenu is the copy entry of the result row: the row, every shown
+// result or an INSERT statement, chosen from one place.
+func (w *databaseWindow) declareCopyMenu(c ui.C) {
+	m := w.owner.messages.Database
+	if !w.copyAnchor.Valid() {
+		w.copyMenu = false
+		return
+	}
+	ui.PopupLayer(c, popupLayer)
+	ui.Menu(c, w.copyAnchor, &w.copyMenu, func(menu *ui.MenuItems) {
+		menu.WidthRange(168, 168)
+		if menu.Item(m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowCopyRow) })
 		}
-		deleteLabel := m.DeleteRow
-		if w.profile.Kind == dbclient.Redis {
-			deleteLabel = m.DeleteKey
+		if menu.Item(m.CopyResults).Disabled(!w.canCopyResults()).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowCopyResults) })
 		}
-		if ui.Button(c, deleteLabel).Small().Ghost().Hit(hitDatabaseWindowDelete, deleteLabel).Disabled(!w.canDeleteResult()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowDelete) })
-		}
-		if w.profile.Kind == dbclient.MySQL && ui.Button(c, m.Import).Small().Ghost().Hit(hitDatabaseWindowImport, m.Import).Disabled(!w.canImportResult()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowImport) })
+		if w.profile.Kind == dbclient.MySQL {
+			if menu.Item(m.CopyInsert).Disabled(!w.canCopyInsertResult()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyInsert) })
+			}
 		}
 	})
 }
 
 func (w *databaseWindow) declareRowEditor(c ui.C) {
 	m := w.owner.messages.Database
+	title, hint, save := m.EditTitle, m.EditHint, m.Save
+	if w.inserting {
+		title, hint, save = m.AddRowTitle, m.AddRowHint, m.AddRow
+	}
 	dialog := ui.Dialog(c, ui.DialogSpec{
-		Title: m.EditTitle, Width: 620, BodyHeight: 380, Layer: dialogLayer, Scope: dialogScope,
+		Title: title, Width: 620, BodyHeight: 380, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowEditFields.At(0),
 	})
 	dialog.Body(func() {
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Paragraph(c, m.EditHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(19)
+				ui.Paragraph(c, hint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(19)
 				for index := range w.editFields {
 					field := &w.editFields[index]
 					ui.Column(c).FillWidth().Gap(4).Children(func() {
 						ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
 							ui.Text(c, field.column).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1).Ellipsis()
-							if w.profile.Kind == dbclient.MySQL && ui.Switch(c, &field.null, "").Label(m.NullValue).Changed() {
+							if w.inserting {
+								ui.Choice(c, &field.mode, []string{"default", "value", "null"}, func(value string) string {
+									switch value {
+									case "value":
+										return m.ValueOption
+									case "null":
+										return m.NullValue
+									default:
+										return m.DefaultOption
+									}
+								}).Width(150).Shrink(0)
+							} else if w.profile.Kind == dbclient.MySQL && ui.Switch(c, &field.null, "").Label(m.NullValue).Changed() {
 								field.field.Disabled = field.null
 							}
 						})
-						field.field.Disabled = field.null
+						field.field.Disabled = field.null || w.inserting && field.mode != "value"
 						ui.TextArea(c, &field.field, field.column, m.NullValue, ui.WithID(hitDatabaseWindowEditFields.At(index))).Height(52).FillWidth().Shrink(0)
 					})
 				}
@@ -648,7 +1273,7 @@ func (w *databaseWindow) declareRowEditor(c ui.C) {
 		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Save, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, m.Save).Clicked() {
+		if dialogButton(c, save, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, save).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowEditSave) })
 		}
 	})

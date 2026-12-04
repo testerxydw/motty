@@ -2,10 +2,6 @@
   <p>English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ja.md">日本語</a></p>
 
   <p>
-    <a href="assets/readme-hero.svg"><img src="assets/readme-hero.svg" width="100%" alt="Motty — a desktop SSH client: shell, files, tunnels, screens and an assistant in one window" /></a>
-  </p>
-
-  <p>
     <a href="https://qm.qq.com/cgi-bin/qm/qr?k=&group_code=1131573299"><img src="assets/badge-qq.svg" alt="QQ 群 1131573299" /></a>
     <a href="https://docs.qq.com/doc/DVXBGYnFFdm9UWkVP"><img src="assets/badge-wechat.svg" alt="微信群" /></a>
     <a href="https://discord.gg/6s5tn9H4p2"><img src="assets/badge-discord.svg" alt="Discord" /></a>
@@ -13,7 +9,9 @@
   </p>
 
   <p>
-    <a href="https://hellogithub.com/repository/t8y2/motty" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=fbc1633f6fa949a5bd4e360f16e2bb68&claim_uid=p0UjnC1TLtyvWSx&theme=neutral" alt="Featured｜HelloGitHub" width="250" height="54" /></a>
+    <a href="https://hellogithub.com/repository/t8y2/motty" target="_blank"><img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=fbc1633f6fa949a5bd4e360f16e2bb68&amp;claim_uid=p0UjnC1TLtyvWSx&amp;theme=neutral" alt="Featured｜HelloGitHub" width="250" height="54" /></a>
+    <a href="https://trendshift.io/repositories/324140?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-324140" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/324140/daily?language=Go" alt="t8y2%2Fmotty | Trendshift" width="250" height="55" /></a>
+    <a href="https://atomgit.com/t8y2/motty" target="_blank" rel="noopener noreferrer"><img src="https://atomgit.com/t8y2/motty/star/new_badge.svg" alt="AtomGit G-Star" width="250" height="54" /></a>
   </p>
 
   <p>
@@ -175,6 +173,16 @@ than typing `wsl` into PowerShell: only a shell Motty starts itself can report
 its folder. The choice stays on this computer and applies to new or reconnected
 local terminals.
 
+From a shell or file manager, run `motty --dir "my project"` to open a local
+terminal in that folder. Relative paths start in the caller's working directory.
+Use `motty --local-shell=powershell --dir "my project"` to pick a shell.
+If the directory is omitted or no longer exists, Motty uses the usual starting
+folder. If a regular Motty instance is already running, it opens the terminal
+in a new window. Add `--reuse-window` to open a tab in the most recently
+opened Motty window and bring it forward, for example
+`motty --reuse-window --dir "my project"`. With no running copy, this opens
+the first window as usual.
+
 ## Features
 
 ### The terminal
@@ -217,7 +225,8 @@ monitor headers use neutral backgrounds.
 
 Search the retained history, open HTTP/HTTPS and OSC 8 links, render
 Kitty/iTerm2/SIXEL images, send snippets, broadcast input across a split tab, or
-record a session explicitly. The terminal ships with more than two hundred
+record a session explicitly, or log the output that follows to a text file.
+The terminal ships with more than two hundred
 colour schemes, keyword highlighting and optional inline command suggestions.
 Settings keeps a short set of quick picks and opens the rest in a left-hand
 drawer; X resources files in the data folder's `schemes` directory join the

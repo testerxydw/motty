@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motty 数据库工作台 · 设计草图 v2</title>
+<style>
+:root{
+  --bg:#0d1117;--panel:#121922;--panel2:#171f2a;--panel3:#1c2531;
+  --line:#242e3a;--line2:#2e3947;--text:#e6edf3;--muted:#8b98a9;--faint:#5b6675;
+  --accent:#2dd4bf;--accent-soft:rgba(45,212,191,.12);--blue:#5aa9ff;--blue-soft:rgba(90,169,255,.12);
+  --warn:#f0b429;--warn-soft:rgba(240,180,41,.13);--danger:#ff6b6b;--danger-soft:rgba(255,107,107,.12);
+  --ok:#3fd68c;--ok-soft:rgba(63,214,140,.12);
+  --radius:6px;--mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:radial-gradient(1100px 520px at 18% -8%,#17212d 0,transparent 62%),var(--bg);
+  color:var(--text);font:13px/1.5 "Inter","Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;padding:36px 28px 80px;
+}
+a{color:var(--accent);text-decoration:none}
+.page-head{max-width:1180px;margin:0 auto 26px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.page-head h1{margin:0 0 6px;font-size:24px;letter-spacing:.2px;font-weight:650}
+.page-head p{margin:0;color:var(--muted);font-size:12.5px;max-width:760px}
+.kicker{display:inline-flex;gap:8px;align-items:center;margin-bottom:10px;font:600 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.kicker:before{content:"";width:22px;height:1px;background:var(--accent)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:11.5px}
+.legend b{color:var(--text);font-weight:600}
+main{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:44px}
+section>header{display:flex;align-items:baseline;gap:12px;margin-bottom:14px}
+section>header .no{font:600 11px/1 var(--mono);color:var(--accent);border:1px solid var(--line2);border-radius:4px;padding:4px 7px}
+section>header h2{margin:0;font-size:17px;font-weight:620}
+section>header p{margin:0;color:var(--muted);font-size:12px}
+.frame{width:1180px;max-width:100%;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);box-shadow:0 26px 70px rgba(0,0,0,.5)}
+.frame.narrow{width:820px}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-top:12px}
+.note{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:10px 12px;font-size:12px;color:var(--muted)}
+.note b{color:var(--text);font-weight:600}
+.note .pin{margin-right:6px}
+.pin{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font:600 10px/1 var(--mono);border:1px solid rgba(45,212,191,.35);vertical-align:1px}
+.pin.red{background:var(--danger-soft);color:var(--danger);border-color:rgba(255,107,107,.35)}
+.pin.blue{background:var(--blue-soft);color:var(--blue);border-color:rgba(90,169,255,.35)}
+
+/* app chrome */
+.titlebar{height:40px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#151d27,#121922)}
+.applogo{width:22px;height:22px;border-radius:5px;background:linear-gradient(135deg,#1f6f68,#2dd4bf);display:flex;align-items:center;justify-content:center;font:700 10px/1 var(--mono);color:#06201d}
+.wintitle{font-weight:600;font-size:12.5px;white-space:nowrap}
+.winaddr{color:var(--faint);font:11.5px/1 var(--mono);white-space:nowrap}
+.winspace{flex:1}
+.badge{display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 6px;border-radius:4px;border:1px solid var(--line2);background:var(--panel3);color:var(--muted);font:600 10px/1 var(--mono);letter-spacing:.04em;white-space:nowrap}
+.badge.prod{color:var(--warn);border-color:rgba(240,180,41,.35);background:var(--warn-soft)}
+.badge.ro{color:var(--blue);border-color:rgba(90,169,255,.3);background:var(--blue-soft)}
+.badge.ok{color:var(--ok);border-color:rgba(63,214,140,.3);background:var(--ok-soft)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(63,214,140,.12)}
+.dot.mut{background:var(--faint);box-shadow:none}
+
+.tabbar{height:40px;display:flex;align-items:stretch;border-bottom:1px solid var(--line);background:var(--panel);padding:0 10px;gap:2px}
+.tab{display:flex;align-items:center;gap:7px;padding:0 13px;color:var(--muted);font-size:12.5px;border-bottom:2px solid transparent;cursor:default;white-space:nowrap}
+.tab.on{color:var(--text);border-bottom-color:var(--accent);background:linear-gradient(180deg,rgba(45,212,191,.06),transparent)}
+.tab .cnt{font:600 10px/1 var(--mono);color:var(--faint);border:1px solid var(--line2);border-radius:8px;padding:2px 5px}
+.tabbar .sep{width:1px;background:var(--line);margin:9px 6px}
+.tabbar .grow{flex:1}
+.tabbar .lib{align-self:center}
+
+.workspace{display:flex;height:600px;min-height:0}
+.rail{width:262px;flex:0 0 262px;border-right:1px solid var(--line);display:flex;flex-direction:column;background:#101720}
+.rail-head{padding:10px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+.rail-title{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--muted)}
+.rail-title .grow{flex:1}
+.search{height:30px;display:flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--line2);border-radius:5px;background:#0e141c;color:var(--faint);font-size:12px}
+.search .k{margin-left:auto;font:10px/1 var(--mono);border:1px solid var(--line2);border-radius:3px;padding:2px 4px;color:var(--faint)}
+.tree{flex:1;overflow:auto;padding:8px 6px;font-size:12.5px}
+.tnode{display:flex;align-items:center;gap:7px;height:28px;padding:0 8px;border-radius:4px;color:var(--muted);white-space:nowrap;cursor:default}
+.tnode .caret{width:10px;color:var(--faint);font-size:9px}
+.tnode .ico{width:16px;text-align:center;color:var(--faint);font:600 9px/1 var(--mono)}
+.tnode.on{background:var(--accent-soft);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+.tnode .grow{flex:1;overflow:hidden;text-overflow:ellipsis}
+.tnode .mini{opacity:0;display:flex;gap:4px}
+.tnode:hover .mini{opacity:1}
+.tnode .mini span{width:18px;height:18px;border-radius:3px;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--muted);background:var(--panel2)}
+.tnode .cnt{font:10px/1 var(--mono);color:var(--faint)}
+.rail-foot{border-top:1px solid var(--line);padding:8px 10px;display:flex;align-items:center;gap:6px;color:var(--faint);font:11px/1.2 var(--mono)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--panel)}
+.toolbar{height:38px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--line);min-width:0;overflow:hidden}
+.toolbar .grow{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--line2);border-radius:5px;background:var(--panel2);color:var(--text);font-size:12px;white-space:nowrap;cursor:default}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{border-color:var(--line2);color:var(--text)}
+.btn.primary{background:linear-gradient(180deg,#2ec9b7,#22a99c);border-color:#2dd4bf;color:#052a26;font-weight:650}
+.btn.danger{color:var(--danger);border-color:rgba(255,107,107,.35);background:var(--danger-soft)}
+.btn.sm{height:23px;padding:0 7px;font-size:11.5px}
+.btn .icon{font:600 10px/1 var(--mono);opacity:.85}
+.chip{display:inline-flex;align-items:center;gap:5px;height:23px;padding:0 7px;border-radius:4px;border:1px solid rgba(45,212,191,.32);background:var(--accent-soft);color:var(--accent);font-size:11.5px;white-space:nowrap}
+.chip .x{color:rgba(45,212,191,.7);font-weight:700}
+.chip.blue{border-color:rgba(90,169,255,.32);background:var(--blue-soft);color:var(--blue)}
+.chip.blue .x{color:rgba(90,169,255,.7)}
+.sep-v{width:1px;height:18px;background:var(--line2);margin:0 3px}
+.statusline{height:26px;display:flex;align-items:center;gap:10px;padding:0 10px;border-bottom:1px solid var(--line);color:var(--muted);font-size:11.5px;background:#101720}
+.statusline .grow{flex:1}
+.statusline .mono{font-family:var(--mono);font-size:11px}
+.actions{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:#111925;min-height:38px}
+.actions .name{font:600 12px/1 var(--mono);color:var(--text)}
+.actions .grow{flex:1}
+.gridwrap{flex:1;overflow:hidden;position:relative;background:#0e141c}
+.grid{width:100%;border-collapse:separate;border-spacing:0;font:12px/1 var(--mono)}
+.grid th{position:sticky;top:0;z-index:2;height:32px;text-align:left;padding:0 10px;background:var(--panel3);color:var(--muted);font-weight:600;border-bottom:1px solid var(--line2);white-space:nowrap}
+.grid th .arrow{color:var(--accent);margin-left:4px;font-size:10px}
+.grid td{height:30px;padding:0 10px;border-bottom:1px solid #1a222d;color:#c9d3df;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.grid tr:nth-child(even) td{background:#111823}
+.grid tr.sel td{background:rgba(45,212,191,.09)}
+.grid tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.grid .null{color:var(--faint);font-style:italic}
+.grid .num{color:#9db4cc;text-align:right}
+.grid .pk{color:var(--warn)}
+.grid .check{width:28px;padding:0;text-align:center;color:var(--faint)}
+.pager{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;border-top:1px solid var(--line);background:#101720;color:var(--muted);font-size:11.5px}
+.pager .grow{flex:1}
+.pgbtn{min-width:22px;height:22px;padding:0 6px;border:1px solid var(--line2);border-radius:4px;display:flex;align-items:center;justify-content:center;font:11px/1 var(--mono);color:var(--muted)}
+.pgbtn.on{background:var(--accent-soft);border-color:rgba(45,212,191,.35);color:var(--accent)}
+
+.inspector{height:176px;flex:0 0 176px;border-top:1px solid var(--line2);background:var(--panel2);display:flex;flex-direction:column}
+.insp-head{height:34px;display:flex;align-items:center;gap:10px;padding:0 10px;border-bottom:1px solid var(--line)}
+.insp-head .col{font-weight:600;font-size:12px}
+.insp-head .meta{color:var(--faint);font:11px/1 var(--mono)}
+.insp-head .grow{flex:1}
+.insp-body{flex:1;display:flex;min-height:0}
+.insp-code{flex:1;padding:10px 12px;font:12px/1.7 var(--mono);color:#c9d3df;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.insp-code .k{color:#7dd3fc}
+.insp-code .s{color:#86efac}
+.insp-side{width:200px;border-left:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:6px}
+.kv{display:flex;justify-content:space-between;gap:8px;font:11px/1.6 var(--mono);color:var(--muted)}
+.kv b{color:var(--text);font-weight:500}
+.splitter{height:5px;cursor:row-resize;background:linear-gradient(180deg,transparent,rgba(45,212,191,.25),transparent)}
+
+/* query editor */
+.editor{height:236px;flex:0 0 236px;display:flex;flex-direction:column;background:#0c1219;border-bottom:1px solid var(--line2)}
+.code{flex:1;display:flex;font:12.5px/1.9 var(--mono);overflow:auto}
+.gutter{padding:8px 8px 8px 12px;color:#3c4756;text-align:right;user-select:none;background:#0c1219}
+.codearea{flex:1;padding:8px 12px;white-space:pre;color:#c9d3df}
+.codearea .kw{color:#7dd3fc}
+.codearea .fn{color:#c4b5fd}
+.codearea .str{color:#86efac}
+.codearea .num{color:#f0b429}
+.codearea .cm{color:#5b6675}
+.runtag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent);font:600 10px/1 var(--mono);margin-left:8px}
+
+/* structure */
+.subtabs{height:34px;display:flex;align-items:center;gap:2px;padding:0 10px;border-bottom:1px solid var(--line)}
+.subtab{height:34px;display:flex;align-items:center;padding:0 10px;color:var(--muted);font-size:12px;border-bottom:2px solid transparent}
+.subtab.on{color:var(--text);border-bottom-color:var(--accent)}
+.struct{flex:1;padding:10px;overflow:auto;background:#0e141c}
+.struct table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+.struct th{height:30px;text-align:left;padding:0 9px;background:var(--panel3);color:var(--muted);font-weight:600;border-bottom:1px solid var(--line2);white-space:nowrap}
+.struct td{height:30px;padding:0 9px;border-bottom:1px solid #1a222d;white-space:nowrap;color:#c9d3df}
+.struct .muted{color:var(--faint)}
+.tag{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:3px;font:600 9.5px/1 var(--mono);letter-spacing:.03em}
+.tag.pk{background:var(--warn-soft);color:var(--warn);border:1px solid rgba(240,180,41,.3)}
+.tag.nn{background:var(--blue-soft);color:var(--blue);border:1px solid rgba(90,169,255,.28)}
+.tag.ix{background:var(--accent-soft);color:var(--accent);border:1px solid rgba(45,212,191,.28)}
+
+/* drawer */
+.drawer{width:392px;border-left:1px solid var(--line2);background:#101822;display:flex;flex-direction:column}
+.drawer-head{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line)}
+.drawer-head b{font-size:12.5px}
+.drawer-head .grow{flex:1}
+.drawer-body{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.fieldrow{display:grid;grid-template-columns:16px 1fr 96px 44px 1fr;gap:6px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--panel2);padding:6px}
+.fieldrow .h{color:var(--faint);font-size:11px;text-align:center}
+.inp{height:24px;border:1px solid var(--line2);border-radius:4px;background:#0e141c;color:var(--text);display:flex;align-items:center;padding:0 7px;font:11.5px/1 var(--mono)}
+.inp.sel:after{content:"▾";margin-left:auto;color:var(--faint)}
+.drawer-foot{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.diff{border:1px solid var(--line);border-radius:5px;background:#0e141c;padding:8px;font:11px/1.7 var(--mono);color:var(--muted)}
+.diff .add{color:var(--ok)}
+.diff .del{color:var(--danger)}
+
+/* redis + sessions */
+.two{display:flex;gap:10px;padding:10px;min-height:0;flex:1}
+.card{flex:1;border:1px solid var(--line);border-radius:6px;background:#101720;display:flex;flex-direction:column;min-width:0}
+.card h4{margin:0;height:32px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line);font-size:12px;font-weight:600}
+.card .body{flex:1;overflow:auto;padding:8px 10px}
+.mono{font-family:var(--mono);font-size:11.5px}
+.list{display:flex;flex-direction:column;gap:6px}
+.kvv{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed #1c2531;font-size:11.5px;color:var(--muted)}
+.kvv b{color:var(--text);font-weight:500;font-family:var(--mono);font-size:11px}
+.monitor{flex:1;display:flex;flex-direction:column;background:#0b1016;font:11.5px/1.7 var(--mono)}
+.monitor .line{display:flex;gap:10px;padding:0 10px;white-space:pre;color:#b7c3d0}
+.monitor .t{color:#5b6675}
+.monitor .cmd{color:#7dd3fc}
+
+/* dialogs */
+.overlay{position:relative;height:100%;min-height:420px;background:rgba(5,8,12,.55);display:flex;align-items:center;justify-content:center}
+.dialog{width:560px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden}
+.dialog h3{margin:0;height:40px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid var(--line);font-size:13px}
+.dialog .body{padding:14px;display:flex;flex-direction:column;gap:10px}
+.dialog .foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:#101720}
+.steps{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--faint)}
+.steps .s{display:flex;align-items:center;gap:6px}
+.steps .s.on{color:var(--accent)}
+.steps .n{width:16px;height:16px;border-radius:50%;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;font:600 9px/1 var(--mono)}
+.steps .s.on .n{background:var(--accent-soft);border-color:rgba(45,212,191,.4)}
+.checkline{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);font-size:12px;color:var(--muted)}
+.box{width:14px;height:14px;border:1px solid var(--line2);border-radius:3px;flex:0 0 14px;margin-top:2px}
+.box.on{background:var(--accent);border-color:var(--accent);position:relative}
+.box.on:after{content:"✓";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10px;color:#052a26;font-weight:700}
+
+/* spec tables */
+.matrix{width:100%;border-collapse:collapse;font-size:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.matrix th,.matrix td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.matrix th{background:var(--panel2);color:var(--muted);font-weight:600;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.matrix td{color:#c9d3df}
+.matrix tr:last-child td{border-bottom:0}
+.matrix .ok{color:var(--ok)}
+.matrix .no{color:var(--danger)}
+.matrix .part{color:var(--warn)}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.phase{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px}
+.phase .tagline{font:600 10px/1 var(--mono);letter-spacing:.1em;color:var(--accent);text-transform:uppercase}
+.phase h4{margin:8px 0 6px;font-size:13px}
+.phase p{margin:0;color:var(--muted);font-size:12px}
+.phase ul{margin:8px 0 0;padding-left:16px;color:var(--muted);font-size:12px}
+.phase li{margin:3px 0}
+.flow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.flow .step{border:1px solid var(--line2);border-radius:5px;padding:6px 9px;background:var(--panel2)}
+.flow .arr{color:var(--faint)}
+</style>
+</head>
+<body>
+
+<header class="page-head">
+  <div>
+    <div class="kicker">Motty · Database Workbench</div>
+    <h1>数据库工作台设计草图 v2</h1>
+    <p>以 electerm 的数据库能力为参考，统一 Motty 数据库页的信息架构、工具条、筛选与排序、结构设计器、Redis 与会话监控；所有草图均为交互规格，不含最终配色定稿。</p>
+  </div>
+  <div class="legend">
+    <span><b>基准</b> 1180 × 720</span>
+    <span><b>密度</b> 行高 30 / 工具条 38</span>
+    <span><b>语义色</b> 青=主操作 蓝=只读 黄=生产 红=危险</span>
+  </div>
+</header>
+
+<main>
+
+<!-- 01 IA -->
+<section>
+  <header><span class="no">01</span><h2>信息架构</h2><p>一个窗口 = 一个连接；顶部放风险与连接状态，左侧放对象，主区按任务分页。</p></header>
+  <div class="frame">
+    <div class="titlebar">
+      <div class="applogo">M</div>
+      <div class="wintitle">tgfon · tgform_operation_log</div>
+      <div class="winaddr">192.168.123.128:3306/tgfon</div>
+      <span class="badge ok"><span class="dot"></span>已连接</span>
+      <span class="badge prod">PROD</span>
+      <span class="badge ro">只读</span>
+      <div class="winspace"></div>
+      <span class="badge">MySQL 8.0.36</span>
+    </div>
+    <div class="tabbar">
+      <div class="tab on">数据</div><div class="tab">查询</div><div class="tab">结构</div><div class="tab">会话</div>
+      <div class="sep"></div><div class="tab">键空间</div><div class="tab">控制台</div><div class="tab">监控</div>
+      <div class="grow"></div><div class="btn ghost sm lib">查询库</div>
+    </div>
+    <div class="workspace" style="height:470px">
+      <div class="rail">
+        <div class="rail-head">
+          <div class="rail-title">对象 <span class="grow"></span><span class="badge">刷新</span></div>
+          <div class="search">搜索表、视图、字段<span class="k">/</span></div>
+        </div>
+        <div class="tree">
+          <div class="tnode"><span class="caret">▾</span><span class="ico">DB</span><span class="grow">tgfon</span><span class="cnt">12</span></div>
+          <div class="tnode" style="padding-left:26px"><span class="ico">T</span><span class="grow">tgform_operation_log</span><span class="mini"><span>›</span></span></div>
+          <div class="tnode" style="padding-left:26px"><span class="ico">T</span><span class="grow">tgform_user</span></div>
+          <div class="tnode" style="padding-left:26px"><span class="ico">T</span><span class="grow">tgform_order</span></div>
+          <div class="tnode" style="padding-left:26px"><span class="ico">V</span><span class="grow">v_order_daily</span></div>
+          <div style="height:6px"></div>
+          <div class="tnode"><span class="caret">▸</span><span class="ico">DB</span><span class="grow">mysql</span><span class="cnt">31</span></div>
+          <div class="tnode"><span class="caret">▸</span><span class="ico">DB</span><span class="grow">information_schema</span></div>
+        </div>
+        <div class="rail-foot"><span class="dot"></span><span>192.168.123.128:3306</span><span class="grow" style="flex:1"></span><span>SSH</span></div>
+      </div>
+      <div class="main">
+        <div class="toolbar">
+          <span class="btn sm">筛选</span><span class="btn sm">排序</span><span class="btn sm">列</span>
+          <span class="sep-v"></span>
+          <span class="btn sm ghost">导入</span><span class="btn sm ghost">导出</span>
+          <span class="grow"></span>
+          <span class="mono" style="color:var(--muted);font-size:11px">1–50 / 11,208</span>
+        </div>
+        <div class="gridwrap">
+          <table class="grid">
+            <tr><th class="check"></th><th>id <span class="arrow">↑</span></th><th>operator</th><th>operator_type</th><th>client_ip</th><th>created_at</th><th>status</th></tr>
+            <tr class="sel"><td class="check">☑</td><td class="num pk">10241</td><td>admin</td><td>staff</td><td>10.0.0.12</td><td>2026-12-02 10:41:02</td><td><span class="badge ok">success</span></td></tr>
+            <tr><td class="check">☐</td><td class="num pk">10240</td><td>operator</td><td>system</td><td>10.0.0.8</td><td>2026-12-02 10:39:51</td><td><span class="badge ok">success</span></td></tr>
+            <tr><td class="check">☐</td><td class="num pk">10239</td><td>guest</td><td>guest</td><td class="null">NULL</td><td>2026-12-02 10:38:17</td><td><span class="badge">failed</span></td></tr>
+            <tr><td class="check">☐</td><td class="num pk">10238</td><td>admin</td><td>staff</td><td>10.0.0.12</td><td>2026-12-02 10:31:44</td><td><span class="badge ok">success</span></td></tr>
+          </table>
+        </div>
+        <div class="inspector" style="height:120px;flex-basis:120px">
+          <div class="insp-head"><span class="col">created_at</span><span class="meta">行 1 · 19 字符</span><span class="grow"></span><span class="btn sm ghost">复制值</span><span class="btn sm ghost">编辑行</span><span class="btn sm ghost">关闭</span></div>
+          <div class="insp-body"><div class="insp-code">2026-12-02 10:41:02</div></div>
+        </div>
+        <div class="statusline"><span class="dot"></span><span>已连接</span><span class="mono">112 ms</span><span class="grow"></span><span>筛选 1 · 排序 1</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>连接与风险常驻顶栏</b>：连接名、地址、引擎、PROD/只读徽标、连接点；重连与刷新放右侧，任何页面都可见。</div>
+    <div class="note"><span class="pin">2</span><b>任务分页</b>：数据 / 查询 / 结构 / 会话；Redis 连接自动替换为键空间 / 控制台 / 监控，标签按内容宽度排列。</div>
+    <div class="note"><span class="pin">3</span><b>左侧对象树</b>：搜索、库/表/视图、悬停行内动作（浏览、查询、结构、复制名），底部固定连接地址。</div>
+    <div class="note"><span class="pin">4</span><b>主区三段</b>：工具条（左）→ 数据区（中）→ 检查器（下，可拖动高度）→ 状态行。</div>
+  </div>
+</section>
+
+<!-- 02 data -->
+<section>
+  <header><span class="no">02</span><h2>数据页</h2><p>菜单与设置全部靠左上；已应用的筛选、排序以 chip 形式紧跟在入口后面。</p></header>
+  <div class="frame">
+    <div class="toolbar">
+      <span class="btn sm">筛选 (2)</span><span class="btn sm">排序 (1)</span><span class="btn sm">列</span>
+      <span class="chip">status = success <span class="x">×</span></span>
+      <span class="chip blue">created_at ↓ <span class="x">×</span></span>
+      <span class="sep-v"></span>
+      <span class="btn sm ghost">新增行</span><span class="btn sm ghost">删除行</span><span class="btn sm ghost">复制 INSERT</span>
+      <span class="grow"></span>
+      <span class="btn sm ghost">导入</span><span class="btn sm ghost">导出 CSV</span><span class="btn sm ghost">刷新</span>
+    </div>
+    <div class="statusline">
+      <span class="dot"></span><span>app.users</span><span class="mono">50 行 / 页</span><span class="grow"></span>
+      <span>共 11,208 行 · 112 ms</span>
+    </div>
+    <div class="actions">
+      <span class="name">app.users</span><span class="badge">3 列被隐藏</span>
+      <span class="grow"></span>
+      <span class="btn sm ghost">复制行</span><span class="btn sm ghost">复制结果</span><span class="btn sm ghost">批量编辑</span>
+    </div>
+    <div class="gridwrap" style="height:300px">
+      <table class="grid">
+        <tr><th class="check"></th><th>id <span class="arrow">↑</span></th><th>name</th><th>email</th><th>role</th><th>last_login</th><th>note</th></tr>
+        <tr class="sel"><td class="check">☑</td><td class="num pk">1</td><td>Ada</td><td>ada@example.test</td><td><span class="badge">admin</span></td><td>2026-12-01 09:12</td><td class="null">NULL</td></tr>
+        <tr><td class="check">☐</td><td class="num pk">2</td><td>Lin</td><td>lin@example.test</td><td><span class="badge">staff</span></td><td>2026-11-30 18:03</td><td>试用</td></tr>
+        <tr><td class="check">☐</td><td class="num pk">3</td><td>Kai</td><td>kai@example.test</td><td><span class="badge">staff</span></td><td class="null">NULL</td><td class="null">NULL</td></tr>
+      </table>
+    </div>
+    <div class="pager"><span>显示 1–50</span><span class="grow"></span><span class="pgbtn">‹</span><span class="pgbtn on">1</span><span class="pgbtn">2</span><span class="pgbtn">3</span><span class="pgbtn">›</span><span>共 11,208</span><span class="btn sm ghost">50 / 页</span></div>
+    <div class="inspector" style="height:150px;flex-basis:150px">
+      <div class="insp-head"><span class="col">email</span><span class="meta">行 1 · 列 3 · 16 字符</span><span class="grow"></span><span class="btn sm ghost">复制值</span><span class="btn sm ghost">编辑行</span><span class="btn sm ghost">关闭</span></div>
+      <div class="insp-body">
+        <div class="insp-code">ada@example.test</div>
+        <div class="insp-side">
+          <div class="kv"><span>列</span><b>email</b></div>
+          <div class="kv"><span>类型</span><b>varchar(120)</b></div>
+          <div class="kv"><span>可空</span><b>否</b></div>
+          <div class="kv"><span>行号</span><b>1</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>一级入口靠左</b>：筛选 / 排序 / 列永远在最左；行操作、导入导出紧随其后；分页和统计固定右侧。</div>
+    <div class="note"><span class="pin">2</span><b>chip 即状态</b>：筛选、排序都显示为可点击 chip；点排序 chip 切换升降序，点 × 立即移除并重查。</div>
+    <div class="note"><span class="pin">3</span><b>检查器在下</b>：整行宽、可拖动高度；默认隐藏，点单元格自动展开；头部放列/行/长度与复制、编辑、关闭。</div>
+    <div class="note"><span class="pin">4</span><b>表格</b>：表头点击=单列排序（升/降），列宽用“列”面板滑杆调整，右侧留白由均分布局消除。</div>
+  </div>
+</section>
+
+<!-- 03 query -->
+<section>
+  <header><span class="no">03</span><h2>查询页</h2><p>编辑器与结果上下分屏；结果支持多结果集页签，工具栏与数据页同一套规则。</p></header>
+  <div class="frame">
+    <div class="toolbar">
+      <span class="btn primary sm">运行 <span class="icon">⌘↵</span></span>
+      <span class="btn sm ghost">取消</span><span class="btn sm ghost">格式化</span><span class="btn sm ghost">解释</span>
+      <span class="sep-v"></span><span class="btn sm ghost">历史</span><span class="btn sm ghost">收藏</span><span class="btn sm ghost">AI</span>
+      <span class="grow"></span><span class="badge ro">只读</span><span class="badge">LIMIT 1000</span>
+    </div>
+    <div class="editor">
+      <div class="code">
+        <div class="gutter">1<br>2<br>3<br>4<br>5<br>6</div>
+        <div class="codearea"><span class="kw">SELECT</span> id, operator, operator_type, client_ip, created_at
+<span class="kw">FROM</span> tgform_operation_log
+<span class="kw">WHERE</span> status = <span class="str">'success'</span>
+  <span class="kw">AND</span> created_at &gt;= <span class="str">'2026-12-01'</span>
+<span class="kw">ORDER BY</span> id <span class="kw">DESC</span>
+<span class="kw">LIMIT</span> <span class="num">50</span>;</div>
+      </div>
+    </div>
+    <div class="subtabs">
+      <div class="subtab on">结果 1 <span class="badge" style="margin-left:6px">50 行</span></div>
+      <div class="subtab">结果 2 <span class="badge" style="margin-left:6px">1 行</span></div>
+      <div class="subtab">消息</div>
+      <div class="subtab" style="color:var(--danger)">错误</div>
+      <div style="flex:1"></div><div class="btn ghost sm">导出</div>
+    </div>
+    <div class="toolbar" style="height:34px;border-bottom:1px solid var(--line)">
+      <span class="btn sm">筛选</span><span class="btn sm">排序</span><span class="btn sm">列</span>
+      <span class="grow"></span><span class="mono" style="font-size:11px;color:var(--muted)">1–50 / 50</span>
+    </div>
+    <div class="gridwrap" style="height:186px">
+      <table class="grid">
+        <tr><th class="check"></th><th>id <span class="arrow">↓</span></th><th>operator</th><th>operator_type</th><th>client_ip</th><th>created_at</th></tr>
+        <tr class="sel"><td class="check">☑</td><td class="num pk">10241</td><td>admin</td><td>staff</td><td>10.0.0.12</td><td>2026-12-02 10:41:02</td></tr>
+        <tr><td class="check">☐</td><td class="num pk">10240</td><td>operator</td><td>system</td><td>10.0.0.8</td><td>2026-12-02 10:39:51</td></tr>
+        <tr><td class="check">☐</td><td class="num pk">10239</td><td>guest</td><td>guest</td><td class="null">NULL</td><td>2026-12-02 10:38:17</td></tr>
+      </table>
+    </div>
+    <div class="pager"><span>50 行 · 18 ms</span><span class="grow"></span><span class="pgbtn">‹</span><span class="pgbtn on">1</span><span class="pgbtn">›</span></div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>运行/取消相邻</b>，危险语句在运行前弹出确认；生产连接默认只读，写语句需先解锁并二次确认。</div>
+    <div class="note"><span class="pin">2</span><b>多结果集</b>：按语句顺序生成“结果 N”页签，另有“消息/错误”页；每页独立筛选、排序、导出与分页。</div>
+    <div class="note"><span class="pin">3</span><b>结果可查看</b>：点单元格在下方展开检查器（与数据页同一组件），长文本/JSON 可格式化、复制。</div>
+    <div class="note"><span class="pin">4</span><b>历史 / 收藏 / AI</b>：历史按连接记录成功与失败；收藏进查询库；AI 产出只写入编辑器，不自动执行。</div>
+  </div>
+</section>
+
+<!-- 04 structure -->
+<section>
+  <header><span class="no">04</span><h2>结构页与表设计器</h2><p>结构只读展示与设计器分离；设计器只生成 SQL，不直接执行。</p></header>
+  <div class="frame">
+    <div class="toolbar">
+      <span class="btn sm primary">设计器</span><span class="btn sm ghost">复制表</span><span class="btn sm ghost">导出字典</span>
+      <span class="sep-v"></span><span class="btn sm ghost">结构对比</span><span class="btn sm ghost">ER 关系</span>
+      <span class="grow"></span><span class="btn sm ghost">刷新</span>
+    </div>
+    <div class="subtabs">
+      <div class="subtab on">字段 <span class="badge" style="margin-left:6px">13</span></div>
+      <div class="subtab">索引 <span class="badge" style="margin-left:6px">4</span></div>
+      <div class="subtab">外键</div><div class="subtab">DDL</div>
+    </div>
+    <div style="display:flex;flex:1;min-height:0">
+      <div class="struct">
+        <table>
+          <tr><th>字段</th><th>类型</th><th>可空</th><th>默认</th><th>额外</th><th>注释</th></tr>
+          <tr><td class="pk">id <span class="tag pk">PK</span></td><td>bigint unsigned</td><td>否</td><td class="muted">—</td><td>auto_increment</td><td class="muted">主键</td></tr>
+          <tr><td>operator</td><td>varchar(64)</td><td>否</td><td class="muted">''</td><td class="muted">—</td><td>操作人</td></tr>
+          <tr><td>operator_type</td><td>varchar(32)</td><td>是</td><td class="muted">NULL</td><td class="muted">—</td><td>操作人类型</td></tr>
+          <tr><td>client_ip</td><td>varchar(64)</td><td>是</td><td class="muted">NULL</td><td class="muted">—</td><td>客户端 IP <span class="tag ix">IDX</span></td></tr>
+          <tr><td>created_at</td><td>datetime</td><td>否</td><td>CURRENT_TIMESTAMP</td><td class="muted">—</td><td>创建时间 <span class="tag ix">IDX</span></td></tr>
+          <tr><td>status</td><td>varchar(16)</td><td>否</td><td>'success'</td><td class="muted">—</td><td>结果状态</td></tr>
+        </table>
+      </div>
+      <div class="drawer">
+        <div class="drawer-head"><b>表设计器</b><span class="badge">草稿</span><span class="grow" style="flex:1"></span><span class="btn sm ghost">关闭</span></div>
+        <div class="drawer-body">
+          <div class="fieldrow"><span class="h">≡</span><div class="inp">status</div><div class="inp sel">varchar(16)</div><div class="inp" style="justify-content:center">NN</div><div class="inp">'success'</div></div>
+          <div class="fieldrow" style="border-color:rgba(63,214,140,.35)"><span class="h">＋</span><div class="inp">remark</div><div class="inp sel">varchar(255)</div><div class="inp" style="justify-content:center">NULL</div><div class="inp">NULL</div></div>
+          <div class="fieldrow" style="border-color:rgba(255,107,107,.3)"><span class="h">≡</span><div class="inp" style="text-decoration:line-through;color:var(--faint)">note</div><div class="inp sel">text</div><div class="inp" style="justify-content:center">NULL</div><div class="inp">NULL</div></div>
+          <div class="diff">变更 3 处
+<span class="add">+ ADD COLUMN remark varchar(255) NULL</span>
+<span class="del">- DROP COLUMN note</span>
+<span>~ MODIFY status varchar(16) NOT NULL DEFAULT 'success'</span></div>
+          <div class="note" style="margin:0">设计器不会执行 SQL。点击“生成 SQL”只会把 ALTER 语句写入查询编辑器，仍需手动运行与确认。</div>
+        </div>
+        <div class="drawer-foot">
+          <div class="btn primary" style="justify-content:center">生成 SQL（不执行）</div>
+          <div class="btn ghost" style="justify-content:center">放弃变更</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>结构只读</b>：字段/索引/外键/DDL 四个子页，标签靠左紧凑排列，不占满整行。</div>
+    <div class="note"><span class="pin">2</span><b>设计器为草稿</b>：新增/修改/删除字段与索引，实时汇总变更；生成 SQL 后进入查询页，不直接执行。</div>
+    <div class="note"><span class="pin">3</span><b>差异可视化</b>：新增绿、删除红、修改黄；DDL 预览与变更清单一一对应。</div>
+    <div class="note"><span class="pin">4</span><b>延展入口</b>：复制表、导出数据字典、结构对比、ER 关系；先做入口与只读视图，再做同步执行。</div>
+  </div>
+</section>
+
+<!-- 05 redis -->
+<section>
+  <header><span class="no">05</span><h2>Redis 页</h2><p>键空间、控制台、监控三页；SCAN 分页与大 Key 扫描是核心差异能力。</p></header>
+  <div class="frame">
+    <div class="tabbar"><div class="tab on">键空间</div><div class="tab">控制台</div><div class="tab">监控</div><div class="grow"></div><span class="badge ok"><span class="dot"></span>db0 · 1.2M keys</span></div>
+    <div class="toolbar">
+      <span class="btn sm">扫描</span><span class="btn sm ghost">前缀</span>
+      <span class="inp" style="width:220px">user:*</span>
+      <span class="btn sm ghost">类型：全部</span>
+      <span class="sep-v"></span><span class="btn sm ghost">新建键</span><span class="btn sm ghost">大 Key 扫描</span>
+      <span class="grow"></span><span class="mono" style="font-size:11px;color:var(--muted)">cursor 0 · 已扫描 1,024</span>
+    </div>
+    <div style="display:flex;flex:1;min-height:0">
+      <div class="rail" style="width:300px;flex:0 0 300px">
+        <div class="tree">
+          <div class="tnode on"><span class="ico">S</span><span class="grow">user:1001</span><span class="cnt">string</span></div>
+          <div class="tnode"><span class="ico">H</span><span class="grow">user:1002:profile</span><span class="cnt">hash</span></div>
+          <div class="tnode"><span class="ico">Z</span><span class="grow">rank:daily</span><span class="cnt">zset</span></div>
+          <div class="tnode"><span class="ico">L</span><span class="grow">queue:mail</span><span class="cnt">list</span></div>
+          <div class="tnode"><span class="ico">S</span><span class="grow">session:ab12</span><span class="cnt">TTL 32m</span></div>
+        </div>
+        <div class="rail-foot"><span>SCAN 游标分页</span></div>
+      </div>
+      <div class="main" style="border-left:1px solid var(--line)">
+        <div class="actions"><span class="name">user:1002:profile</span><span class="badge">hash</span><span class="badge">TTL 1h 12m</span><span class="grow"></span><span class="btn sm ghost">刷新</span><span class="btn sm ghost">TTL</span><span class="btn sm danger">删除</span></div>
+        <div class="struct" style="padding:12px">
+          <table>
+            <tr><th style="width:180px">field</th><th>value</th><th style="width:90px">操作</th></tr>
+            <tr><td class="mono">name</td><td class="mono">Ada</td><td><span class="btn sm ghost">编辑</span></td></tr>
+            <tr><td class="mono">email</td><td class="mono">ada@example.test</td><td><span class="btn sm ghost">编辑</span></td></tr>
+            <tr><td class="mono">role</td><td class="mono">admin</td><td><span class="btn sm ghost">编辑</span></td></tr>
+          </table>
+        </div>
+        <div class="statusline"><span class="dot"></span><span>3 个字段</span><span class="grow"></span><span class="mono">HEX / 文本切换</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>SCAN 优先</b>：模式、类型、游标、已扫描数量常驻工具条；不用 KEYS 阻塞实例。</div>
+    <div class="note"><span class="pin">2</span><b>类型化编辑器</b>：string/hash/list/set/zset/stream 分别渲染，支持 TTL 与删除预览。</div>
+    <div class="note"><span class="pin">3</span><b>控制台</b>：命令白名单 + 生产确认；输出与历史同屏，危险命令禁用。</div>
+    <div class="note"><span class="pin">4</span><b>监控</b>：MONITOR / Profiler / PubSub 流式视图，环形缓冲上限 5,000 行，可暂停、清空、复制。</div>
+  </div>
+</section>
+
+<!-- 06 sessions -->
+<section>
+  <header><span class="no">06</span><h2>会话页</h2><p>客户端与服务状态并排；自动刷新默认关闭，打开后显示间隔与上次成功时间。</p></header>
+  <div class="frame">
+    <div class="toolbar">
+      <span class="badge ok">自动刷新</span><span class="btn sm ghost">10 秒</span>
+      <span class="mono" style="font-size:11px;color:var(--muted)">上次成功 10:41:02</span>
+      <span class="grow"></span><span class="btn sm ghost">刷新</span><span class="btn sm ghost">重连</span>
+    </div>
+    <div class="two">
+      <div class="card">
+        <h4>客户端会话 <span class="badge">8</span><span style="flex:1"></span><span class="btn sm danger">终止选中</span></h4>
+        <div class="body">
+          <table class="grid" style="font-size:11.5px">
+            <tr><th class="check"></th><th>Id</th><th>User</th><th>Host</th><th>DB</th><th>Command</th><th>Time</th><th>State</th></tr>
+            <tr class="sel"><td class="check">☑</td><td class="num">118</td><td>root</td><td>10.0.0.12</td><td>tgfon</td><td>Query</td><td class="num">12</td><td><span class="badge ok">active</span></td></tr>
+            <tr><td class="check">☐</td><td class="num">117</td><td>app</td><td>10.0.0.8</td><td>tgfon</td><td>Sleep</td><td class="num">840</td><td><span class="badge">sleep</span></td></tr>
+          </table>
+        </div>
+      </div>
+      <div class="card" style="max-width:360px">
+        <h4>服务状态</h4>
+        <div class="body list">
+          <div class="kvv"><span>版本</span><b>8.0.36</b></div>
+          <div class="kvv"><span>运行时长</span><b>32d 4h</b></div>
+          <div class="kvv"><span>连接数</span><b>8 / 151</b></div>
+          <div class="kvv"><span>QPS</span><b>142</b></div>
+          <div class="kvv"><span>缓冲池命中</span><b>99.7%</b></div>
+          <div class="kvv"><span>只读</span><b>是</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin">1</span><b>只读视图</b>与写操作分离：终止会话是危险操作，需勾选确认并受生产保护约束。</div>
+    <div class="note"><span class="pin">2</span><b>自动刷新</b>：10 秒轮询，显示上次成功时间；失败时保留上次数据并标红。</div>
+    <div class="note"><span class="pin">3</span><b>两栏并排</b>：客户端会话可滚动，服务状态固定宽度，窄窗口自动上下堆叠。</div>
+    <div class="note"><span class="pin">4</span><b>列随引擎</b>：MySQL / PostgreSQL 使用各自的会话列定义，不共用一套假字段。</div>
+  </div>
+</section>
+
+<!-- 07 dialogs -->
+<section>
+  <header><span class="no">07</span><h2>导入、导出与危险确认</h2><p>三步向导；所有写操作都有影响清单与显式确认。</p></header>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+    <div class="frame narrow" style="width:100%">
+      <div class="overlay">
+        <div class="dialog">
+          <h3>导入数据 <span class="badge" style="margin-left:8px">app.users</span></h3>
+          <div class="body">
+            <div class="steps"><span class="s on"><span class="n">1</span>选择文件</span><span class="arr">→</span><span class="s"><span class="n">2</span>字段映射</span><span class="arr">→</span><span class="s"><span class="n">3</span>预览执行</span></div>
+            <div class="checkline"><div class="box on"></div><div><b style="color:var(--text)">users.csv</b> · 12,408 行 · UTF-8<br><span class="mono" style="font-size:11px;color:var(--faint)">分隔符 , · 首行为表头 · 预估 3.2 MB</span></div></div>
+            <div class="checkline"><div class="box"></div><div>跳过首行 / 空行忽略 / 冲突时停止<br><span style="color:var(--faint)">冲突策略与批大小可在下一步调整</span></div></div>
+            <div class="note" style="margin:0">导入会写入数据。生产连接需先解锁只读，并勾选下方确认。</div>
+            <div class="checkline"><div class="box"></div><div>我确认向 <b style="color:var(--warn)">PROD / app.users</b> 写入 12,408 行</div></div>
+          </div>
+          <div class="foot"><span class="btn ghost">取消</span><span class="btn">下一步</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="frame narrow" style="width:100%">
+      <div class="overlay">
+        <div class="dialog">
+          <h3>导出数据</h3>
+          <div class="body">
+            <div class="kvv"><span>范围</span><b>当前筛选结果（11,208 行）</b></div>
+            <div class="kvv"><span>格式</span><b>CSV / JSON / JSONL / TSV / SQL / Markdown</b></div>
+            <div class="kvv"><span>选项</span><b>含表头 · UTF-8 · 逗号分隔</b></div>
+            <div class="checkline"><div class="box on"></div><div>只导出可见列（3 列已隐藏）</div></div>
+            <div class="note" style="margin:0">导出为只读操作，不需要二次确认；大结果集采用流式写入。</div>
+          </div>
+          <div class="foot"><span class="btn ghost">取消</span><span class="btn primary">开始导出</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><span class="pin red">!</span><b>危险确认统一形态</b>：影响清单（对象、行数、将执行/不会执行）+ 勾选确认 + 危险色主按钮，按钮在勾选前禁用。</div>
+    <div class="note"><span class="pin blue">i</span><b>导入三步</b>：文件 → 映射 → 预览；预览展示前 20 行与将执行的语句，生产环境额外要求输入确认。</div>
+  </div>
+</section>
+
+<!-- 08 interaction spec -->
+<section>
+  <header><span class="no">08</span><h2>交互与视觉规则</h2><p>所有页面共用同一套密度、工具条层级与状态语义。</p></header>
+  <table class="matrix">
+    <tr><th style="width:180px">规则</th><th>约定</th></tr>
+    <tr><td>工具条层级</td><td>一级操作（筛选/排序/列/运行）靠左；上下文操作（新增/删除/复制）紧随其后；导入导出与刷新靠右；分页/统计固定最右。</td></tr>
+    <tr><td>状态 chip</td><td>筛选与排序均为 chip；青色=筛选、蓝色=排序；点击排序 chip 切换方向，× 立即移除并重查；条件过多时折叠为“+N”。</td></tr>
+    <tr><td>面板</td><td>筛选/排序/列面板从工具条下方展开，与内容区共享高度；同一时间只开一个；Esc 关闭。</td></tr>
+    <tr><td>检查器</td><td>默认隐藏；点单元格展开；整行宽、可拖动高度；头部固定，值区可滚动；JSON 自动格式化。</td></tr>
+    <tr><td>危险操作</td><td>红色按钮 + 影响清单 + 勾选确认；生产连接额外要求解锁只读；设计器只生成 SQL 不执行。</td></tr>
+    <tr><td>空态</td><td>说明原因 + 一个主操作（新建连接 / 选择表 / 清除筛选）；错误态给出下一步，不只显示错误码。</td></tr>
+    <tr><td>键盘</td><td>Ctrl/Cmd+Enter 运行；Ctrl+F 筛选；F5 刷新；Esc 关闭面板/检查器；↑↓ 切换行；Enter 打开单元格检查器。</td></tr>
+    <tr><td>密度</td><td>行高 30、工具条 38、标签 40、状态行 26；圆角 4–6；边框 1px；不使用大面积阴影（弹层除外）。</td></tr>
+    <tr><td>颜色</td><td>青=主操作/已应用；蓝=只读/信息；黄=生产/警告；红=危险/失败；绿=成功/连接正常。</td></tr>
+  </table>
+  <div class="notes">
+    <div class="note"><span class="pin">A</span><b>为什么工具条靠左</b>：数据库页的主要动作是“筛选/排序/列”，靠左形成稳定起点；右侧留给分页与统计，避免视线在两端来回跳。</div>
+    <div class="note"><span class="pin">B</span><b>为什么排序用 chip</b>：多列排序必须可见、可撤销；chip 同时承担状态展示与操作入口，比再开一个面板更直接。</div>
+  </div>
+</section>
+
+<!-- 09 phases -->
+<section>
+  <header><span class="no">09</span><h2>实施分期</h2><p>按“先可见、再可控、后增强”的顺序落地，每期独立可验收。</p></header>
+  <div class="phases">
+    <div class="phase"><div class="tagline">Phase 1</div><h4>工具条与排序收敛</h4><p>已完成本轮基础：入口靠左、面板上移、表头排序修复、chip 升降序。</p><ul><li>状态行补充耗时与筛选/排序摘要</li><li>结果操作行与工具条合并为一行</li></ul></div>
+    <div class="phase"><div class="tagline">Phase 2</div><h4>表设计器</h4><p>结构页新增设计器抽屉，字段/索引草稿、变更清单、生成 SQL。</p><ul><li>不直接执行，进入查询页</li><li>生产/只读连接禁用执行入口</li></ul></div>
+    <div class="phase"><div class="tagline">Phase 3</div><h4>查询结果多结果集</h4><p>按语句拆分结果页签，消息/错误页，独立筛选与导出。</p><ul><li>导出补 TSV / Markdown / SQL</li><li>历史与收藏统一到查询库</li></ul></div>
+    <div class="phase"><div class="tagline">Phase 4</div><h4>Redis 控制台与监控</h4><p>命令白名单、历史、MONITOR/Profiler/PubSub 环形缓冲。</p><ul><li>SCAN 大 Key 扫描</li><li>TTL 与类型化编辑完善</li></ul></div>
+    <div class="phase"><div class="tagline">Phase 5</div><h4>会话与导入导出</h4><p>终止会话（勾选确认）、导入三步向导、导出范围与格式。</p><ul><li>自动刷新与失败保留</li><li>生产环境二次确认</li></ul></div>
+    <div class="phase"><div class="tagline">Phase 6</div><h4>结构对比、ER 与 AI</h4><p>结构只读对比、ER 关系图、AI 生成 SQL（只写编辑器）。</p><ul><li>对比结果导出</li><li>AI 产出永不自动执行</li></ul></div>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

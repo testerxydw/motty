@@ -629,6 +629,10 @@ func TestSFTPWindowLayoutAndEntryAtDisplayScales(t *testing.T) {
 					}
 				}
 			}
+			// The entry stands below the file control in a rail; the files tools
+			// start in the top bar, so put them in one.
+			state.placePanelTools(toolbarTerminal, []string{"files", "file-transfer"}, state.railToolbarDockZoneFor(toolbarTerminal, "files"))
+			state.toolbarDockChanged()
 			var canvas gfx.Canvas
 			state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
 			var entry, files gfx.Rect
@@ -1092,4 +1096,85 @@ func canvasMenuHit(canvas *gfx.Canvas, label string) (gfx.Hit, bool) {
 		}
 	}
 	return gfx.Hit{}, false
+}
+
+// The press that follows an opening double click is a fresh click, not a third
+// opening: a triple click on a folder enters it and then selects what lies under
+// the pointer, as Finder and Explorer do.
+func TestSFTPWindowTripleClickEntersOneFolderAndSelectsTheNext(t *testing.T) {
+	state, w, _, host, localDir := dualSFTPFixture(t, 1)
+	view := host.windows[0].view
+	destination := filepath.Join(localDir, "destination")
+	if err := os.MkdirAll(filepath.Join(destination, "inner", "deeper"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	row := dualHit(t, view, dualRow(t, w, true, "destination"))
+	if err := view.Driver().ClickCount(row.X+30, row.Y+row.Height/2, 3); err != nil {
+		t.Fatal(err)
+	}
+	dualWait(t, state, w, view, func() bool { return w.pendingLocal == "" && w.view.lfolder.path != localDir })
+	// Let a second, unwanted navigation land before looking.
+	for range 50 {
+		state.Wake()
+		if err := view.Driver().Pump(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := w.view.lfolder.path; got != destination {
+		t.Fatalf("a triple click ended in %q, want it to stay in the first folder %q", got, destination)
+	}
+	if !w.view.lfolder.rows[0].selected {
+		t.Fatal("the press after the opening double click did not select the row under the pointer")
+	}
+}
+
+// A transfer window opened from a terminal starts its remote side where the
+// shell is, every time it is opened, not only when a follow report happens to
+// be waiting for it (#2177). With following off it keeps its own start.
+func TestTransferWindowOpensInTheTerminalsFolderEveryTime(t *testing.T) {
+	state, _, fake, shell := liveSession(t)
+	fake.mu.Lock()
+	fake.sftp = &workbenchSFTPRemote{cwd: "/home/test", entries: map[string][]os.FileInfo{"/home/test": nil, "/srv/app": nil}}
+	fake.mu.Unlock()
+	session := &state.sessions[0]
+	reportDirectory(state, session, shell, "/srv/app")
+
+	host := &sftpNativeHost{scale: 1}
+	app.UseApplicationRunner(func(start func(app.Host) error) error { return start(host) })
+	t.Cleanup(func() { host.Quit(); app.UseApplicationRunner(nil) })
+	open := func() *sftpWindow {
+		t.Helper()
+		var w *sftpWindow
+		if err := app.RunApplication(func(application *app.Application) error {
+			state.options.OpenContentWindow = application.OpenContentWindow
+			state.openSFTPWindow(session)
+			w = state.sftpWindows[session.ID]
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		view := host.windows[len(host.windows)-1].view
+		dualWait(t, state, w, view, func() bool { return !w.view.busy && w.view.path != "" })
+		// Let a follow report that was waiting for a panel land before looking.
+		for range 20 {
+			state.Wake()
+			if err := view.Driver().Pump(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		w := open()
+		if w.view.path != "/srv/app" {
+			t.Fatalf("opening %d showed %q, want the terminal's /srv/app", attempt, w.view.path)
+		}
+		host.windows[len(host.windows)-1].Close()
+	}
+
+	state.sftpFollowOff = true
+	if w := open(); w.view.path != "/home/test" {
+		t.Fatalf("with following off the window opened in %q, want the server's start /home/test", w.view.path)
+	}
 }

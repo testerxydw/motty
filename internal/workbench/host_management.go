@@ -215,6 +215,19 @@ func (state *State) openEditHost() {
 	state.openEditHostID(host.ID)
 }
 
+// editableHostRow resolves the focused row on each page that offers the host menu.
+func (state *State) editableHostRow(target gfx.ID) (Host, bool) {
+	if state.terminalPage() {
+		if target.Scope() != hitNewTabHostList {
+			return state.hostsPanelHostFromHit(target)
+		}
+		return state.newTabHost(item(target))
+	} else if state.activeSection == sectionHosts && !state.hostSort.enabled {
+		return state.hostForRow(target)
+	}
+	return Host{}, false
+}
+
 func (state *State) openEditHostID(id uint32) {
 	host, ok := state.hostByID(id)
 	if !ok {
@@ -322,8 +335,15 @@ func (state *State) submitHostDialog() {
 	candidate := state.editor.host(candidateID)
 	if previous != nil {
 		candidate.CatalogID = previous.CatalogID
-		if !candidate.isWSL() && !previous.isWSL() {
-			candidate.System = previous.System
+		// What a server is and did is a fact about that server: another
+		// address or port is not it. A host that now points somewhere else
+		// keeps no system badge until the new endpoint answers, and starts
+		// over with what it has learned about probes.
+		if sameDestination(candidate, *previous) {
+			if !candidate.isWSL() && !previous.isWSL() {
+				candidate.System = previous.System
+			}
+			candidate.ProbesAnswered = previous.ProbesAnswered
 		}
 	} else {
 		used := make(map[string]struct{}, len(state.hosts))
@@ -356,9 +376,19 @@ func (state *State) submitHostDialog() {
 		state.dialogError = failure
 		return
 	}
+	loginPasswordChanges, failure := state.hostLoginPasswordChanges(candidate, source)
+	if failure != "" {
+		state.dialogError = failure
+		return
+	}
 	changes := append(passwordChanges, proxyChanges...)
+	changes = append(changes, loginPasswordChanges...)
 	changes = append(changes, passphraseChanges...)
 	changes = append(changes, otpChanges...)
+	// The vault transaction below saves the host while it holds the vault lock.
+	// Other windows must not reload their settings until that lock is gone, so
+	// the save is quiet and this save's snapshot is announced after it returns.
+	before := state.lastSaved
 	if state.hostDialogMode == hostDialogEdit {
 		previousAgentMode := state.agentHostMode
 		previousAgentAccess, hadAgentAccess := state.agentHosts[candidate.CatalogID]
@@ -386,7 +416,8 @@ func (state *State) submitHostDialog() {
 				return
 			}
 			// The secrets and the host are written under one lock: a host the
-			// store refuses must not leave the new password behind.
+			// store refuses must not leave the new password behind. The save
+			// cannot reload the other windows itself: that reads the vault.
 			commitErr = vaultFile.ApplyWithCommit(changes, func() error {
 				return state.saveEditedHost(candidate, *previous, false)
 			})
@@ -412,11 +443,16 @@ func (state *State) submitHostDialog() {
 			return
 		}
 		state.editor.keyLostError = ""
+		if len(changes) > 0 {
+			// The transaction has released the vault lock: the other windows can
+			// now read the configuration and the identities the save wrote.
+			state.configurationSaved(changedSavedFields(before, state.lastSaved), false, false)
+		}
 		// The secret is already in the vault transaction. Say so only after
 		// that call has released the lock, and in the same order as a new host.
 		state.noteOTPCommit(candidate)
 		state.appendStatusNote(proxyNote)
-		state.editor.password, state.editor.passphrase = text.Editor{}, text.Editor{}
+		state.editor.password, state.editor.passphrase, state.editor.loginPassword = text.Editor{}, text.Editor{}, text.Editor{}
 		state.editor.proxyPassword = ""
 		state.cancelHostTest()
 		state.dialogError = ""
@@ -436,8 +472,8 @@ func (state *State) submitHostDialog() {
 			return
 		}
 		// ApplyWithCommit holds the vault lock while writing the configuration.
-		// A conflict must be reloaded only after that call releases the lock, or
-		// host repairs may try to read the vault recursively.
+		// A conflict and the other windows' reload must happen only after that
+		// call releases the lock, or they may try to read the vault recursively.
 		commit = func() error {
 			return state.saveNewHostFromDialog(candidate, false)
 		}
@@ -462,7 +498,12 @@ func (state *State) submitHostDialog() {
 	}
 	state.editor.keyLostError = ""
 	host := candidate
-	state.editor.password, state.editor.passphrase = text.Editor{}, text.Editor{}
+	if len(changes) > 0 {
+		// The transaction has released the vault lock: the other windows can
+		// now read the configuration and the identities the save wrote.
+		state.configurationSaved(changedSavedFields(before, state.lastSaved), false, false)
+	}
+	state.editor.password, state.editor.passphrase, state.editor.loginPassword = text.Editor{}, text.Editor{}, text.Editor{}
 	state.editor.proxyPassword = ""
 	state.cancelHostTest()
 	state.dialogError = ""
@@ -762,6 +803,11 @@ func (state *State) isHostDialogKeyLost() bool {
 	return state.dialogError != "" && (state.dialogError == state.editor.keyLostError || state.dialogError == state.hostPasswordSaveError(vault.ErrKeyLost))
 }
 
+// hostErrorInBody reports whether the dialog's error lies in the form's body
+// rather than the footer: the key-lost one, which carries the vault's "forget
+// all" button under its text. Every other error is the footer's status line.
+func (state *State) hostErrorInBody() bool { return state.isHostDialogKeyLost() }
+
 func (state *State) hostIndex(id uint32) int {
 	for index := range state.hosts {
 		if state.hosts[index].ID == id {
@@ -810,10 +856,8 @@ func (state *State) hostReferenceError(ids []uint32) string {
 				return fmt.Sprintf(state.messages.HostDeleteBlockedSessionFmt, host.Label)
 			}
 		}
-		for _, profile := range state.databaseProfiles {
-			if profile.HostID == host.CatalogID {
-				return fmt.Sprintf(state.messages.HostDeleteBlockedDatabaseFmt, host.Label)
-			}
+		if blocked := state.databaseHostDeleteBlocked(host); blocked != "" {
+			return blocked
 		}
 	}
 	return ""
@@ -857,7 +901,8 @@ func (state *State) confirmDeleteHosts() {
 			}
 			changes = append(changes,
 				vault.Change{Name: hostSecretName(host.CatalogID, hostPasswordPart), Delete: true},
-				vault.Change{Name: hostSecretName(host.CatalogID, hostOTPPart), Delete: true})
+				vault.Change{Name: hostSecretName(host.CatalogID, hostOTPPart), Delete: true},
+				vault.Change{Name: hostLoginPasswordName(host), Delete: true})
 			prefix := hostSecretName(host.CatalogID, "vnc-system-password:")
 			for _, name := range names {
 				if strings.HasPrefix(name, prefix) {
@@ -1060,6 +1105,7 @@ func (state *State) applyHostGroup(group string) bool {
 }
 
 func (state *State) hostDataChanged() {
+	state.indexHosts()
 	state.reconcileDashboard()
 	state.sshSyncMark()
 	state.visible = nil
@@ -1091,6 +1137,14 @@ func (state *State) pruneHostSelections() {
 
 func (state *State) hostManagementKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	handled := gfx.EventResult{Handled: true, Repaint: true}
+	if event.Key == gfx.KeyF2 && event.Modifiers == 0 && !event.Repeat && !event.Release && state.modal == modalNone {
+		host, ok := state.editableHostRow(event.Target)
+		// The row menu also disables editing a checked host in a multiple selection.
+		if ok && !(len(state.hostSelections) > 1 && state.hostSelected(host.ID)) {
+			state.openEditHostID(host.ID)
+			return handled, true
+		}
+	}
 	if state.hostSort.enabled && state.activeSection == sectionHosts && state.modal == modalNone {
 		move, result := state.hostSort.grid.Key(event)
 		if result.Handled {

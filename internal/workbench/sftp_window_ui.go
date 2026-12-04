@@ -27,7 +27,6 @@ var (
 	sftpWindowTreeViewport       = [2]gfx.ID{tree.ID(sftpWindowLocal, "tree"), tree.ID(sftpWindowRemote, "tree")}
 	sftpWindowTreeBar            = [2]gfx.ID{tree.ID(sftpWindowLocal, "tree-scroll"), tree.ID(sftpWindowRemote, "tree-scroll")}
 	hitSFTPWindowCoverage        = tree.ID(sftpWindowLocal, "coverage")
-	sftpWindowHeaderHidden       = [2]gfx.ID{tree.ID(sftpWindowLocal, "header-hidden"), tree.ID(sftpWindowRemote, "header-hidden")}
 	sftpWindowHeaderEditor       = [2]gfx.ID{tree.ID(sftpWindowLocal, "header-editor"), tree.ID(sftpWindowRemote, "header-editor")}
 	sftpWindowHidden             = [2]gfx.ID{tree.ID(sftpWindowLocal, "hidden"), tree.ID(sftpWindowRemote, "hidden")}
 	sftpWindowMore               = [2]gfx.ID{tree.ID(sftpWindowLocal, "more"), tree.ID(sftpWindowRemote, "more")}
@@ -54,6 +53,7 @@ var (
 	hitSFTPWindowExternalKeep    = tree.ID(sftpWindowHits, "external-keep")
 	hitSFTPWindowMenuDismiss     = tree.ID(sftpWindowHits, "menu-dismiss")
 	hitSFTPWindowMenuCopy        = tree.ID(sftpWindowHits, "menu-copy")
+	hitSFTPWindowMenuCopyName    = tree.ID(sftpWindowHits, "menu-copy-name")
 	sftpWindowQueueActions       = tree.Sub(sftpWindowHits, tree.Name("queue-actions"))
 	sftpWindowQueueRows          = tree.Sub(sftpWindowHits, tree.Name("queue-rows"))
 	sftpWindowQueueStatus        = tree.Sub(sftpWindowHits, tree.Name("queue-status"))
@@ -96,7 +96,7 @@ type sftpWindowUI struct {
 	columnFitPending [2]bool
 	columnFitDivider [2]int
 	columnArea       [2]gfx.Rect
-	columnWidths     [2][3]float32
+	columnWidths     [2]sftpColumnMetrics
 	// split is the divider between the panes. It holds the position in pixels and
 	// keeps the share across a window resize; the page declares it as ui.Splitter.
 	split             ui.SplitterState
@@ -216,7 +216,7 @@ func (w *sftpWindow) paint(canvas *gfx.Canvas, size gfx.Size) {
 	} else if w.foreign.active {
 		w.paintForeignDrag(canvas)
 	}
-	w.notices.paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height})
+	w.notices.paintAt(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, w.owner.toastPlacement.position())
 	w.ui.tooltip.Paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	if !w.pendingFocus.IsZero() {
 		canvas.RequestFocus(w.pendingFocus)
@@ -312,6 +312,7 @@ func (w *sftpWindow) paneSplitWidth(bodyWidth float32) float32 {
 
 // declarePanes declares the two panes and the splitter between them as a row.
 func (w *sftpWindow) declarePanes(c ui.C, body gfx.Rect, firstLocal bool, parts bool) {
+	w.owner.measureSFTPColumnText(c.Canvas())
 	width := w.paneSplitWidth(body.Width)
 	w.ui.split.Pos = width
 	secondWidth := max(body.Width-width-sftpWindowSplitExtent, 0)
@@ -394,7 +395,13 @@ func (w *sftpWindow) declareStatusLine(c ui.C) {
 		status = w.view.errorText
 	}
 	if !w.connected() {
-		status = m.SFTPWindow.Disconnected
+		if w.ownsConnection && w.session.reconnectPending {
+			status = w.owner.reconnectStatusText(c.Canvas(), &w.session)
+		} else if w.connecting() {
+			status = fmt.Sprintf(m.SFTPWindow.ConnectingFmt, w.session.Title)
+		} else {
+			status = m.SFTPWindow.Disconnected
+		}
 	}
 	if status == "" {
 		if w.browse.enabled {
@@ -523,26 +530,45 @@ func (w *sftpWindow) declareSudoToggle(c ui.C) ui.Box {
 // side even when the panes swap places.
 func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 	local := s.local
-	if !local {
-		w.view.reconcileSFTPRename(c.Canvas(), !w.listBlocked() && w.connected())
+	// Only the owning pane checks focus. The other pane may be declared
+	// after the editor requested focus but before the frame applies it.
+	if edit := w.view.rename; edit != nil && edit.local == local {
+		blocked := w.localListBlocked() || !local && !w.connected()
+		w.view.reconcileSFTPRename(c.Canvas(), blocked)
 	}
 	side := sideIndex(local)
 	folder := w.folder(local)
 	theme, m := w.owner.Theme(), w.owner.messages
 	bounds := s.bounds
 	compact := bounds.Height < 230
-	resizable := w.owner.sftpColumnResizeAvailable()
-	var columns sftpColumnMetrics
-	if resizable {
-		columnAreaWidth := max(bounds.Width-32, 0)
-		columns = w.owner.sftpColumnMetrics(columnAreaWidth, sftpColumnNameGap)
-		if w.ui.columnFitPending[side] {
-			fit := w.owner.sftpColumnFitWidth(folder, c.Canvas(), w.ui.columnFitDivider[side])
-			columns = w.owner.applySFTPColumnFit(columns, w.ui.columnFitDivider[side], fit)
-			w.ui.columnFitPending[side] = false
-		}
-		w.ui.columnWidths[side] = [3]float32{columns.name, columns.size, columns.modified}
+	contentWidth := max(bounds.Width-16, 0)
+	treeWidth, showTree := directoryTreePaneWidths(contentWidth)
+	showTree = showTree && w.directoryTree[sideIndex(local)].enabled
+	listWidth := contentWidth - 4
+	if showTree {
+		listWidth = max(listWidth-treeWidth-directoryTreeGap, 0)
 	}
+	rowWidth := max(listWidth-10, 0)
+
+	columnAreaWidth := max(rowWidth-16, 0)
+	columns := w.owner.sftpColumnMetrics(columnAreaWidth, sftpColumnNameGap)
+	if !w.owner.sftpColumnResizeAvailable() {
+		size, modified := float32(62), w.dateWidth(bounds.Width)
+		if w.owner.sftpColumns.enabled(sftpColumnSize) {
+			columns[sftpColumnName] += columns[sftpColumnSize] - size
+			columns[sftpColumnSize] = size
+		}
+		if w.owner.sftpColumns.enabled(sftpColumnModified) {
+			columns[sftpColumnName] += columns[sftpColumnModified] - modified
+			columns[sftpColumnModified] = modified
+		}
+	}
+	if w.ui.columnFitPending[side] {
+		fit := w.owner.sftpColumnFitWidth(folder, c.Canvas(), w.ui.columnFitDivider[side])
+		columns = w.owner.applySFTPColumnFit(columns, w.ui.columnFitDivider[side], fit)
+		w.ui.columnFitPending[side] = false
+	}
+	w.ui.columnWidths[side] = columns
 	icon := func(id gfx.ID, glyph uint8, hint string, disabled bool, style iconButtonStyle) {
 		s.buttons[s.buttonCount] = sftpIconButton{box: w.owner.declareIconButton(c, id, glyph, hint, disabled, style).Size(28, 28), id: id}
 		s.buttonCount++
@@ -576,11 +602,13 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 			}
 			if local || bounds.Width >= 340 {
 				icon(sftpWindowUp[sideIndex(local)], iconSFTPUp, m.SFTPUp, folder.path == "" || !local && (w.view.busy || !w.connected()), iconButtonQuiet)
-				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, !local && (w.view.busy || !w.connected()), iconButtonQuiet)
+				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, !local && (w.view.busy || (!w.connected() && !w.canReconnectOwned())), iconButtonQuiet)
 			}
+			hiddenStyle := iconButtonQuiet
 			if folder.showHidden {
-				icon(sftpWindowHidden[sideIndex(local)], iconEye, m.Tools.FilesHideHidden, false, iconButtonActive)
+				hiddenStyle = iconButtonActive
 			}
+			icon(sftpWindowHidden[sideIndex(local)], iconEye, m.Tools.FilesShowHidden, false, hiddenStyle)
 			if local {
 				icon(hitSFTPLocationProfiles, iconSFTPProfiles, m.SFTPWindow.BookmarkTitle, w.browse.pending != nil, iconButtonQuiet)
 				icon(hitSFTPProfileQuick, iconChevronDown, m.SFTPWindow.ProfileChoose, w.browse.pending != nil || w.visibleProfileCount() == 0, iconButtonQuiet)
@@ -608,7 +636,7 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 			if s.addressWidth > 0 {
 				addressWidth = s.addressWidth
 			}
-			s.address = w.owner.declareSFTPAddress(c, folder, sftpWindowPath[side], sftpWindowPathEdit[side], sftpWindowBreadcrumbs[side], addressWidth, !local && w.view.busy, folder.path).Height(32).Grow(1)
+			s.address = w.owner.declareSFTPAddress(c, folder, sftpWindowPath[side], sftpWindowPathEdit[side], sftpWindowBreadcrumbs[side], addressWidth, !local && w.view.busy, folder.displayFilename(folder.path)).Height(32).Grow(1)
 			listID, starID, listHint := hitSFTPBookmarkList, hitSFTPBookmarkToggle, m.SFTPWindow.DirectoryFavorites
 			if local {
 				listID, starID, listHint = hitSFTPLocalPlaces, hitSFTPLocalStar, m.SFTPWindow.LocalPlaces
@@ -632,19 +660,16 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 		if local {
 			w.owner.declareLocalCoverage(c, folder, hitSFTPWindowCoverage)
 		}
-		s.header = ui.Row(c).Height(20).Gap(8).PadX(8).Items(ui.Center)
+		s.header = ui.Row(c).Width(rowWidth).Height(20).Gap(8).PadX(8).Items(ui.Center)
+		if showTree {
+			s.header.MarginSides(0, 0, 0, treeWidth+directoryTreeGap)
+		}
 		s.header.Children(func() {
 			for _, entry := range w.owner.sftpColumns.entries {
 				if !entry.Enabled {
 					continue
 				}
-				column, label := int(entry.Key), m.SFTPWindow.Name
-				switch entry.Key {
-				case sftpColumnSize:
-					label = m.SFTPWindow.Size
-				case sftpColumnModified:
-					label = m.SFTPWindow.Modified
-				}
+				column, label := int(entry.Key), w.owner.sftpColumnHeaderLabel(entry.Key)
 				if w.ui.sort[side].column == column {
 					if w.ui.sort[side].descending {
 						label += " ↓"
@@ -653,35 +678,12 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 					}
 				}
 				box := ui.Text(c, label).FontSize(theme.Metrics.FontSizeS).Color(theme.MutedForeground).Ellipsis().HitWith(sftpWindowSortHits[side].At(column), label, gfx.HitOptions{Role: gfx.RoleButton})
-				if column == 0 {
-					if resizable {
-						box.Width(columns.name)
-					} else {
-						box.Grow(1)
-					}
-				} else if column == 1 {
-					if resizable {
-						box.Width(columns.size).TextEnd()
-					} else {
-						box.Width(62).TextEnd()
-					}
-				} else {
-					if resizable {
-						box.Width(columns.modified)
-					} else {
-						box.Width(w.dateWidth(bounds.Width))
-					}
+				box.Width(columns[entry.Key])
+				if entry.Key != sftpColumnName && entry.Key != sftpColumnModified {
+					box.TextEnd()
 				}
 			}
 		})
-		contentWidth := max(bounds.Width-16, 0)
-		treeWidth, showTree := directoryTreePaneWidths(contentWidth)
-		showTree = showTree && w.directoryTree[sideIndex(local)].enabled
-		listWidth := contentWidth - 4
-		if showTree {
-			listWidth = max(listWidth-treeWidth-directoryTreeGap, 0)
-		}
-		rowWidth := max(listWidth-10, 0)
 		ui.Row(c).Grow(1).HitWith(sftpWindowList[sideIndex(local)], m.SFTPFiles, gfx.HitOptions{Role: gfx.RoleGroup}).Children(func() {
 			if showTree {
 				s.tree = w.declareDirectoryTreePane(c, side, treeWidth)
@@ -788,9 +790,14 @@ func (w *sftpWindow) declareListRow(row ui.ListRow, side int, paneWidth, rowWidt
 	} else if c.Canvas().Hovered() == row.ID {
 		background = pal.surfaceHot
 	}
-	color := pal.text
+	// The name says what the mode says about the file; a broken link says
+	// something more urgent than either tone.
+	color := w.owner.sftpEntryNameColor(entry.entry.Mode)
 	if entry.entry.LinkBroken {
 		color = pal.danger
+	}
+	if w.owner.sftpCutRow(folder, entry.entry) {
+		color = pal.muted
 	}
 	tint := gfx.Color{Alpha: 1}
 	if entry.mono {
@@ -798,60 +805,53 @@ func (w *sftpWindow) declareListRow(row ui.ListRow, side int, paneWidth, rowWidt
 	}
 	box := row.Element.Height(sftpRowHeight).Shrink(0).Width(rowWidth).Gap(8).PadX(8).Items(ui.Center).Background(background).Radius(cornerPx(4))
 	if row.Focused() {
-		box = box.Border(1, pal.accent)
-	}
-	sizeWidth, modifiedWidth := float32(62), w.dateWidth(paneWidth)
-	resizable := w.owner.sftpColumnResizeAvailable()
-	if resizable {
-		sizeWidth, modifiedWidth = columns.size, columns.modified
+		box = box.Border(1, pal.focus)
 	}
 	box.Children(func() {
 		w.owner.declareSFTPRowIcon(c, entry, tint)
-		if side == 0 || !w.owner.declareSFTPRename(c, w.view, row.ID, entry.entry) {
-			name := ui.Text(c, entry.entry.Name).Color(color).Ellipsis().Grow(1)
+		if !w.owner.declareSFTPRename(c, w.view, row.ID, entry.entry, side == 0) {
+			name := ui.Text(c, entry.filenameLabel()).Color(color).Ellipsis().Grow(1)
 			// The row spends its padding, the icon and the gaps before the name text;
 			// a name wider than what is left is the one the tooltip is for.
-			available := rowWidth - 16 - sftpColumnIconWidth - 3*sftpColumnNameGap - sizeWidth - modifiedWidth
-			if !resizable {
-				available = rowWidth - 16 - sftpColumnIconWidth - sftpColumnNameGap
-				for _, column := range w.owner.sftpColumns.entries[1:] {
-					if column.Enabled {
-						available -= sftpColumnNameGap
-						if column.Key == sftpColumnSize {
-							available -= sizeWidth
-						} else if column.Key == sftpColumnModified {
-							available -= modifiedWidth
-						}
-					}
-				}
-			}
-			if available > 0 && c.Canvas().TextWidth(entry.entry.Name, metrics.FontSizeM) > available {
-				name = name.HitWith(row.ID, entry.entry.Name, gfx.HitOptions{Hint: entry.entry.Name, SkipFocus: true})
+			available := columns[sftpColumnName] - sftpColumnIconWidth - sftpColumnNameGap
+			if available > 0 && c.Canvas().TextWidth(entry.filenameLabel(), metrics.FontSizeM) > available {
+				name = name.HitWith(row.ID, entry.filenameLabel(), gfx.HitOptions{Hint: entry.filenameLabel(), SkipFocus: true})
 			}
 		}
 		for _, column := range w.owner.sftpColumns.entries[1:] {
 			if !column.Enabled {
 				continue
 			}
-			if column.Key == sftpColumnSize {
-				ui.Text(c, entry.cells[2]).FontSize(metrics.FontSizeS).Color(pal.muted).Width(sizeWidth).TextEnd()
-			}
+			text := entry.columnText(column.Key)
 			if column.Key == sftpColumnModified {
-				date := entry.cells[3]
-				if paneWidth < 420 && len(date) >= 16 {
-					date = date[5:10]
+				full := w.owner.sftpColumnModifiedText
+				switch {
+				case paneWidth < 420 && len(text) >= 10:
+					text = text[5:10]
+				case full > 0 && columns[column.Key] < full && len(text) > 5:
+					text = text[5:]
 				}
-				ui.Text(c, date).FontSize(metrics.FontSizeS).Color(pal.muted).Width(modifiedWidth)
+			}
+			cell := ui.Text(c, text).FontSize(metrics.FontSizeS).Color(pal.muted).Width(columns[column.Key]).Ellipsis().Shrink(0)
+			if column.Key != sftpColumnModified {
+				cell.TextEnd()
 			}
 		}
 	})
 }
 
+// dateWidth is the modification-time column for a list that has only one fixed
+// column. It keeps the room-based default as a floor and follows the measured
+// date, so a larger interface text size cannot cut the time off.
 func (w *sftpWindow) dateWidth(width float32) float32 {
+	base, content := float32(118), w.owner.sftpColumnModifiedText
 	if width < 420 {
-		return 76
+		base, content = 76, w.owner.sftpColumnShortText
 	}
-	return 118
+	if content > 0 {
+		base = max(base, content+sftpColumnNameGap)
+	}
+	return base
 }
 
 // windowMenuRows is the file list's right-click menu as page menu rows. The
@@ -867,6 +867,10 @@ func (w *sftpWindow) windowMenuRows() menuRows {
 		action := item.ID
 		if mapped, ok := sftpMenuAction(action); ok {
 			action = mapped
+		}
+		if action == hitSFTPCopyName {
+			item.ID = hitSFTPWindowMenuCopyName
+			continue
 		}
 		if action == hitSFTPCopyPath {
 			item.ID = hitSFTPWindowMenuCopy

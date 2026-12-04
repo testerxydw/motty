@@ -1,0 +1,40 @@
+digraph DatabaseTarget {
+  graph [rankdir=TB, bgcolor="transparent", pad=0.25, nodesep=0.35, ranksep=0.55];
+  node [shape=box, style="rounded,filled", fontname="sans-serif", fontsize=11, color="#94A3B8", fillcolor="#F8FAFC", fontcolor="#0F172A"];
+  edge [fontname="sans-serif", fontsize=9, color="#64748B", fontcolor="#334155"];
+
+  subgraph cluster_ui {
+    label="Target: catalog UI (planned)"; color="#93C5FD"; style="rounded";
+    manager [label="Bookmark manager\ngroups / tags / search / status"];
+    wizard [label="Host-style wizard\ntype -> connection -> organization -> safety"];
+  }
+  registry [label="Target: type capability registry\nfields / default port / icon / validation", fillcolor="#DCFCE7"];
+  draft [label="Normalized immutable connection draft"];
+  test [label="Temporary test connection\n5s / cancel / serial guard"];
+  save [label="Target: save coordinator\nvault backup + config write + compensation", fillcolor="#FEF3C7"];
+  vault [label="Vault\nprivate passwords only"];
+  profiles [label="Connection bookmarks\nformat 31\ngroups / tags / color / icon"];
+  open [label="Open or focus shared tab"];
+  runtime [label="Database runtime tab\nlifecycle / generation / serial"];
+  adapter [label="MySQL / Redis adapters\nMariaDB / PostgreSQL / SQL Server / MongoDB later"];
+  workspace [label="Data / SQL / Structure / Sessions"];
+  records [label="Owned queries / folders / column views"];
+  jump [label="Optional SSH jump host"];
+
+  manager -> wizard [label="create / edit / duplicate"];
+  wizard -> registry [label="capabilities"];
+  registry -> draft [label="normalize"];
+  draft -> test [label="test only"];
+  draft -> save [label="save only"];
+  save -> vault [label="backup / set / restore"];
+  save -> profiles [label="atomic config write"];
+  manager -> profiles [label="open / delete"];
+  profiles -> open [label="saved snapshot"];
+  open -> runtime [label="embedded"];
+  runtime -> adapter [label="execute"];
+  runtime -> workspace [label="render"];
+  profiles -> records [label="ownership / cleanup"];
+  profiles -> jump [label="route, never grouping"];
+
+  assumption [shape=note, label="All target nodes and edges are proposed design.\nImplementation and validation require user approval.\nPrimary specification: docs/specs/006-database-browser/spec.md"];
+}

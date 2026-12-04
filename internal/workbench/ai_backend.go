@@ -39,9 +39,13 @@ type aiBackend struct {
 	sftp map[uint32]sftpclient.Remote // one per session, opened when first needed
 }
 
+// aiSessionBinding is a connection a request may use, as it was when the
+// request began: its terminal, or for a remote desktop its picture, and the
+// channel that closes when that connection ends.
 type aiSessionBinding struct {
 	info     gate.SessionInfo
 	terminal *terminal
+	desk     *desktopView
 	done     <-chan struct{}
 }
 
@@ -77,6 +81,9 @@ func (b *aiBackend) ReadTerminal(ctx context.Context, args tools.TerminalReadArg
 		session, err := b.session(args.Session)
 		if err != nil {
 			return "", err
+		}
+		if protocol := desktopProtocol(session); protocol != "" {
+			return "", gate.DesktopSessionError(sessionHandle(session.ID), protocol)
 		}
 		if session.term == nil {
 			return "", errNoShell
@@ -116,7 +123,11 @@ func (b *aiBackend) Exec(ctx context.Context, args tools.TerminalExecArgs) (gate
 	if err != nil {
 		return gate.ExecResult{}, err
 	}
-	return b.state.aiExecWait(exec, execTimeout(args.TimeoutSeconds), ctx.Done()), nil
+	result, err := b.state.aiExecWait(exec, execTimeout(args.TimeoutSeconds), ctx.Done())
+	if err != nil {
+		return gate.ExecResult{}, err
+	}
+	return result, nil
 }
 
 func (b *aiBackend) JobStart(ctx context.Context, args tools.TerminalStartArgs) (gate.JobStatus, error) {
@@ -184,6 +195,9 @@ func (b *aiBackend) remote(ctx context.Context, handle string) (sftpclient.Remot
 		session, err := b.session(handle)
 		if err != nil {
 			return target{}, err
+		}
+		if protocol := desktopProtocol(session); protocol != "" {
+			return target{}, gate.DesktopSessionError(sessionHandle(session.ID), protocol)
 		}
 		if !session.hasServer() || session.conn == nil || session.phase != sshconn.PhaseConnected {
 			return target{}, errors.New(errSFTPNeedsSSH)

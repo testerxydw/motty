@@ -87,6 +87,7 @@ func (state *State) requestCloseSession(id uint32) {
 	if state.closeConfirmOff || !found || !sessionRunning(session) ||
 		state.deck.Locked(workspace) && len(state.deck.Panes(workspace, nil)) == 1 {
 		state.closeSession(id)
+		state.leaveClosedTerminalOnly()
 		return
 	}
 	state.tabsClose = tabsClose{session: id, count: 1, running: []string{state.runningLabel(session)}}
@@ -134,6 +135,8 @@ func (state *State) tabMiddlePointer(event gfx.PointerEvent) (gfx.EventResult, b
 		state.closeWorkspace(layoutcore.WorkspaceID(item(event.Target)))
 	case fileTabList, fileTabCloseList:
 		state.requestCloseSFTPTab(state.sftpWindows[uint32(item(event.Target))])
+	case databaseTabList, databaseCloseList:
+		state.requestCloseDatabaseTab(state.databaseWindowByID(uint32(item(event.Target))))
 	default:
 		if !settingsTabHit(event.Target) {
 			return gfx.EventResult{}, false
@@ -160,6 +163,7 @@ func (state *State) clickCloseTabsDialog(id gfx.ID) {
 		}
 		if pending.session != 0 {
 			state.closeSession(pending.session)
+			state.leaveClosedTerminalOnly()
 			return
 		}
 		state.closeTabs(pending)

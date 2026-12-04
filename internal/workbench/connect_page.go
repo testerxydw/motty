@@ -266,6 +266,8 @@ func (state *State) failureLine(session *Session) string {
 		return m.ConnCanceled
 	case errors.Is(err, sshconn.ErrTooManyAuthAttempts):
 		return m.ConnTooManyAuthAttempts
+	case errors.Is(err, sshconn.ErrAuthFailed) && session.agentErr != nil:
+		return m.ConnAgentNoKey
 	case errors.Is(err, sshconn.ErrAuthFailed):
 		return m.ConnAuthFailed
 	}
@@ -353,6 +355,8 @@ type sessionPaneUI struct {
 	fullscreenColor         gfx.Color
 	fullscreenHint          string
 	fullscreenBarDraw       func(*ui.DrawContext)
+	fullscreenMarkerDraw    func(*ui.DrawContext)
+	fullscreenMarkerOpacity float32
 }
 
 // declareSessionPane declares a session the terminal control does not show: its
@@ -932,6 +936,7 @@ func (state *State) clickConnection(id gfx.ID) {
 		session.showLog = false
 	case hitConnClose:
 		state.closeSession(session.ID)
+		state.leaveClosedTerminalOnly()
 	case hitConnRetry:
 		if state.canReconnect(session) {
 			state.reconnect(session)

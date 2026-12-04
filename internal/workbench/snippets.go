@@ -86,6 +86,10 @@ var (
 	hitSnippetBlankMenuDismiss   = tree.ID(snippetsHits, "snippet-blank-menu-dismiss")
 	hitSnippetBlankNewGroup      = tree.ID(snippetsHits, "snippet-blank-new-group")
 	hitSnippetBlankNewSnippet    = tree.ID(snippetsHits, "snippet-blank-new-snippet")
+	hitSnippetMoveGroupClose     = tree.ID(snippetsHits, "snippet-move-group-close")
+	hitSnippetMoveGroupCancel    = tree.ID(snippetsHits, "snippet-move-group-cancel")
+	hitSnippetMoveGroupConfirm   = tree.ID(snippetsHits, "snippet-move-group-confirm")
+	hitSnippetMoveGroupDismiss   = tree.ID(snippetsHits, "snippet-move-group-dismiss")
 
 	// Inline editor controls on the Snippets page.
 	hitSnippetInlineName         = tree.ID(snippetsHits, "snippet-inline-name")
@@ -112,6 +116,10 @@ var (
 
 type snippetsUI struct {
 	list []snippet
+	// dropped counts the snippets a restore could not keep because the list was
+	// already at maxSnippets. The page says so: nothing else tells the reader
+	// that the saved state held more than this workspace shows.
+	dropped int
 
 	// The page's group state: the groups there are, how many snippets each
 	// names, and the list indices visible under the active filter/search.
@@ -129,7 +137,8 @@ type snippetsUI struct {
 	sendAt gfx.Point
 	// deleting is the snippet index plus one the delete confirmation asks about;
 	// zero means no confirmation is open.
-	deleting int
+	deleting  int
+	moveModal snippetMoveGroupModal
 
 	// Directory-tree browser state on the Snippets page.
 	tree                ui.TreeState
@@ -154,6 +163,7 @@ type snippetsUI struct {
 	treeKey             func(int) int
 	treeCanDrop         func(int, int, ui.TreeDrop) bool
 	treeAfterLayout     func(*ui.DrawContext)
+	recordTreeRect      func(*ui.DrawContext)
 	drawInlineFields    func(*ui.DrawContext)
 	folderMenu          snippetFolderMenu
 	blankMenu           snippetBlankMenu
@@ -225,6 +235,7 @@ type snippetInlineEditor struct {
 	errorSelection ui.TextSelectionState // what the user selected of error, to copy it
 	breadcrumb     string
 	shortcutLbl    string
+	shortcutWarn   string // the bound chord is also one the terminal reads
 	dirty          bool
 	saveTimer      *time.Timer
 	saveDelay      time.Duration
@@ -352,6 +363,7 @@ func (state *State) deleteSnippet(index int) {
 	state.snippets.list = append(list[:index:index], list[index+1:]...)
 	state.snippets.resetSnippetPreview()
 	state.refreshSnippets()
+	state.selectFirstVisibleSnippet()
 	state.status = fmt.Sprintf(state.messages.Tools.StatusSnippetRemovedFmt, list[index].Name)
 	state.save()
 }
@@ -425,7 +437,7 @@ func (state *State) sendSnippet(index int) bool {
 func (state *State) sendResolvedSnippet(entry snippet, command string, session *Session) bool {
 	m := state.messages.Tools
 	if entry.Lines && strings.Contains(command, "\n") {
-		if !state.startPasteQueue(session, splitPasteLines(command), entry.Run) {
+		if !state.startPasteQueue(session, splitPasteLines(command), entry.Run, pasteLineGap) {
 			state.showActionWarning(m.SnippetsTitle, m.StatusSnippetNotConnected)
 			return false
 		}

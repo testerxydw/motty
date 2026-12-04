@@ -5,7 +5,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/vivaui/viva/gfx"
 	"motty/internal/term"
 )
 
@@ -65,9 +64,10 @@ type terminalPrediction struct {
 	// blocked withdraws the prompt proof until the shell draws its next prompt:
 	// a proven guess failed on this line, so the line is not what it seemed.
 	blocked bool
-	// sealed keeps a shown guess after Tab: the echoes of what it holds are still
-	// on their way and the completion can only follow them. It takes no more
-	// input, and goes the way every guess goes once the server answers.
+	// sealed keeps a shown guess after Tab or Enter: the echoes of what it holds
+	// are still on their way and the completion or newline can only follow them.
+	// It takes no more input, and goes the way every guess goes once the server
+	// answers.
 	sealed bool
 
 	data   [maxTerminalPredictionBytes]byte
@@ -93,9 +93,7 @@ type terminalPrediction struct {
 	echo  time.Duration
 	shown bool
 
-	text     string
-	runs     [maxTerminalPredictionBytes]gfx.TextRun
-	runCount int
+	text string
 
 	// inputID is the newest input event this guess carries, and ackedInput the
 	// newest the transport's server acknowledged. linkAlive says the transport
@@ -116,17 +114,16 @@ func (prediction *terminalPrediction) reset() bool {
 	prediction.confirmed = 0
 	prediction.trustedUntil = 0
 	prediction.text = ""
-	prediction.runCount = 0
 	prediction.inputID = 0
 	return changed
 }
 
-// tab is the Tab key. What the server does with it happens after the echoes of
-// the text already typed, so a shown guess stays until they arrive instead of
-// vanishing ahead of them and drawing the line back to where the screen is;
-// the completion, being more than the guess holds, then takes it back. Without
-// a shown guess it is any other control key.
-func (prediction *terminalPrediction) tab() bool {
+// seal keeps a shown guess across Tab or Enter. What the server does with that
+// key happens after the echoes of the text already typed, so a shown guess
+// stays until they arrive instead of vanishing ahead of them and drawing the
+// line back to where the screen is; the completion, newline or command output
+// then takes it back. Without a shown guess it is any other control key.
+func (prediction *terminalPrediction) seal() bool {
 	if !prediction.visible() {
 		return prediction.reset()
 	}
@@ -135,9 +132,12 @@ func (prediction *terminalPrediction) tab() bool {
 }
 
 // fail takes a guess back because the server did not do what it predicted. A
-// guess made on a prompt proof also withdraws the proof for this line.
+// guess made on a prompt proof also withdraws the proof for this line, unless
+// the guess was already sealed by Tab or Enter (whose completion or newline is
+// expected to leave the predicted text and may arrive in the same output chunk
+// as the next prompt).
 func (prediction *terminalPrediction) fail() {
-	if prediction.proven {
+	if prediction.proven && !prediction.sealed {
 		prediction.blocked = true
 	}
 	prediction.reset()
@@ -201,11 +201,11 @@ func (prediction *terminalPrediction) expiry(now time.Duration) (time.Duration, 
 	return prediction.staleAfter() - (now - prediction.chunkAt[0]), true
 }
 
-func (prediction *terminalPrediction) overlay(now time.Duration) (string, []gfx.TextRun, int, bool) {
+func (prediction *terminalPrediction) overlay(now time.Duration) (string, int, bool) {
 	if !prediction.visibleAt(now) {
-		return "", nil, 0, false
+		return "", 0, false
 	}
-	return prediction.text, prediction.runs[:prediction.runCount], prediction.cells, true
+	return prediction.text, prediction.cells, true
 }
 
 // input records accepted printable input; proof says the shell's prompt proof
@@ -216,6 +216,13 @@ func (prediction *terminalPrediction) input(screen *term.Terminal, input []byte,
 		return false
 	}
 	wasVisible := prediction.visibleAt(now)
+	if prediction.sealed {
+		if prediction.stale(now) {
+			prediction.fail()
+			return wasVisible
+		}
+		return false // a completion or newline may follow: nothing more is known about the line
+	}
 	switch {
 	case prediction.stale(now):
 		prediction.fail()
@@ -223,9 +230,6 @@ func (prediction *terminalPrediction) input(screen *term.Terminal, input []byte,
 		prediction.reset()
 	case prediction.proven && !proof:
 		prediction.reset() // the line was left
-	}
-	if prediction.sealed {
-		return false // a completion may follow: nothing more is known about the line
 	}
 	if !predictionContextSafe(screen) {
 		prediction.reset()
@@ -301,6 +305,10 @@ func (prediction *terminalPrediction) reconcile(screen *term.Terminal, now time.
 	prediction.prefix = predictionRowHash(screen, cursor.Y, cursor.X)
 	prediction.confirmed += utf8.RuneCount(echoed)
 	prediction.trustedUntil = now + terminalPredictionTrust
+	if prediction.sealed && prediction.length == 0 {
+		prediction.reset()
+		return wasVisible
+	}
 	if prediction.phase == terminalPredictionProbe && prediction.confirmed >= terminalPredictionConfirm {
 		prediction.phase = terminalPredictionActive
 	}
@@ -354,18 +362,6 @@ func (prediction *terminalPrediction) judgeLink() {
 
 func (prediction *terminalPrediction) rebuild() {
 	prediction.text = string(prediction.data[:prediction.length])
-	prediction.runCount = 0
-	column := 0
-	for offset := 0; offset < prediction.length; {
-		r, size := utf8.DecodeRune(prediction.data[offset:prediction.length])
-		width := term.Width(r)
-		prediction.runs[prediction.runCount] = gfx.TextRun{
-			Column: int32(column), Bytes: int32(size), Cells: int32(width),
-		}
-		prediction.runCount++
-		offset += size
-		column += width
-	}
 }
 
 func predictionContextSafe(screen *term.Terminal) bool {

@@ -20,6 +20,7 @@ type Host struct {
 	Label     string
 	Group     string
 	Tags      string
+	Notes     string
 	Icon      hostIcon
 	Color     string // optional #RRGGBB connection accent
 	Address   string
@@ -33,7 +34,10 @@ type Host struct {
 	// value is SSH itself; terminalMosh bootstraps mosh-server over SSH and
 	// carries the terminal over UDP. It is meaningful only for protocolSSH.
 	Terminal hostTerminal
-	Line     serial.Settings
+	// ETPort is etserver's port for an Eternal Terminal host: it differs from
+	// the SSH port, which the bootstrap uses.
+	ETPort uint16
+	Line   serial.Settings
 	// Backspace is the byte the Backspace key sends: DEL, or Ctrl+H for a
 	// console whose line editor erases on BS alone, or an SSH server that
 	// expects BS. It is also the pty's erase character for an SSH host.
@@ -72,9 +76,23 @@ type Host struct {
 	// It is how a gateway that permits only an interactive login is reached,
 	// and is learned from the server that refuses the first probe.
 	InteractiveOnly bool
+	// ProbesAnswered records that this host's server has run one of the
+	// client's command probes, so it permits command sessions. It is what tells
+	// a connection that ended during a probe on a poor link from a gateway that
+	// refuses probes, and keeps the first from being saved as InteractiveOnly.
+	// It is learned from connections, not set in the host form.
+	ProbesAnswered bool
+	// DeviceConsole says this host's interactive session is a network device's
+	// command line, not a shell: commands typed for the user go in as they are
+	// and end at the device's prompt, with no exit status. A device takes
+	// nothing beside its CLI, so it is also kept to the interactive session
+	// (see interactiveOnly).
+	DeviceConsole bool
 	// NoHistory keeps what is typed in this host's terminals out of the command
 	// history, whatever the global switch says.
 	NoHistory bool
+	// SetEnv holds one literal NAME=value per line for the SSH shell.
+	SetEnv string
 	// LoginCommand is typed into each new shell of an SSH host once it is ready
 	// for input, as the user would type it. One or more lines, empty for none.
 	LoginCommand       string
@@ -115,19 +133,33 @@ type Host struct {
 	// the clipboard is shared with the remote desktop. Console is an RDP host's:
 	// it asks Windows for its console (administrative) session instead of a new
 	// one. NoAudio is an RDP host's too: the server is asked for no audio, and
-	// this computer opens no output device for the session. StandardSecurity is
+	// this computer opens no output device for the session. Microphone is an
+	// RDP host's too: this computer's default microphone is redirected to the
+	// server when a remote application records. AllMonitors is an RDP host's
+	// too: a fullscreen session covers every monitor of this computer, as
+	// the Windows client's "Use all my monitors" does, when the server accepts
+	// several monitors. StandardSecurity is
 	// an RDP host's as well: the connection uses Standard RDP Security alone,
 	// with no TLS or NLA, for a server that requires it. LegacyTLS is an RDP
 	// host's too: the TLS offer includes the RSA key exchange suites (AES-CBC
 	// and AES-GCM) that an old server offers and Go leaves out by default.
+	// RawNTLM is an RDP host's too: CredSSP starts with unwrapped NTLM tokens
+	// for a server whose SPNEGO support is broken. NoH264 is an RDP host's
+	// too: the connection does not offer H.264, and the server paints with
+	// RemoteFX or ClearCodec.
 	// Chromeless is a desktop host's: its page shows the picture alone,
 	// without the bar above it and the status line under it.
 	ViaSSH           bool
 	Clipboard        bool
 	Console          bool
 	NoAudio          bool
+	Microphone       bool
+	AllMonitors      bool
 	StandardSecurity bool
+	TLSOnly          bool // use TLS without CredSSP
 	LegacyTLS        bool
+	RawNTLM          bool
+	NoH264           bool
 	Chromeless       bool
 	// ColorDepth, PreferredEncoding and Effects are a remote desktop host's
 	// quality and bandwidth choices; the zero values are what a host has always
@@ -141,6 +173,8 @@ type Host struct {
 	// DesktopWidth and DesktopHeight are the remote resolution an RDP host asks
 	// for; zero lets the desktop follow the pane.
 	DesktopWidth, DesktopHeight int
+	// DesktopScale is the interface scale an RDP host asks the server for.
+	DesktopScale desktopScale
 
 	// localShell is the shell a local terminal was opened with: a program path,
 	// or a WSL distribution as localshell.WSLShell names it. Empty starts the
@@ -151,11 +185,16 @@ type Host struct {
 	// target is how the address column shows the destination: the host name,
 	// plus the port when it is not the default. Built once, not per paint.
 	target string
+	// notesTip and notesTipSource cache the truncated hover tooltip of Notes so
+	// warm host-catalog paints perform no allocations. Built in finish.
+	notesTipSource string
+	notesTip       string
 }
 
 type reuseHostPolicy struct {
 	line             serial.Settings
 	backspace        backspaceKey
+	setEnv           string
 	encoding         string
 	user             string
 	localShell       string
@@ -166,23 +205,30 @@ type reuseHostPolicy struct {
 	clipboard        bool
 	console          bool
 	noAudio          bool
+	microphone       bool
+	allMonitors      bool
 	standardSecurity bool
+	tlsOnly          bool
 	legacyTLS        bool
+	rawNTLM          bool
+	noH264           bool
 	interactiveOnly  bool
+	deviceConsole    bool
 	colorDepth       int
 	desktopEncoding  desktop.Encoding
 	effects          desktop.Effects
 	desktopWidth     int
 	desktopHeight    int
+	desktopScale     desktopScale
 }
 
 func reusePolicyFor(host Host) reuseHostPolicy {
-	policy := reuseHostPolicy{line: host.Line, backspace: host.Backspace, encoding: host.Encoding, user: host.User,
+	policy := reuseHostPolicy{line: host.Line, backspace: host.Backspace, setEnv: host.SetEnv, encoding: host.Encoding, user: host.User,
 		localShell: host.localShell, viaSSH: host.ViaSSH, clipboard: host.Clipboard,
-		console: host.Console, noAudio: host.NoAudio, standardSecurity: host.StandardSecurity,
-		legacyTLS: host.LegacyTLS, interactiveOnly: host.InteractiveOnly,
+		console: host.Console, noAudio: host.NoAudio, microphone: host.Microphone, allMonitors: host.AllMonitors, standardSecurity: host.StandardSecurity,
+		tlsOnly: host.TLSOnly, legacyTLS: host.LegacyTLS, rawNTLM: host.RawNTLM, noH264: host.NoH264, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
 		colorDepth: host.ColorDepth, desktopEncoding: host.PreferredEncoding, effects: host.desktopEffects(),
-		desktopWidth: host.DesktopWidth, desktopHeight: host.DesktopHeight}
+		desktopWidth: host.DesktopWidth, desktopHeight: host.DesktopHeight, desktopScale: host.DesktopScale}
 	if host.isWSL() {
 		policy.wslDirectory, policy.wslNoGUI, policy.wslCommand = host.WSLDirectory, host.WSLNoGUI, host.LoginCommand
 	}
@@ -194,10 +240,10 @@ func reusePolicyFor(host Host) reuseHostPolicy {
 // for the erase character, so a console whose line editor erases on BS alone
 // needs the choice made per host. An SSH host has the choice too, for a server
 // whose terminals erase with Ctrl+H; a mosh terminal runs on mosh-server, not on
-// the SSH pty, so it has none.
+// the SSH pty, so it has none; the same holds for Eternal Terminal.
 func hostAsksBackspace(protocol hostProtocol, terminal hostTerminal) bool {
 	if protocol == protocolSSH {
-		return terminal != terminalMosh
+		return terminal == terminalSSH
 	}
 	return protocol == protocolSerial || protocol == protocolTelnet
 }
@@ -236,6 +282,12 @@ func (host *Host) finish() {
 		host.CatalogID = catalogIDFor(*host)
 	}
 	host.target = hostTarget(*host)
+	if host.Notes == "" {
+		host.notesTipSource, host.notesTip = "", ""
+		return
+	}
+	host.notesTipSource = host.Notes
+	host.notesTip = truncateHostNotesTooltip(normalizeHostNotes(host.Notes))
 }
 
 // Session is one terminal tab. Transport and terminal state stay separate from
@@ -304,20 +356,45 @@ type Session struct {
 	// interactive session sent no command probes and carries TCP keepalive, so
 	// another tab may not borrow it after the host is edited (see shareFrom).
 	interactiveOnly bool
-	sshOptions      *sshconfig.ConnectionOptions
-	endpoint        sshconn.Endpoint
-	role            sshconn.EndpointRole
-	conn            Connection
-	browser         *sshbrowser.Browser
-	sudoCommands    bool
-	sudoPassword    string
-	recordRecent    bool // this user dial may update its recent success once
-	shared          bool // conn is a tab on another tab's connection
+	// deviceConsole is the device CLI setting it was dialed with: the transport
+	// reports each shell it opens as a device console or not.
+	deviceConsole bool
+	sshOptions    *sshconfig.ConnectionOptions
+	endpoint      sshconn.Endpoint
+	role          sshconn.EndpointRole
+	conn          Connection
+	browser       *sshbrowser.Browser
+	sudoCommands  bool
+	sudoPassword  string
+	recordRecent  bool // this user dial may update its recent success once
+	shared        bool // conn is a tab on another tab's connection
 	// An interactive remote command for this tab only; it is not persisted as a host setting.
 	containerCommand string
+	// containerSudo starts containerCommand under sudo, with containerSudoPassword
+	// as the answer, when the tools' sudo switch authorized it. Both last only
+	// until the shell starts.
+	containerSudo         bool
+	containerSudoPassword string
 	// avoidShare makes the next connection a fresh one: the server refused one
 	// more channel on the shared connection.
 	avoidShare bool
+	// sharedFrom is the tab whose connection this one borrows. Where the server
+	// refuses the borrowed shell, the tab connects on its own and asks that tab
+	// for the password it was let in with, so the same account is not typed twice.
+	sharedFrom uint32
+	// splitFrom is the pane this one was split from. A split repeats the shell
+	// beside it, so it borrows that pane's transport; every other session dials
+	// its own, since a bastion binds a transport to the asset picked on it and
+	// another tab of the same host must still see the menu.
+	splitFrom uint32
+	// typedPassword is the account password this tab's connection was answered
+	// with, kept in memory for as long as the connection stands: typedPending*
+	// is the answer still waiting for the server's acceptance. inheritedPassword
+	// is what a tab borrowed from the tab it shared with; it answers one
+	// question and is dropped.
+	typedPasswordName, typedPassword         string
+	typedPendingName, typedPendingValue      string
+	inheritedPasswordName, inheritedPassword string
 	// fileConnectionSeparate says the server refused a session channel on this
 	// terminal's transport, so the file panel opens its own connection instead
 	// of asking it again. A new terminal connection forgets it.
@@ -331,10 +408,12 @@ type Session struct {
 	// filledSecret is the saved secret the last question was answered with, to be
 	// forgotten if the server refuses it. pendingSecret* is what the user asked
 	// to save, kept until the server accepts it.
-	filledSecret       string
-	pendingSecretName  string
-	pendingSecretValue string
-	term               *terminal
+	filledSecret            string
+	pendingSecretName       string
+	pendingSecretValue      string
+	pendingCredentialHostID uint32
+	pendingCredentialID     string
+	term                    *terminal
 	// transfer is this terminal's ZMODEM or X/YMODEM transfer. Each session has
 	// its own: the protocol uses that shell's bytes, so another tab can transfer
 	// at the same time. rzsz is an assistant transfer armed here, waiting for
@@ -399,6 +478,7 @@ type Session struct {
 	serverVersion string
 	method        string
 	err           error  // why the connection or its shell failed
+	agentErr      error  // why the ssh-agent supplied no key, when the login depended on it
 	shellFailed   bool   // err came from asking for the shell
 	restored      bool   // tab metadata was restored without opening a connection
 	autoRestore   bool   // the connection in progress was started by restoring the session
@@ -422,6 +502,9 @@ type Session struct {
 	reconnectText      string
 	reconnectSecond    int64
 	connectionStory    []connectionEvent
+	// lastTransferTrace is how the newest file transfer of this tab went, frame
+	// by frame, kept for the connection log and the diagnostics report.
+	lastTransferTrace []string
 
 	// logRecordID is the stable identifier of this tab's row in the session
 	// journal. It is a random value, not the integer session ID: a tab keeps it

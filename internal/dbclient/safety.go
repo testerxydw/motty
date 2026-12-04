@@ -17,6 +17,10 @@ func MySQLStatementReturnsRows(statement string) bool {
 }
 
 func StatementNeedsConfirmation(kind Kind, statement string) bool {
+	return StatementMayWrite(kind, statement)
+}
+
+func StatementMayWrite(kind Kind, statement string) bool {
 	if kind == Redis {
 		return redisCommandNeedsConfirmation(statement)
 	}
@@ -49,8 +53,9 @@ func redisCommandNeedsConfirmation(statement string) bool {
 var mysqlConfirmationKeywords = [...]string{
 	"INSERT", "UPDATE", "DELETE", "REPLACE", "DROP", "ALTER", "CREATE", "TRUNCATE", "RENAME",
 	"GRANT", "REVOKE", "LOAD", "CALL", "DO", "SET", "HANDLER", "LOCK", "UNLOCK", "OPTIMIZE",
-	"REPAIR", "ANALYZE", "INSTALL", "UNINSTALL", "RESET", "FLUSH", "EXECUTABLE_COMMENT", "UNTERMINATED_SQL", "AMBIGUOUS_SQL",
-	"INTO OUTFILE", "INTO DUMPFILE", "FOR UPDATE", "FOR SHARE", "LOCK IN SHARE MODE",
+	"REPAIR", "ANALYZE", "INSTALL", "UNINSTALL", "RESET", "FLUSH", "KILL", "SHUTDOWN", "PURGE",
+	"EXECUTABLE_COMMENT", "UNTERMINATED_SQL", "AMBIGUOUS_SQL", "INTO",
+	"FOR UPDATE", "FOR SHARE", "LOCK IN SHARE MODE",
 }
 
 func mysqlKeywordsNeedConfirmation(statement string) bool {
@@ -78,6 +83,14 @@ func mysqlSQLKeywords(statement string) string {
 			}
 			result.WriteByte(' ')
 			pos = next
+		case statement[pos] == '$' && mysqlDollarDelimiter(statement, pos) != "":
+			delimiter := mysqlDollarDelimiter(statement, pos)
+			end := strings.Index(statement[pos+len(delimiter):], delimiter)
+			if end < 0 {
+				return " UNTERMINATED_SQL "
+			}
+			result.WriteByte(' ')
+			pos += len(delimiter) + end + len(delimiter)
 		case strings.HasPrefix(statement[pos:], "/*"):
 			end := strings.Index(statement[pos+2:], "*/")
 			if end < 0 {

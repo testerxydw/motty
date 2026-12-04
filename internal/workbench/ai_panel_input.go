@@ -9,12 +9,12 @@ import (
 	"github.com/vivaui/viva/ui"
 	"motty/internal/ai/agent"
 	"motty/internal/ai/risk"
+	"motty/internal/ai/store"
 )
 
 const (
 	aiAutoRows           = 8 // the most rows the box grows to by itself
 	aiMaxReasons         = 4
-	aiMaxSummary         = 5
 	aiApprovalPad        = float32(10)
 	aiApprovalMinDetails = float32(48) // leave a usable scroll viewport above the actions
 	aiApprovalHeader     = aiApprovalPad + 24
@@ -243,7 +243,7 @@ func (state *State) declareAIComposerRow(c ui.C, body *aiBody) {
 				body.reasoningChip = state.declareAIReasoningChip(c)
 			}
 			if ai.mode == agent.ModeAgent {
-				body.scopeChip = state.declareAIAutoScopeChip(c, running || len(ai.approvals) > 0)
+				body.scopeChip = state.declareAIAutoScopeChip(c)
 			}
 			ui.Spacer(c)
 		})
@@ -256,7 +256,7 @@ func (state *State) declareAIComposerRow(c ui.C, body *aiBody) {
 				body.reasoningChip = state.declareAIReasoningChip(c)
 			}
 			if ai.mode == agent.ModeAgent && !wrap {
-				body.scopeChip = state.declareAIAutoScopeChip(c, running || len(ai.approvals) > 0)
+				body.scopeChip = state.declareAIAutoScopeChip(c)
 			}
 		}
 		ui.Spacer(c)
@@ -287,7 +287,7 @@ func (state *State) declareAISendButton(c ui.C, running, disabled bool) {
 	}
 	ui.Stack(c).Size(aiSendSize, aiSendSize).Shrink(0).Children(func() {
 		if !disabled && canvas != nil && canvas.FocusVisible() == hitAISend {
-			ui.Column(c).Fill().Margin(-2).Background(withAlpha(pal.accent, 0.5)).Radius(aiSendSize/2 + 2)
+			ui.Column(c).Fill().Margin(-2).Background(withAlpha(pal.focus, 0.5)).Radius(aiSendSize/2 + 2)
 		}
 		ui.Column(c).Fill().Center().Background(fill).Radius(aiSendSize/2).
 			HitWith(hitAISend, label, gfx.HitOptions{Role: gfx.RoleButton, Disabled: disabled, Hint: label}).Children(func() {
@@ -366,8 +366,10 @@ func (state *State) aiNoticeText() string {
 	return ""
 }
 
-// aiLayoutApprovalSummary wraps the command of the pinned question in the
-// terminal's font, which sets the height of the box it is painted in.
+// aiLayoutApprovalSummary wraps every line of the pinned question's command
+// in the terminal's font, which sets the height of the box it is painted in.
+// The details area scrolls, so the whole command is laid out and read in
+// full before the user decides on it.
 func (state *State) aiLayoutApprovalSummary(canvas *gfx.Canvas, approval *aiApproval, width float32) {
 	layout := &state.ai.panel.approvalLay
 	if layout.request != approval {
@@ -375,7 +377,8 @@ func (state *State) aiLayoutApprovalSummary(canvas *gfx.Canvas, approval *aiAppr
 		layout.key++
 	}
 	cell, cellHeight := canvas.MonoCellSize(aiSizes.mono, state.terminalFontFace)
-	layout.summary, _ = aiMonoWrap(layout.summary[:0], approval.request.Summary, max(int((width-2*aiApprovalPad-12)/cell), 8), aiMaxSummary)
+	// A command never wraps into more lines than it has bytes, so len+1 never truncates.
+	layout.summary, _ = aiMonoWrap(layout.summary[:0], approval.request.Summary, max(int((width-2*aiApprovalPad-12)/cell), 8), len(approval.request.Summary)+1)
 	layout.summaryH = aiBlockHeight(len(layout.summary), cellHeight, aiBoxPad)
 }
 
@@ -574,10 +577,9 @@ func (state *State) declareAIModelChip(c ui.C) ui.Box {
 // approval scope of this conversation and opens the scopes to pick from. The chip
 // carries the scope name alone: a prefix such as "Auto:" reads as a second,
 // unexplained word, and the hint and the menu say what the name controls. Only
-// Agent mode runs commands, so only it shows the chip; a request already running
-// or waiting for an answer keeps the scope it started with, which is why locked
-// disables the chip but still names it.
-func (state *State) declareAIAutoScopeChip(c ui.C, locked bool) ui.Box {
+// Agent mode runs commands, so only it shows the chip. It stays live while a
+// request runs: the request takes the new scope from its next action on.
+func (state *State) declareAIAutoScopeChip(c ui.C) ui.Box {
 	pal, m := state.pal, state.messages.AIPanel
 	level := state.aiAutoUpTo()
 	label := state.aiScopeName(level)
@@ -589,12 +591,8 @@ func (state *State) declareAIAutoScopeChip(c ui.C, locked bool) ui.Box {
 	if canvas := c.Canvas(); canvas != nil && (canvas.Pressed() == hitAIAutoScope || canvas.Hovered() == hitAIAutoScope) || state.ai.panel.autoMenu {
 		fill = pal.surfaceHot
 	}
-	hint := m.AutoScopeHint
-	if locked {
-		hint = m.AutoScopeBusy
-	}
 	return ui.Row(c).Height(aiSendSize-4).PadX(9).Gap(4).Shrink(0).Items(ui.Center).Background(fill).Radius((aiSendSize-4)/2).
-		HitWith(hitAIAutoScope, label, gfx.HitOptions{Role: gfx.RoleButton, Hint: hint, Disabled: locked, Expanded: state.ai.panel.autoMenu}).Children(func() {
+		HitWith(hitAIAutoScope, label, gfx.HitOptions{Role: gfx.RoleButton, Hint: m.AutoScopeHint, Expanded: state.ai.panel.autoMenu}).Children(func() {
 		ui.Icon(c, lucideIcons[icon]).Size(12, 12).Color(foreground).Shrink(0)
 		ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).Ellipsis()
 		ui.Icon(c, lucideIcons[iconChevronDown]).Size(12, 12).Color(pal.muted).Shrink(0).MarginSides(0, 0, 0, 2)
@@ -664,8 +662,8 @@ type aiMenuProvider struct {
 
 // aiMenuModel is a model the chip offers.
 type aiMenuModel struct {
-	name    string
-	current bool
+	name, label string
+	current     bool
 }
 
 // aiMenuProviders lists the enabled providers and the models switched on in the
@@ -690,10 +688,12 @@ func (state *State) aiMenuProviders() []aiMenuProvider {
 			}
 			current := selected && model.Name == ai.modelName
 			listed = listed || current
-			entry.models = append(entry.models, aiMenuModel{name: model.Name, current: current})
+			label := state.aiModelLabel(provider.Kind == store.KindCodexCLI, model)
+			entry.models = append(entry.models, aiMenuModel{name: model.Name, label: label, current: current})
 		}
 		if selected && !listed {
-			entry.models = append(entry.models, aiMenuModel{name: ai.modelName, current: true})
+			label := state.aiModelLabel(provider.Kind == store.KindCodexCLI, store.Model{Name: ai.modelName})
+			entry.models = append(entry.models, aiMenuModel{name: ai.modelName, label: label, current: true})
 		}
 		if len(entry.models) > 0 {
 			list = append(list, entry)
@@ -736,14 +736,14 @@ func (state *State) declareAIModelMenu(c ui.C, anchor ui.Box) {
 			provider := &providers[index]
 			var modelsWidth float32
 			for _, model := range provider.models {
-				modelsWidth = max(modelsWidth, textWidth(model.name))
+				modelsWidth = max(modelsWidth, textWidth(model.label))
 			}
 			modelsMenuWidth := aiMenuWidth(modelsWidth)
 			menu.Sub(provider.name, func(to *ui.MenuItems) {
 				to.WidthRange(modelsMenuWidth, modelsMenuWidth)
 				for row := range provider.models {
 					model := &provider.models[row]
-					if to.Item(model.name).Chosen(model.current).Clicked() {
+					if to.Item(model.label).Chosen(model.current).Clicked() {
 						state.aiChooseModel(index, row)
 					}
 				}

@@ -1,0 +1,93 @@
+package workbench
+
+import (
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+)
+
+// databaseBeginPaint resets the database window's layout state at the start of
+// a paint. Shared paint.go only dispatches here; it does not clear database
+// fields itself.
+func (state *State) databaseBeginPaint() {
+	state.database.tabRect = gfx.Rect{}
+}
+
+const databaseTabPart = "database-tab"
+
+func (state *State) declareDatabaseTab(c ui.C) {
+	window := state.activeDatabaseWindow()
+	if window == nil {
+		return
+	}
+	bounds := state.fileManagerPixelBounds(state.viewport)
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return
+	}
+	state.database.tabRect = bounds
+	c.Part(databaseTabPart)
+	ui.Column(c).Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.Width).Height(bounds.Height).
+		Clip().Background(state.Theme().Background).Children(func() {
+		window.declareBrowserWindow(c)
+	})
+}
+
+func (state *State) declareDatabaseBarTab(c ui.C, window *databaseWindow, probe bool, geometry barGeometry, first, scroll float32) barTab {
+	chrome := &state.chrome
+	id, closeID := databaseTabID(window.id), databaseTabCloseID(window.id)
+	if probe {
+		minimum := barTabMin
+		if geometry.locked {
+			minimum += 18
+		}
+		if geometry.numbers {
+			minimum += tabNumberMinExtra
+		}
+		tab := ui.Slot(c).Width(barTabMax).MinWidth(minimum).Height(barTabHeight).Shrink(1).MarginSides(0, barGap, 0, 0)
+		chrome.probeTabs = append(chrome.probeTabs, tab)
+		return barTab{}
+	}
+	m, pal := state.messages, state.pal
+	entry := barTab{id: id, closeID: closeID}
+	if state.tabNumbers {
+		entry.number = tabNumber(state.windowTabIndex(windowTab{kind: windowTabDatabase, id: window.id}) + 1)
+	}
+	active := state.activeDatabaseWindow() == window
+	hovered := c.Canvas().Hovered() == id || c.Canvas().Hovered() == closeID
+	foreground, fill, edge := pal.muted, pal.tab, pal.line
+	switch {
+	case active:
+		fill, edge, foreground = pal.tabActive, pal.windowStroke, pal.text
+	case hovered:
+		fill, foreground = pal.tabHover, pal.text
+	}
+	entry.base, entry.background, entry.foreground = fill, fill, foreground
+	label := state.databaseTabTitle(window)
+	entry.label = label
+	entry.glided, entry.glideScroll = true, gfx.Point{X: scroll}
+	entry.box = ui.Row(c).Size(geometry.tabWidth, barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
+		Glide(tabGlideMotion, gfx.Point{X: scroll}).HitOutset(barTabReach, 0, barTabReach, 0).PadSides(0, 3, 0, 4).Items(ui.Center).Radius(radius.item).Border(1, edge).Background(fill).
+		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active, Hint: label}).Children(func() {
+		entry.badge = ui.Slot(c).Size(20, 20).MarginSides(0, 7, 0, 0)
+		if entry.number != "" {
+			ui.Text(c, entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
+		}
+		ui.Text(c, label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).LineHeight(20).Ellipsis()
+		ui.Spacer(c)
+		if !active && !hovered {
+			ui.Slot(c).Size(20, 20)
+			return
+		}
+		var closeFill gfx.Color
+		if c.Canvas().Hovered() == closeID {
+			closeFill = pal.line
+			if active {
+				closeFill = pal.tabCloseHot
+			}
+		}
+		ui.Row(c).Size(20, 20).Shrink(0).Center().Radius(radius.item).Background(closeFill).
+			HitWith(closeID, m.LabelCloseTab, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true}).Children(func() {
+			ui.Icon(c, lucideIcons[iconClose]).Size(14, 14).Color(foreground)
+		})
+	})
+	return entry
+}
