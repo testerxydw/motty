@@ -70,6 +70,8 @@ func (w *databaseWindow) openHeaderBrowserFilter(column string) {
 		return
 	}
 	w.dataPanel = databasePanelConditions
+	// 表头漏斗落在列条件模式，否则快速筛选面板看不到预填的单列条件。
+	w.filterMode = databaseFilterColumns
 	// 打开面板后焦点落到该列条件的值输入框，回车即可应用，省一次点按。
 	w.headerFilterFocus = column
 	for index := range w.filterConditions {

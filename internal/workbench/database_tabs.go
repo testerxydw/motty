@@ -5,6 +5,7 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"motty/internal/dbclient"
 )
 
 func (state *State) databaseTabCount() int {
@@ -151,8 +152,12 @@ func (state *State) requestCloseDatabaseTab(window *databaseWindow) {
 }
 
 func (state *State) databaseTabTitle(window *databaseWindow) string {
-	// 标签副词是连接协议（mysql/redis），不是固定词，方便区分多连接。
-	return fmt.Sprintf(state.messages.Database.WindowTitle, window.profile.Name, window.profile.Kind)
+	// 标签副词是连接协议品牌名（MySQL/Redis），不是内部小写 kind。
+	kind := state.messages.Database.KindMySQL
+	if window.profile.Kind == dbclient.Redis {
+		kind = state.messages.Database.KindRedis
+	}
+	return fmt.Sprintf(state.messages.Database.WindowTitle, window.profile.Name, kind)
 }
 
 func (state *State) afterDatabaseTabClosed(window *databaseWindow, index int, wasActive bool) {

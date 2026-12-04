@@ -156,8 +156,8 @@ func TestDatabaseOpensAsAnEmbeddedTabAndLoadsSchema(t *testing.T) {
 		t.Fatalf("address painted %d times, want only the sidebar copy", texts[window.profile.Address])
 	}
 	title := state.databaseTabTitle(window)
-	if title != state.windowBarTitle() || !strings.Contains(title, string(dbclient.MySQL)) {
-		t.Fatalf("window title = %q, want the tab title containing the %s kind", title, dbclient.MySQL)
+	if title != state.windowBarTitle() || !strings.Contains(title, state.messages.Database.KindMySQL) {
+		t.Fatalf("window title = %q, want the tab title containing the %s kind", title, state.messages.Database.KindMySQL)
 	}
 
 	state.openDatabaseWindow(window.profile)
