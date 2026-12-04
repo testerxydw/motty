@@ -251,6 +251,8 @@ type DatabaseMessages struct {
 	RedisDeleteMessage, RedisSummaryUnavailable               string
 	RedisDeleteSelected, RedisDeleteSelectedMessage           string
 	RedisSwitchDatabaseFmt, Actions, BrowseStatsFmt           string
+	RedisCursorHint                                           string
+	KindMySQL, KindRedis                                      string
 }
 
 var englishDatabase = DatabaseMessages{
@@ -327,7 +329,9 @@ var englishDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "Remove the database profiles using %s before deleting this host.",
 
 	WindowTitle: "%s — %s", Reconnect: "Reconnect", Close: "Close",
-	Query: "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
+	KindMySQL: "MySQL", KindRedis: "Redis",
+	RedisCursorHint: "The cursor is a SCAN protocol value; use the page buttons for everyday browsing.",
+	Query:           "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
 	Run: "Run", CancelRun: "Cancel", Running: "Running…",
 	Connected: "Connected", Connecting: "Connecting…", ConnectFailed: "Connection failed",
 	ConnectionState: "Connection",
@@ -486,7 +490,7 @@ var englishDatabase = DatabaseMessages{
 	RedisMonitorHint:     "MONITOR streams every command the server handles; stop it when you are done.",
 	RedisMonitorLinesFmt: "%d lines",
 	RedisTerminal:        "Terminal", RedisType: "Type", RedisTTLColumn: "TTL",
-	RedisNoExpiry: "No expiry", RedisSelectKeyHint: "Select a key to view its value", RedisCopyKey: "Copy key name",
+	RedisNoExpiry: "No expiry", RedisSelectKeyHint: "Click a key to view its value · double-click to edit", RedisCopyKey: "Copy key name",
 	RedisDeleteMessage: "Delete key %s?", RedisSummaryUnavailable: "Type/TTL unavailable (EVAL disabled)",
 	RedisDeleteSelected: "Delete selected", RedisDeleteSelectedMessage: "Delete %d selected Redis keys?",
 	RedisSwitchDatabaseFmt: "Switched to db%d", Actions: "Actions",
@@ -567,7 +571,9 @@ var chineseDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "请先删除使用“%s”的数据库配置，再删除此主机。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新连接", Close: "关闭",
-	Query: "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
+	KindMySQL: "MySQL", KindRedis: "Redis",
+	RedisCursorHint: "游标是 SCAN 协议内部值；日常浏览用上/下页即可。",
+	Query:           "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
 	Run: "运行", CancelRun: "取消运行", Running: "正在运行…",
 	Connected: "已连接", Connecting: "正在连接…", ConnectFailed: "连接失败",
 	ConnectionState: "连接状态",
@@ -726,7 +732,7 @@ var chineseDatabase = DatabaseMessages{
 	RedisMonitorHint:     "MONITOR 会持续输出服务器上的所有命令；用完后请停止。",
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "终端", RedisType: "类型", RedisTTLColumn: "TTL",
-	RedisNoExpiry: "无", RedisSelectKeyHint: "点击另一个键", RedisCopyKey: "复制键名",
+	RedisNoExpiry: "无", RedisSelectKeyHint: "点击键名查看值 · 双击直接编辑", RedisCopyKey: "复制键名",
 	RedisDeleteMessage: "删除键 %s？", RedisSummaryUnavailable: "类型/TTL 不可用（服务器未启用 EVAL）",
 	RedisDeleteSelected: "删除选中", RedisDeleteSelectedMessage: "删除选中的 %d 个 Redis 键？",
 	RedisSwitchDatabaseFmt: "已切换到 db%d", Actions: "动作",
@@ -807,7 +813,9 @@ var traditionalDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "請先刪除使用「%s」的資料庫設定，再刪除此主機。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新連線", Close: "關閉",
-	Query: "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",
+	KindMySQL: "MySQL", KindRedis: "Redis",
+	RedisCursorHint: "游標是 SCAN 協定內部值；日常瀏覽用上/下頁即可。",
+	Query:           "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",
 	Run: "執行", CancelRun: "取消執行", Running: "正在執行…",
 	Connected: "已連線", Connecting: "正在連線…", ConnectFailed: "連線失敗",
 	ConnectionState: "連線狀態",
@@ -966,7 +974,7 @@ var traditionalDatabase = DatabaseMessages{
 	RedisMonitorHint:     "MONITOR 會持續輸出伺服器上的所有指令；用完後請停止。",
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "終端", RedisType: "類型", RedisTTLColumn: "TTL",
-	RedisNoExpiry: "無", RedisSelectKeyHint: "點擊另一個鍵", RedisCopyKey: "複製鍵名",
+	RedisNoExpiry: "無", RedisSelectKeyHint: "點擊鍵名查看值 · 雙擊直接編輯", RedisCopyKey: "複製鍵名",
 	RedisDeleteMessage: "刪除鍵 %s？", RedisSummaryUnavailable: "類型/TTL 無法取得（伺服器未啟用 EVAL）",
 	RedisDeleteSelected: "刪除選取", RedisDeleteSelectedMessage: "刪除選取的 %d 個 Redis 鍵？",
 	RedisSwitchDatabaseFmt: "已切換至 db%d", Actions: "動作",

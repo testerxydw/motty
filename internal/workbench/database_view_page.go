@@ -70,6 +70,8 @@ func (w *databaseWindow) openHeaderBrowserFilter(column string) {
 		return
 	}
 	w.dataPanel = databasePanelConditions
+	// 打开面板后焦点落到该列条件的值输入框，回车即可应用，省一次点按。
+	w.headerFilterFocus = column
 	for index := range w.filterConditions {
 		if w.filterConditions[index].column == column {
 			w.syncFilterConditionValues(true)
@@ -369,6 +371,14 @@ func (w *databaseWindow) declareFilterConditions(c ui.C) {
 					if operator != "IS NULL" && operator != "IS NOT NULL" {
 						w.filterValueFields[index].Bind(&w.filterValues[index])
 						field := ui.TextField(c, &w.filterValueFields[index], m.Value, m.FilterValuePlaceholder, ui.WithID(hitDatabaseWindowConditionValue.At(index))).Grow(1).Height(30)
+						if w.headerFilterFocus != "" && conditionIndex >= 0 && condition.column == w.headerFilterFocus {
+							c.Canvas().RequestFocus(hitDatabaseWindowConditionValue.At(index))
+							w.headerFilterFocus = ""
+						}
+						// 值框内回车等于点应用：草稿值已随 Changed 提交。
+						if field.Submitted() && !w.running {
+							c.After(func() { w.act(hitDatabaseWindowFilterApply) })
+						}
 						if field.Changed() {
 							valueIndex := index
 							c.After(func() { w.filterConditions[valueIndex].value = w.filterValues[valueIndex].String() })

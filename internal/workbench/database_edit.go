@@ -1155,9 +1155,10 @@ func (w *databaseWindow) copySelectedResultInsert() {
 	w.copyDatabaseText(statement, m.ResultCopied, m.ResultCopyFailed)
 }
 
-func (w *databaseWindow) declareResultActions(c ui.C) {
+// declareExportActions is the export group of the action row: one export entry
+// plus the scope/format menu anchor.
+func (w *databaseWindow) declareExportActions(c ui.C) {
 	m := w.owner.messages.Database
-	// 顺序对齐 electerm：导出 → 新增数据 → 复制 → 编辑 → 删除 → 导入 → 查找替换。
 	databaseActionButton(c, m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
 	exportMenu := ui.Button(c, m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
 		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
@@ -1165,6 +1166,11 @@ func (w *databaseWindow) declareResultActions(c ui.C) {
 		w.exportMenu = !w.exportMenu
 	}
 	w.exportAnchor = exportMenu
+}
+
+func (w *databaseWindow) declareResultActions(c ui.C) {
+	m := w.owner.messages.Database
+	// 顺序对齐 electerm：新增数据 → 复制 → 编辑 → 删除 → 导入 → 批量。
 	if w.profile.Kind == dbclient.MySQL {
 		databaseActionButton(c, m.AddRow, lucideIcons[iconPlus], hitDatabaseWindowAddRow, !w.canAddResult(), func() { w.act(hitDatabaseWindowAddRow) })
 	}

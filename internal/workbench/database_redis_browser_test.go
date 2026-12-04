@@ -282,8 +282,11 @@ func TestDatabaseRedisDeleteSelectedKeys(t *testing.T) {
 	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
 	w.resetRedisBrowser()
 	w.redisBrowser.rows = [][]string{{`key:"a"`, "string", "—"}, {"key:b", "set", "—"}, {"key:c", "string", "—"}}
+	// 选择按键名持有：勾选由渲染同步到 keySelection，删除按键名收集。
 	w.redisBrowser.keySelection.Add(0)
 	w.redisBrowser.keySelection.Add(2)
+	w.redisBrowser.selectedKeys[`key:"a"`] = true
+	w.redisBrowser.selectedKeys["key:c"] = true
 	w.deleteSelectedRedisKeys()
 	if !w.confirmQuery || w.pendingWrite == nil {
 		t.Fatalf("no confirmation: pending = %+v", w.pendingWrite)
@@ -296,27 +299,47 @@ func TestDatabaseRedisDeleteSelectedKeys(t *testing.T) {
 	}
 	w.confirmQuery, w.pendingWrite = false, nil
 	w.redisBrowser.keySelection.Clear()
+	for key := range w.redisBrowser.selectedKeys {
+		delete(w.redisBrowser.selectedKeys, key)
+	}
 	w.deleteSelectedRedisKeys()
 	if w.confirmQuery || w.pendingWrite != nil {
 		t.Fatal("empty selection asked for confirmation")
 	}
 }
 
-func TestDatabaseRedisSelectionClearsOnRebuildAndSort(t *testing.T) {
+func TestDatabaseRedisSelectionSurvivesRebuildAndSort(t *testing.T) {
 	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
 	w.resetRedisBrowser()
-	w.redisBrowser.keySelection.Add(1)
-	w.redisBrowser.keys = []string{"key:z"}
+	// 选择按键名持有：重建把选中的键从行里剔除，排序后行号变了选择仍在。
+	w.redisBrowser.selectedKeys["key:b"] = true
+	w.redisBrowser.selectedKeys["key:gone"] = true
+	w.redisBrowser.keys = []string{"key:a", "key:b", "key:c"}
+	w.redisBrowser.types = map[string]string{"key:a": "string", "key:b": "set", "key:c": "list"}
 	w.rebuildRedisKeyRows()
-	if w.redisBrowser.keySelection.Len() != 0 {
-		t.Fatal("rebuild kept a stale selection")
+	if !w.redisBrowser.selectedKeys["key:b"] {
+		t.Fatal("rebuild dropped a selection whose key still exists")
 	}
-	w.redisBrowser.keySelection.Add(0)
-	w.redisBrowser.sortColumn, w.redisBrowser.sortDesc = 0, false
-	w.redisBrowser.rows = [][]string{{"key:a", "string", "—"}, {"key:b", "set", "—"}}
+	if w.redisBrowser.selectedKeys["key:gone"] {
+		t.Fatal("rebuild kept a selection whose key disappeared")
+	}
+	if w.redisBrowser.keySelection.Len() == 0 {
+		t.Fatal("row-number selection was not re-projected after rebuild")
+	}
+	rowByKey := map[string]int{}
+	for index, row := range w.redisBrowser.rows {
+		rowByKey[row[0]] = index
+	}
+	if !w.redisBrowser.keySelection.Has(rowByKey["key:b"]) {
+		t.Fatal("checkbox choice did not follow the key to its new row")
+	}
+	w.redisBrowser.sortColumn, w.redisBrowser.sortDesc = 0, true
 	w.sortRedisKeyRows()
-	if w.redisBrowser.keySelection.Len() != 0 {
-		t.Fatal("sort kept a stale selection")
+	if !w.redisBrowser.keySelection.Has(rowByKey["key:b"]) {
+		t.Fatal("sort dropped the name-based selection")
+	}
+	if w.redisBrowser.selectedKeys["key:b"] != true {
+		t.Fatal("name-based selection lost after sort")
 	}
 }
 

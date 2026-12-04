@@ -33,7 +33,7 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column(c).Fill().Background(pal.workspace).Children(func() {
 		if !w.embedded {
-			declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name, w.profile.Kind), w.profile.Address)
+			declareWindowTitlebar(c, pal, fmt.Sprintf(m.WindowTitle, w.profile.Name, w.kindLabel()), w.profile.Address)
 		}
 		ui.Row(c).Grow(1).Shrink(1).Children(func() {
 			ui.Column(c).Width(w.browserSidebar.Pos).Shrink(0).Background(c.Theme().Background).Children(func() {
@@ -225,7 +225,8 @@ func (w *databaseWindow) declareBrowserSidebar(c ui.C) {
 }
 
 // declareBrowserActions renders one left-aligned action row above the grid, not
-// a separate sidebar: the table keeps the full main width.
+// a separate sidebar: the table keeps the full main width. Actions are grouped
+// by concern (view / row / export) with vertical separators between groups.
 func (w *databaseWindow) declareBrowserActions(c ui.C) {
 	if w.profile.Kind == dbclient.Redis && w.redisBrowser == nil {
 		w.resetRedisBrowser()
@@ -245,8 +246,12 @@ func (w *databaseWindow) declareBrowserActions(c ui.C) {
 		case databaseBrowserSessions:
 			w.declareBrowserSessionActions(c)
 		}
-		w.declareBrowserConnectionActions(c)
 	})
+}
+
+// databaseActionGroupSeparator marks one semantic group boundary in the flow.
+func databaseActionGroupSeparator(c ui.C) {
+	ui.Divider(c).Height(18)
 }
 
 // databaseActionButton renders one compact action in the action row.
@@ -262,6 +267,7 @@ func databaseActionButton(c ui.C, label string, actionIcon gfx.Icon, hit gfx.ID,
 
 func (w *databaseWindow) declareBrowserDataActions(c ui.C) {
 	m := w.owner.messages.Database
+	// 视图组：刷新与浏览状态类入口，不改变行数据。
 	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowDataRefresh, w.browseTable == "" || w.running, func() { w.browseMySQLData(true) })
 	filterCount := w.enabledBrowserConditionCount()
 	if filterCount == 0 && w.filterApplied != "" {
@@ -282,8 +288,14 @@ func (w *databaseWindow) declareBrowserDataActions(c ui.C) {
 	}
 	databaseActionButton(c, sortLabel, gfx.Icon{}, hitDatabaseWindowBrowserSort, w.browseTable == "" || w.running, func() { w.act(hitDatabaseWindowBrowserSort) })
 	databaseActionButton(c, m.Columns, gfx.Icon{}, hitDatabaseWindowBrowserColumns, w.browseTable == "" || w.running, func() { w.act(hitDatabaseWindowBrowserColumns) })
+	databaseActionGroupSeparator(c)
+	// 行组：作用在选中行上的编辑类入口。
 	w.declareResultActions(c)
+	databaseActionGroupSeparator(c)
+	// 导出与全局：跨结果的输出入口和页面级开关。
+	w.declareExportActions(c)
 	databaseActionButton(c, m.ToggleInspector, lucideIcons[iconColumns2], hitDatabaseWindowInspectorToggle, false, func() { w.act(hitDatabaseWindowInspectorToggle) })
+	w.declareBrowserConnectionActions(c)
 }
 
 func (w *databaseWindow) declareBrowserQueryActions(c ui.C) {
@@ -294,7 +306,11 @@ func (w *databaseWindow) declareBrowserQueryActions(c ui.C) {
 		databaseActionButton(c, m.Run, lucideIcons[iconPlay], hitDatabaseWindowRun, w.client == nil, func() { w.act(hitDatabaseWindowRun) })
 	}
 	databaseActionButton(c, m.SQLFormat, gfx.Icon{}, hitDatabaseWindowSQLFormat, w.running || strings.TrimSpace(w.query.String()) == "", func() { w.act(hitDatabaseWindowSQLFormat) })
+	databaseActionGroupSeparator(c)
 	w.declareResultActions(c)
+	databaseActionGroupSeparator(c)
+	w.declareExportActions(c)
+	w.declareBrowserConnectionActions(c)
 }
 
 func (w *databaseWindow) declareBrowserStructureActions(c ui.C) {
@@ -305,13 +321,17 @@ func (w *databaseWindow) declareBrowserStructureActions(c ui.C) {
 	if w.profile.Kind == dbclient.MySQL {
 		databaseActionButton(c, m.Relations, gfx.Icon{}, hitDatabaseWindowRelations, w.structureTable == "" || w.client == nil || w.running, func() { w.act(hitDatabaseWindowRelations) })
 	}
+	databaseActionGroupSeparator(c)
 	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowStructureOpen, w.structureTable == "" && w.browseTable == "" || w.client == nil || w.running, func() { w.act(hitDatabaseWindowStructureOpen) })
+	w.declareBrowserConnectionActions(c)
 }
 
 func (w *databaseWindow) declareBrowserSessionActions(c ui.C) {
 	m := w.owner.messages.Database
 	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowSessionRefresh, w.client == nil || w.sessionRefreshRunning, func() { w.act(hitDatabaseWindowSessionRefresh) })
+	databaseActionGroupSeparator(c)
 	databaseActionButton(c, m.KillSession, lucideIcons[iconTrash], hitDatabaseWindowSessionKill, !w.canKillSession(), func() { w.act(hitDatabaseWindowSessionKill) })
+	w.declareBrowserConnectionActions(c)
 }
 
 // declareBrowserConnectionActions exposes the connection-level entries that were
@@ -421,16 +441,14 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			w.declareRedisDataPage(c)
 			return
 		}
-		// 第一行只留面包屑、统计与分页；动作统一放在左侧动作区。
+		// 面包屑可省略让位；统计靠右固定不截断，窄窗口下保留最关键的信息。
 		ui.Row(c).Height(34).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
-			header := ""
 			if w.browseTable != "" {
-				header = databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable) + "   " +
-					fmt.Sprintf(m.BrowseStatsFmt, len(w.result.Rows), w.resultTotal, len(w.result.Rows))
-			}
-			ui.Text(c, header).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).
-				Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
-			if w.browseTable != "" {
+				ui.Text(c, databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)).
+					FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).
+					Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
+				ui.Text(c, fmt.Sprintf(m.BrowseStatsFmt, len(w.result.Rows), w.resultTotal, len(w.result.Rows))).
+					FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(0)
 				pagination.View(c, m.Data, &w.pagination, pagination.Spec{
 					Total: w.resultTotal, Jumper: true,
 					Labels:   pagination.Labels{Previous: m.RedisPreviousPage, Next: m.NextPage, Total: m.Total, GoTo: m.GoToPage, PerPage: m.RowsPerPage},
@@ -664,20 +682,27 @@ func (w *databaseWindow) declareBrowserEmpty(c ui.C) {
 	ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Children(func() {
 		message := m.SelectTableHint
 		tint := pal.muted
+		retryable := false
 		if w.connectError != "" {
-			message, tint = w.connectError, pal.danger
+			message, tint, retryable = w.connectError, pal.danger, true
 		} else if w.batchResultError != "" {
-			message, tint = w.batchResultError, pal.danger
+			message, tint, retryable = w.batchResultError, pal.danger, true
 		} else if w.actionError != "" {
-			message, tint = w.actionError, pal.danger
+			message, tint, retryable = w.actionError, pal.danger, true
 		} else if w.resultError != "" {
-			message, tint = w.resultError, pal.danger
+			message, tint, retryable = w.resultError, pal.danger, true
 		} else if w.running {
 			message, tint = m.Running, pal.accent
 		} else if w.result.Notice != "" {
 			message = w.resultNotice()
 		}
 		ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(22).Pad(16)
+		if retryable && w.client != nil && !w.running {
+			if ui.Button(c, m.Refresh).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconRefresh]).
+				Hit(hitDatabaseWindowDataRefresh, m.Refresh).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowDataRefresh) })
+			}
+		}
 	})
 }
 

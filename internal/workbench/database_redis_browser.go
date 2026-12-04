@@ -62,8 +62,10 @@ type databaseRedisBrowser struct {
 	detailColumns []components.TableColumn
 	detailSplit   ui.SplitterState
 	pendingEdit   bool
-	// 键表复选框的多选集合，键为行号；行序随扫描或排序变化时清空。
+	// 键表复选框的多选集合：keySelection 是 viva 的行号语义（渲染时同步），
+	// selectedKeys 按键名持有真实选择，行序随扫描或排序变化时保留。
 	keySelection ui.Selection
+	selectedKeys map[string]bool
 }
 
 func (w *databaseWindow) resetRedisBrowser() {
@@ -77,7 +79,8 @@ func (w *databaseWindow) resetRedisBrowser() {
 	*w.redisBrowser = databaseRedisBrowser{
 		seen: make(map[string]bool), cursors: []string{"0"}, database: database,
 		dbKeys: make(map[int]int), types: make(map[string]string), ttls: make(map[string]int64),
-		sortColumn: -1, detailSplit: ui.SplitterState{Ratio: 0.62},
+		selectedKeys: make(map[string]bool),
+		sortColumn:   -1, detailSplit: ui.SplitterState{Ratio: 0.62},
 	}
 	w.redisBrowser.source.rows = &w.redisBrowser.rows
 	w.redisBrowser.detailSource.rows = &w.redisBrowser.detailRows
@@ -264,6 +267,10 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 		browser.cursors, browser.page = []string{"0"}, 0
 		browser.truncated, browser.error = false, ""
 		browser.selected, browser.selectedSet = "", false
+		for key := range browser.selectedKeys {
+			delete(browser.selectedKeys, key)
+		}
+		browser.keySelection.Clear()
 	}
 	cursor = redisCursorValue(cursor)
 	pattern := browser.pattern
@@ -337,6 +344,7 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 }
 
 // rebuildRedisKeyRows projects the scanned keys into the key/type/TTL table.
+// Keys the server no longer reports are dropped from the selection.
 func (w *databaseWindow) rebuildRedisKeyRows() {
 	browser := w.redisBrowser
 	m := w.owner.messages.Database
@@ -356,28 +364,51 @@ func (w *databaseWindow) rebuildRedisKeyRows() {
 	if browser.detailSet && !browser.seen[browser.detailKey] {
 		browser.detailKey, browser.detailSet, browser.detailResult, browser.detailRows = "", false, dbclient.Result{}, nil
 	}
+	present := make(map[string]bool, len(browser.keys))
+	for _, key := range browser.keys {
+		present[key] = true
+	}
+	for key := range browser.selectedKeys {
+		if !present[key] {
+			delete(browser.selectedKeys, key)
+		}
+	}
 	w.sortRedisKeyRows()
 }
 
-// sortRedisKeyRows applies the local header sort to the key table. Any rebuild
-// or resort renumbers rows, so the checkbox selection is dropped here.
-func (w *databaseWindow) sortRedisKeyRows() {
+// syncRedisKeySelection projects the name-based choice onto the row-number
+// Selection the table renders, so checkboxes survive rebuilds and sorts.
+func (w *databaseWindow) syncRedisKeySelection() {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	browser.keySelection.Clear()
-	if browser.sortColumn < 0 || browser.sortColumn > 2 {
+	for index, row := range browser.rows {
+		if len(row) > 0 && browser.selectedKeys[row[0]] {
+			browser.keySelection.Add(index)
+		}
+	}
+}
+
+// sortRedisKeyRows applies the local header sort to the key table and re-maps
+// the checkbox choice to the new row order.
+func (w *databaseWindow) sortRedisKeyRows() {
+	browser := w.redisBrowser
+	if browser == nil {
 		return
 	}
-	column := browser.sortColumn
-	sort.SliceStable(browser.rows, func(i, j int) bool {
-		if browser.sortDesc {
-			return browser.rows[i][column] > browser.rows[j][column]
-		}
-		return browser.rows[i][column] < browser.rows[j][column]
-	})
+	if browser.sortColumn >= 0 && browser.sortColumn <= 2 {
+		column := browser.sortColumn
+		sort.SliceStable(browser.rows, func(i, j int) bool {
+			if browser.sortDesc {
+				return browser.rows[i][column] > browser.rows[j][column]
+			}
+			return browser.rows[i][column] < browser.rows[j][column]
+		})
+	}
 	browser.table.Select(-1)
+	w.syncRedisKeySelection()
 }
 
 // switchRedisDatabase issues SELECT and reloads the key space on success.
@@ -404,6 +435,8 @@ func (w *databaseWindow) switchRedisDatabase(number int) {
 		switched.detailResult, switched.detailRows = dbclient.Result{}, nil
 		switched.table, switched.detail = ui.TableState{}, ui.TableState{}
 		switched.sortColumn = -1
+		switched.selectedKeys = make(map[string]bool)
+		switched.keySelection.Clear()
 		w.loadRedisKeyspace("0", true)
 	})
 }
@@ -618,27 +651,66 @@ func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) 
 
 // declareRedisKeyspaceControls is kept as the MATCH entry of the left action
 // column; the key grid and value pane live in declareRedisDataPage.
+// redisDeleteActionLabel is the merged delete entry's label: the batch form
+// while checkboxes hold keys, the single-key form otherwise.
+func (w *databaseWindow) redisDeleteActionLabel() string {
+	m := w.owner.messages.Database
+	if w.redisDeleteActionBatch() {
+		return fmt.Sprintf("%s (%d)", m.RedisDeleteSelected, len(w.redisBrowser.selectedKeys))
+	}
+	return m.DeleteKey
+}
+
+// redisDeleteActionBatch reports whether the merged delete entry takes the
+// batch path right now. selectedKeys is the name-based source of truth.
+func (w *databaseWindow) redisDeleteActionBatch() bool {
+	browser := w.redisBrowser
+	if browser == nil {
+		return false
+	}
+	count := 0
+	for _, row := range browser.rows {
+		if len(row) > 0 && browser.selectedKeys[row[0]] {
+			count++
+		}
+	}
+	return count > 0
+}
+
 func (w *databaseWindow) declareRedisActions(c ui.C) {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	m := w.owner.messages.Database
+	// 视图组：键空间级入口。
 	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.running, func() {
 		w.loadRedisKeyspace("0", true)
 	})
-	databaseActionButton(c, m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
-	_, selected := w.selectedObjectName()
-	databaseActionButton(c, m.RedisCopyKey, lucideIcons[iconCopy], hitDatabaseWindowRedisCopy, !selected || w.running, func() { w.copyRedisKeyName() })
-	databaseActionButton(c, m.DeleteKey, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.deleteRedisKey() })
-	databaseActionButton(c, m.RedisDeleteSelected, lucideIcons[iconTrash], hitDatabaseWindowRedisDeleteSelected, browser.keySelection.Len() == 0 || w.running, func() { w.deleteSelectedRedisKeys() })
-	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
-	databaseActionButton(c, m.RedisTTL, gfx.Icon{}, hitDatabaseWindowRedisTTL, !selected || w.running, func() { w.openRedisKeyForm("ttl") })
-	databaseActionButton(c, m.RedisRename, gfx.Icon{}, hitDatabaseWindowRedisRename, !selected || w.running, func() { w.openRedisKeyForm("rename") })
 	databaseActionButton(c, m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.running, func() {
 		w.browserTab = databaseBrowserMonitor
 		w.invalidate()
 	})
+	databaseActionGroupSeparator(c)
+	// 键组：作用在选中键上的入口。
+	databaseActionButton(c, m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
+	_, selected := w.selectedObjectName()
+	databaseActionButton(c, m.RedisCopyKey, lucideIcons[iconCopy], hitDatabaseWindowRedisCopy, !selected || w.running, func() { w.copyRedisKeyName() })
+	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
+	databaseActionButton(c, m.RedisTTL, gfx.Icon{}, hitDatabaseWindowRedisTTL, !selected || w.running, func() { w.openRedisKeyForm("ttl") })
+	databaseActionButton(c, m.RedisRename, gfx.Icon{}, hitDatabaseWindowRedisRename, !selected || w.running, func() { w.openRedisKeyForm("rename") })
+	// 删除单入口：多选显示批量并走批量路径，否则走单键删除，避免相邻按钮语义分叉。
+	batch := w.redisDeleteActionBatch()
+	deleteDisabled := w.running || (!batch && !w.canDeleteResult())
+	databaseActionButton(c, w.redisDeleteActionLabel(), lucideIcons[iconTrash], hitDatabaseWindowDelete, deleteDisabled, func() {
+		if w.redisDeleteActionBatch() {
+			w.deleteSelectedRedisKeys()
+			return
+		}
+		w.deleteRedisKey()
+	})
+	databaseActionGroupSeparator(c)
+	// 过滤组：MATCH 输入与应用。
 	ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(150).Height(28)
 	databaseActionButton(c, m.Apply, gfx.Icon{}, hitDatabaseWindowRedisMatchApply, w.running, func() {
 		w.loadRedisKeyspace("0", true)
@@ -678,9 +750,10 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 				Disabled(w.running || browser.page == 0).Clicked() {
 				c.After(func() { w.previousRedisKeyspacePage() })
 			}
-			ui.TextField(c, &w.redisJumpField, m.RedisCursor, "", ui.WithID(hitDatabaseWindowRedisJump)).Width(92).Height(28)
-			if ui.Button(c, m.Apply).Small().Ghost().Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
-				c.After(func() { w.jumpRedisKeyspacePage() })
+			// 游标是 SCAN 协议内部值，常驻输入框挤占 Row A；收敛进面板，日常翻页用上/下页。
+			if jump := ui.Button(c, m.RedisCursor).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
+				Hit(hitDatabaseWindowRedisJump, m.RedisCursor).Disabled(w.running).Clicked(); jump {
+				w.redisJumpPanel = !w.redisJumpPanel
 			}
 			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Small().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPageNext, m.NextPage).Tooltip(m.NextPage).
@@ -688,6 +761,25 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 				c.After(func() { w.nextRedisPage() })
 			}
 		})
+		if w.redisJumpPanel {
+			// 就地面板与数据页筛选面板一致，避免弹出锚点定位问题。
+			ui.Column(c).Shrink(0).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Pad(10).Children(func() {
+					field := ui.TextField(c, &w.redisJumpField, m.RedisCursor, "", ui.WithID(hitDatabaseWindowRedisJumpApply)).Width(140).Height(28)
+					if field.Submitted() {
+						c.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
+					}
+					if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
+						c.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
+					}
+					if ui.Button(c, m.Close).Small().Ghost().Clicked() {
+						c.After(func() { w.redisJumpPanel = false })
+					}
+				})
+				ui.Paragraph(c, m.RedisCursorHint, 0).FontSize(c.Theme().Metrics.FontSizeS).
+					Color(c.Theme().MutedForeground).LineHeight(17).PadSides(10, 0, 8, 10)
+			})
+		}
 		w.declareBrowserActions(c)
 		if browser.error != "" {
 			w.owner.problemLineC(c, browser.error)
@@ -713,6 +805,30 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 				browser.pendingEdit = true
 			}
 			c.After(func() { w.inspectRedisKey(key) })
+		}
+		// 勾选变化按行号同步回按键名的选择集合，供重建/排序后重灌。
+		if browser.keySelection.Len() != len(browser.selectedKeys) || func() bool {
+			for index := range browser.keySelection.All() {
+				if index < 0 || index >= len(browser.rows) || !browser.selectedKeys[browser.rows[index][0]] {
+					return true
+				}
+			}
+			return false
+		}() {
+			for index := range browser.rows {
+				key := ""
+				if len(browser.rows[index]) > 0 {
+					key = browser.rows[index][0]
+				}
+				if key == "" {
+					continue
+				}
+				if browser.keySelection.Has(index) {
+					browser.selectedKeys[key] = true
+				} else {
+					delete(browser.selectedKeys, key)
+				}
+			}
 		}
 		column, descending, sorted := browser.table.Sort()
 		if sorted != (browser.sortColumn >= 0) || sorted && (column != browser.sortColumn || descending != browser.sortDesc) {
@@ -786,17 +902,17 @@ func (w *databaseWindow) copyRedisKeyName() {
 }
 
 // deleteSelectedRedisKeys deletes every key the grid's checkboxes chose. The
-// selection is index based and cleared whenever the rows rebuild or resort, so
-// it can only name keys of the painted page.
+// choice is held by key name, so it survives rebuilds and sorts and only names
+// keys still present in the painted page.
 func (w *databaseWindow) deleteSelectedRedisKeys() {
 	browser := w.redisBrowser
 	if browser == nil || w.rejectReadOnlyWrite() {
 		return
 	}
-	keys := make([]string, 0, browser.keySelection.Len())
-	for index := range browser.keySelection.All() {
-		if index >= 0 && index < len(browser.rows) && len(browser.rows[index]) > 0 && browser.rows[index][0] != "" {
-			keys = append(keys, browser.rows[index][0])
+	keys := make([]string, 0, len(browser.selectedKeys))
+	for _, row := range browser.rows {
+		if len(row) > 0 && row[0] != "" && browser.selectedKeys[row[0]] {
+			keys = append(keys, row[0])
 		}
 	}
 	if len(keys) == 0 {

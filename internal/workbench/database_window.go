@@ -184,6 +184,7 @@ var (
 	hitDatabaseWindowRedisMatchApply              = tree.ID(databaseWindowHits, "redis-match-apply")
 	hitDatabaseWindowRedisMatchReset              = tree.ID(databaseWindowHits, "redis-match-reset")
 	hitDatabaseWindowRedisJump                    = tree.ID(databaseWindowHits, "redis-jump")
+	hitDatabaseWindowRedisJumpPanel               = tree.ID(databaseWindowHits, "redis-jump-panel")
 	hitDatabaseWindowRedisJumpApply               = tree.ID(databaseWindowHits, "redis-jump-apply")
 	hitDatabaseWindowRedisAdd                     = tree.ID(databaseWindowHits, "redis-add")
 	hitDatabaseWindowRedisRename                  = tree.ID(databaseWindowHits, "redis-rename")
@@ -326,6 +327,7 @@ type databaseWindow struct {
 	redisBrowser             *databaseRedisBrowser
 	redisMatchField          ui.Field
 	redisJumpField           ui.Field
+	redisJumpPanel           bool
 	redisFormKeyField        ui.Field
 	redisFormValueField      ui.Field
 	redisFormTTLField        ui.Field
@@ -387,6 +389,7 @@ type databaseWindow struct {
 	appliedConditions      []databaseFilterCondition
 	filterError            string
 	dataPanel              databaseDataPanel
+	headerFilterFocus      string
 	sorts                  []databaseSortSpec
 	appliedSorts           []databaseSortSpec
 	sortError              string
@@ -550,10 +553,18 @@ func (w *databaseWindow) windowPage() *ui.Page {
 	return w.page
 }
 
+func (w *databaseWindow) kindLabel() string {
+	m := w.owner.messages.Database
+	if w.profile.Kind == dbclient.Redis {
+		return m.KindRedis
+	}
+	return m.KindMySQL
+}
+
 func (w *databaseWindow) config() app.Config {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	base := app.Config{
-		Title: fmt.Sprintf(m.WindowTitle, w.profile.Name, w.profile.Kind), Icon: AppIcon(), Tree: &tree,
+		Title: fmt.Sprintf(m.WindowTitle, w.profile.Name, w.kindLabel()), Icon: AppIcon(), Tree: &tree,
 		Width: 1440, Height: 900, WindowMode: app.WindowCustomTitlebar, TitlebarHeight: TitlebarHeight,
 		MinWidth: databaseWindowMinWidth, MinHeight: databaseWindowMinHeight,
 		ClearColor: app.Color{Red: float64(pal.workspace.Red), Green: float64(pal.workspace.Green), Blue: float64(pal.workspace.Blue), Alpha: 1},
@@ -1356,6 +1367,7 @@ func (w *databaseWindow) act(id gfx.ID) {
 	case id == hitDatabaseWindowRedisTTL:
 		w.openRedisKeyForm("ttl")
 	case id == hitDatabaseWindowRedisDeleteSelected:
+		// 动作行已合并到统一删除入口，此分支保留给键盘/测试直达批量路径。
 		w.deleteSelectedRedisKeys()
 	case id == hitDatabaseWindowRedisFormSave:
 		w.submitRedisKeyForm()
@@ -1568,6 +1580,10 @@ func (w *databaseWindow) shortcut(event gfx.KeyEvent) gfx.EventResult {
 		w.runEditorQuery()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
+	// F5 对齐桌面心智：按当前页签刷新对应数据，不新增命令入口。
+	if event.Key == gfx.KeyF5 && !event.Release && !event.Repeat && w.refreshCurrentTab() {
+		return gfx.EventResult{Handled: true, Repaint: true}
+	}
 	if chord, ok := keymap.FromEvent(event); ok && w.owner.shortcuts.actionFor(chord) == shortcutCloseTab {
 		if !event.Release && !event.Repeat {
 			w.close()
@@ -1575,6 +1591,44 @@ func (w *databaseWindow) shortcut(event gfx.KeyEvent) gfx.EventResult {
 		return gfx.EventResult{Handled: true}
 	}
 	return gfx.EventResult{}
+}
+
+// refreshCurrentTab reruns the data behind the active tab. It reports whether a
+// refresh was scheduled, so an unrelated F5 stays unhandled.
+func (w *databaseWindow) refreshCurrentTab() bool {
+	if w.client == nil || w.running {
+		return false
+	}
+	switch w.browserTab {
+	case databaseBrowserData:
+		if w.profile.Kind == dbclient.Redis {
+			w.loadRedisKeyspace("0", true)
+			return true
+		}
+		if w.browseTable == "" {
+			return false
+		}
+		w.browseMySQLData(true)
+		return true
+	case databaseBrowserSQL:
+		return false
+	case databaseBrowserStructure:
+		if w.structureTable == "" && w.browseTable == "" {
+			return false
+		}
+		database, table := w.structureDatabase, w.structureTable
+		if table == "" {
+			database, table = w.browseDatabase, w.browseTable
+		}
+		w.showMySQLStructure(database, table)
+		return true
+	case databaseBrowserSessions:
+		w.refreshSessions()
+		return true
+	case databaseBrowserMonitor:
+		return false
+	}
+	return false
 }
 
 func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
