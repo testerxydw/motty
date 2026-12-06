@@ -309,6 +309,10 @@ func (w *databaseWindow) declareBrowserQueryActions(c ui.C) {
 	databaseActionGroupSeparator(c)
 	w.declareResultActions(c)
 	databaseActionGroupSeparator(c)
+	// 查询结果与数据页共用单元格检查器：点击单元格预览，这里给出手动开关。
+	if len(w.resultColumns) > 0 {
+		databaseActionButton(c, m.ToggleInspector, lucideIcons[iconColumns2], hitDatabaseWindowInspectorToggle, false, func() { w.act(hitDatabaseWindowInspectorToggle) })
+	}
 	w.declareExportActions(c)
 	w.declareBrowserConnectionActions(c)
 }

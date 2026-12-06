@@ -1,9 +1,12 @@
 package workbench
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
@@ -146,4 +149,78 @@ func TestDatabaseBrowserActionsGrouping(t *testing.T) {
 	if _, ok := hitByID(&canvas, hitDatabaseWindowBatchSet); ok {
 		t.Fatal("batch entry was painted without a selection")
 	}
+}
+
+// TestDatabaseQueryResultCellClickShowsInspector covers the SQL result page:
+// clicking a result cell reveals the shared inspector, and the new toolbar
+// toggle can reopen it after the user closed the panel.
+func TestDatabaseQueryResultCellClickShowsInspector(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
+			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, false}},
+		}}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "database_sql_inspector", Name: "Local", Kind: dbclient.MySQL},
+			client: client, ctx: context.Background(), cancel: func() {}, browserTab: databaseBrowserSQL,
+			result: client.result, resultColumns: slices.Clone(client.result.Columns),
+			dataPanel: databasePanelNone, inspectorHidden: true,
+		}
+		w.queryField.Bind(&w.query)
+		w.rows.rows = &w.result.Rows
+		w.rebuildResultColumns()
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		driver := nativeWindowDriver(t, host.windows[0].config)
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		// 点结果表格里一个可视数据列的单元格：用列头矩形定位列、行命中定位行，
+		// 不依赖 lead（复选框列）偏移的具体列号。
+		var target gfx.Rect
+		for c := 1; c < len(w.columns); c++ {
+			if rect, ok := w.table.HeaderRect(c); ok && rect.Width > 0 {
+				target = rect
+				break
+			}
+		}
+		if target.Width == 0 {
+			t.Fatal("no data column header was painted")
+		}
+		var row1 gfx.Hit
+		for _, h := range driver.Snapshot().Hits {
+			if h.ID.Scope() == hitDatabaseWindowRows && h.Bounds.Y > target.Y {
+				if row1.Bounds.Width == 0 || h.Bounds.Y < row1.Bounds.Y {
+					row1 = h
+				}
+			}
+		}
+		if row1.Bounds.Width == 0 {
+			t.Fatal("query result rows were not painted")
+		}
+		if err := driver.Click(target.X+target.Width/2, row1.Bounds.Y+row1.Bounds.Height/2); err != nil {
+			t.Fatal(err)
+		}
+		if w.inspectorHidden || w.previewRow < 0 || w.previewColumn < 0 {
+			t.Fatalf("click should preview a cell: hidden=%t row=%d col=%d", w.inspectorHidden, w.previewRow, w.previewColumn)
+		}
+		// Close the panel, then reopen it from the query toolbar toggle.
+		w.inspectorHidden = true
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		toggle := driverHit(t, driver, state.messages.Database.ToggleInspector, gfx.RoleButton)
+		driverClick(t, driver, toggle)
+		if w.inspectorHidden {
+			t.Fatal("the toggle should reopen the inspector")
+		}
+	})
 }
