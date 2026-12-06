@@ -745,7 +745,8 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 			ui.Spacer(c)
 			ui.Text(c, fmt.Sprintf("%d %s", databaseRedisKeyPageSize, m.RowsPerPage)).FontSize(c.Theme().Metrics.FontSizeS).
 				Color(c.Theme().MutedForeground).Shrink(0)
-			if ui.Button(c, m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Small().Ghost().Size(28, 28).
+			// IconOnly 与 Small 写同一 ButtonSize 字段，后者会覆盖前者；只留 IconOnly。
+			if ui.Button(c, m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPagePrevious, m.RedisPreviousPage).Tooltip(m.RedisPreviousPage).
 				Disabled(w.running || browser.page == 0).Clicked() {
 				c.After(func() { w.previousRedisKeyspacePage() })
@@ -755,7 +756,7 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 				Hit(hitDatabaseWindowRedisJump, m.RedisCursor).Disabled(w.running).Clicked(); jump {
 				w.redisJumpPanel = !w.redisJumpPanel
 			}
-			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Small().Ghost().Size(28, 28).
+			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPageNext, m.NextPage).Tooltip(m.NextPage).
 				Disabled(w.running || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
 				c.After(func() { w.nextRedisPage() })

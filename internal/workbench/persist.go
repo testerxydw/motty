@@ -45,6 +45,8 @@ type savedState struct {
 	Version                    int                     `json:"version"`
 	Language                   string                  `json:"language,omitempty"`
 	Theme                      string                  `json:"theme,omitempty"`
+	ApplicationTheme           *applicationTheme       `json:"application_theme,omitempty"`
+	CustomSchemes              []savedCustomScheme     `json:"custom_schemes,omitempty"`
 	IconColor                  string                  `json:"icon_color,omitempty"`
 	TerminalTransparency       int                     `json:"terminal_transparency,omitempty"`
 	D3D11LowMemoryUploads      bool                    `json:"d3d11_low_memory_uploads,omitempty"`
@@ -87,9 +89,11 @@ type savedState struct {
 	TerminalFontFallbacks      []string                `json:"terminal_font_fallbacks,omitempty"`
 	TerminalFind               terminalFindPreferences `json:"terminal_find,omitzero"`
 	TerminalScrollback         int                     `json:"terminal_scrollback,omitempty"`
+	WorkspaceMaxPanes          int                     `json:"workspace_max_panes,omitempty"`
 	TerminalCursor             string                  `json:"terminal_cursor,omitempty"`
 	TerminalCursorProgram      bool                    `json:"terminal_cursor_program,omitempty"`
 	ConnectionTimeoutSeconds   int                     `json:"connection_timeout_seconds,omitempty"`
+	DefaultSSHPort             int                     `json:"default_ssh_port,omitempty"`
 	ConnectionKeepAliveSeconds int                     `json:"connection_keepalive_seconds,omitempty"`
 	// ConnectionKeepAliveOff records the user's "off" choice. The interval
 	// above cannot: zero is dropped from the file, so it would be
@@ -152,6 +156,7 @@ type savedState struct {
 	TerminalScrollbarSize     string       `json:"terminal_scrollbar_size,omitempty"`
 	TerminalNotifications     string       `json:"terminal_notifications,omitempty"`
 	TerminalPasteImage        string       `json:"terminal_paste_image,omitempty"`
+	ContainerPreferBash       bool         `json:"container_prefer_bash,omitempty"`
 	TerminalPasswordHint      string       `json:"terminal_password_hint,omitempty"`
 	TerminalCloseConfirm      string       `json:"terminal_close_confirm,omitempty"`
 	CloseWindowConfirm        string       `json:"close_window_confirm,omitempty"`
@@ -624,6 +629,8 @@ func (state *State) snapshot() savedState {
 		Version:                    stateFileVersion,
 		Language:                   state.savedLanguage(),
 		Theme:                      state.appearanceMode.saved(),
+		ApplicationTheme:           state.applicationTheme.snapshot(),
+		CustomSchemes:              state.savedCustomSchemes(),
 		IconColor:                  state.iconColor.saved(),
 		Corners:                    state.cornerStyle.saved(),
 		TerminalTransparency:       int(state.terminalTransparency.Value),
@@ -669,9 +676,11 @@ func (state *State) snapshot() savedState {
 		TerminalFontFallbacks:      slices.Clone(state.fonts.fallbacks),
 		TerminalFind:               state.terminalFindPrefs,
 		TerminalScrollback:         state.terminalScrollback,
+		WorkspaceMaxPanes:          state.workspaceMaxPanes,
 		TerminalCursor:             state.terminalCursorStyle.String(),
 		TerminalCursorProgram:      state.terminalCursorProgram,
 		ConnectionTimeoutSeconds:   int(state.connectionTimeout / time.Second),
+		DefaultSSHPort:             state.defaultSSHPort,
 		ConnectionKeepAliveSeconds: int(state.connectionKeepAlive / time.Second),
 		ConnectionKeepAliveOff:     state.connectionKeepAlive == 0,
 		ConnectionReconnect:        state.connectionReconnect.String(),
@@ -714,6 +723,7 @@ func (state *State) snapshot() savedState {
 		TerminalScrollbarSize:      state.terminalScrollbarSize.String(),
 		TerminalNotifications:      notifyString(state.notifyOff),
 		TerminalPasteImage:         notifyString(state.pasteImageOff),
+		ContainerPreferBash:        state.containerPreferBash,
 		TerminalPasswordHint:       notifyString(state.passwordHintOff),
 		TerminalCloseConfirm:       notifyString(state.closeConfirmOff),
 		CloseWindowConfirm:         notifyString(state.closeWindowConfirmOff),
@@ -1156,7 +1166,7 @@ func (state *State) restore(saved savedState) {
 	state.restoreWorkspace(saved.Workspace)
 	state.restoreNoteSidebars(saved.NoteSidebars, saved.NoteView.Panel)
 	migratedPanels := state.migratePanelDocks(saved)
-	if state.mergedHosts || staleDefaults || migratedPanels {
+	if state.mergedHosts || staleDefaults || migratedPanels || saved.Theme == "terminal" {
 		// What was folded into another host is still in the store, and so is the
 		// generation this table was reconciled against: record both so the next
 		// start, and every other device, need not do it again.
@@ -1379,9 +1389,14 @@ func (state *State) restoreShared(saved savedState) {
 	recorded, specified := recordedShortcuts(saved.Shortcuts)
 	state.shortcuts = recorded
 	state.setTerminalScrollback(normalizeTerminalScrollback(saved.TerminalScrollback))
+	state.setWorkspaceMaxPanes(saved.WorkspaceMaxPanes)
 	state.terminalCursorStyle = terminalCursorStyleFromString(saved.TerminalCursor)
 	state.terminalCursorProgram = saved.TerminalCursorProgram
 	state.connectionTimeout, state.connectionKeepAlive = connectionTimes(saved)
+	state.defaultSSHPort = saved.DefaultSSHPort
+	if !validSSHPort(state.defaultSSHPort) {
+		state.defaultSSHPort = defaultPort
+	}
 	state.connectionReconnect = reconnectPolicyFromString(saved.ConnectionReconnect)
 	state.closeOnEnd = closeOnEndPolicyFromString(saved.CloseOnEnd)
 	state.terminalClipboard = terminalClipboardPolicyFromString(saved.TerminalClipboard)
@@ -1420,20 +1435,48 @@ func (state *State) restoreShared(saved savedState) {
 	}
 	state.terminalInputClickOff = saved.TerminalInputClickOff
 	state.terminalLinkPlainClick = saved.TerminalLinkPlainClick
+	state.restoreCustomSchemes(saved.CustomSchemes)
 	if saved.TerminalSchemeDark == "" && saved.TerminalSchemeLight == "" && saved.TerminalScheme != "" {
 		state.terminalSchemes[appearanceDark], state.terminalSchemes[appearanceLight] = state.migrateTerminalScheme(saved.TerminalScheme)
 	} else {
 		state.terminalSchemes[appearanceDark] = state.normalizeSchemeID(saved.TerminalSchemeDark)
 		state.terminalSchemes[appearanceLight] = state.normalizeSchemeID(saved.TerminalSchemeLight)
 	}
+	// 旧版自定义外观没有终端配色快照，待终端主题恢复后补齐，保留手动覆盖。
+	if state.appearanceMode == appearanceCustom && len(state.applicationTheme.BaseColors) == 0 {
+		state.seedApplicationThemeFromTerminal()
+	}
+	if state.appearanceMode == appearanceCustom {
+		state.refreshApplicationTheme()
+	}
 	state.terminalPad = terminalPadFromString(saved.TerminalPadding)
 	state.terminalGutter = terminalGutterFromString(saved.TerminalGutter)
 	state.restoreTerminalLineHeight(saved)
 	state.terminalScrollbarSize = scrollbarSizeFromString(saved.TerminalScrollbarSize)
 	state.appearanceFollowTerminal = saved.AppearanceFollowTerminal
+	// 迁移早期 PR 的设备本地跟随模式，统一写回可同步的终端配色设置。
+	if saved.Theme == "terminal" {
+		state.appearanceFollowTerminal = true
+		look := appearanceDark
+		if state.applicationTheme.FollowBase == "light" {
+			look = appearanceLight
+		}
+		state.appearanceMode = appearancePinnedDark
+		if look == appearanceLight {
+			state.appearanceMode = appearancePinnedLight
+		}
+		if id := state.applicationTheme.FollowScheme; id != "" {
+			state.terminalSchemes[look] = state.normalizeSchemeID(id)
+		}
+		state.applicationTheme.FollowScheme = ""
+		state.applicationTheme.FollowBase = ""
+		state.syncNativeAppearance()
+		state.setAppearance(look)
+	}
 	state.rebuildTerminalLook()
 	state.notifyOff = saved.TerminalNotifications == "off"
 	state.pasteImageOff = saved.TerminalPasteImage == "off"
+	state.containerPreferBash = saved.ContainerPreferBash
 	state.passwordHintOff = saved.TerminalPasswordHint == "off"
 	state.closeConfirmOff = saved.TerminalCloseConfirm == "off"
 	state.closeWindowConfirmOff = saved.CloseWindowConfirm == "off"
@@ -1811,6 +1854,13 @@ func (state *State) restoreWindowAppearance(saved savedState) {
 	state.messages = i18n.For(state.language)
 	state.refreshEditMenu()
 	state.appearanceMode = appearanceModeFromString(saved.Theme)
+	state.applicationTheme = applicationTheme{}
+	if saved.ApplicationTheme != nil {
+		if theme := saved.ApplicationTheme.snapshot(); theme != nil {
+			state.applicationTheme = *theme
+		}
+	}
+	state.applicationThemeUI.opacity.Value = float32(state.applicationOpacity())
 	state.d3d11LowMemoryUploads = saved.D3D11LowMemoryUploads
 	state.setIconColor(iconColorFromString(saved.IconColor))
 	state.syncNativeAppearance()

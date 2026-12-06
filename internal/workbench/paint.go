@@ -56,7 +56,7 @@ const (
 	iconFolderOpen
 	iconActivity
 	// iconGauge is the resource monitor's own glyph: the speedometer that says
-	// performance, where iconActivity is the pulse of latency and live traffic.
+	// performance, where iconActivity is the pulse of live traffic.
 	iconGauge
 	iconRecord
 	iconRecordStop
@@ -117,6 +117,7 @@ const (
 	iconPaperclip
 	iconImage
 	iconSave
+	iconDocker
 	iconProcess
 	iconDirectoryTree
 	iconListTree
@@ -149,6 +150,11 @@ const (
 	iconPanelsTopLeft
 	// iconTerminalEncoding is the terminal character encoding switch glyph (文 ⇄ A).
 	iconTerminalEncoding
+	// iconLatency is the network latency readout glyph (clock + ascending ping bars).
+	iconLatency
+	iconPodman
+	iconCodeXml
+	iconTags
 )
 
 // terminalPage reports whether the window shows the panes of a workspace rather
@@ -681,6 +687,10 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 		state.menuBarInactive = false
 		state.menuBarSig = ""
 		state.syncMenuBar()
+		// Another application may have toggled a lock key while this window had
+		// no keyboard; the remote desktop that has it again is told what this
+		// keyboard types now.
+		state.syncDesktopLockKeys()
 		if base.OnActivate != nil {
 			base.OnActivate()
 		}
@@ -824,9 +834,9 @@ func (state *State) aiBackgroundScrollBlocked() bool {
 // the shell around a workspace card stays a step away from the card.
 func (state *State) windowFrameColor() gfx.Color {
 	if state.chrome.shellFullPage {
-		return state.pal.workspace
+		return state.applicationGround(state.pal.workspace)
 	}
-	return state.pal.shell
+	return state.applicationGround(state.pal.shell)
 }
 
 // windowBarLeftPad keeps the bar's first control centred over the left side
@@ -892,7 +902,7 @@ func (state *State) declareShell(c ui.C) {
 				cardLeft = chrome.shellCardRight
 			}
 			workspace := ui.Slot(c).Grow(1).MarginSides(0, chrome.shellCardRight, chrome.shellCardBottom, cardLeft+chrome.shellCardAssistant).
-				Radius(radius.surface).Border(workspaceBorder, pal.windowStroke).Background(pal.workspace)
+				Radius(radius.surface).Border(workspaceBorder, pal.windowStroke).Background(state.applicationGround(pal.workspace))
 			// The hosts page is part of this page like the panes: its header is a
 			// slot the window paints, and its Tree names, scrolls and routes its
 			// rows here rather than in a page of its own.
@@ -1798,7 +1808,7 @@ func (state *State) navigationItem(c ui.C, id gfx.ID, icon uint8, label string, 
 	}
 	ui.Row(c).Height(navigationItemHeight).MarginSides(0, 9, below, 9).PadSides(0, 9, 0, 15).Gap(12).Items(ui.Center).Radius(radius.control).Background(fill).
 		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleMenuItem, Selected: active}).Children(func() {
-		ui.Icon(c, lucideIcons[icon]).IconTransform(state.iconMotion(c.Canvas(), id, icon)).Color(pal.text)
+		ui.Icon(c, lucideIcons[icon]).Color(pal.text)
 		ui.Text(c, label).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.text)
 	})
 }
@@ -2215,7 +2225,9 @@ func (state *State) paintHostsRightHeader(canvas *gfx.Canvas, layout hostsLayout
 	if plan.anySelected {
 		for index, action := range plan.actions {
 			if action.id == hitDashboardAddHosts {
-				state.dashboard.addAnchor = b.buttons[index].Rect()
+				if state.modal != modalDashboardAdd {
+					state.dashboard.addAnchor = b.buttons[index].Rect()
+				}
 			}
 			if action.id == hitMoveHostGroup {
 				state.groupMenu.button = b.buttons[index].Rect()
@@ -3222,7 +3234,8 @@ var lucideIcons = [...]gfx.Icon{
 	iconEyeOff:              icons.EyeOff,
 	iconEllipsis:            icons.Ellipsis,
 	iconWrench:              icons.Wrench,
-	iconProcess:             icons.LinuxDocker,
+	iconDocker:              icons.LinuxDocker,
+	iconProcess:             icons.Process,
 	iconDirectoryTree:       icons.PanelLeft,
 	iconListTree:            icons.ListTree,
 	iconArrowUpDown:         icons.ArrowUpDown,
@@ -3253,6 +3266,10 @@ var lucideIcons = [...]gfx.Icon{
 	iconSFTPNewDirectory:    icons.SftpNewFolder,
 	iconDatabase:            icons.MitDatabase,
 	iconTerminalEncoding:    icons.TerminalEncoding,
+	iconLatency:             icons.Latency,
+	iconPodman:              icons.Podman,
+	iconCodeXml:             icons.CodeXml,
+	iconTags:                icons.Tags,
 }
 
 func paintIcon(canvas *gfx.Canvas, kind uint8, bounds gfx.Rect, foreground gfx.Color) {
@@ -3403,6 +3420,8 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareFormDialog(c)
 	case modalFontPicker:
 		state.declareFontPicker(c)
+	case modalThemeEditor:
+		state.declareThemeEditor(c)
 	case modalIconColorPicker:
 		state.declareIconColorPicker(c)
 	case modalOutboundProxy:
@@ -3468,12 +3487,6 @@ func (state *State) declareHostDialog(c ui.C) {
 	}
 	form := &state.editor.form
 	form.count = 0
-	if form.lastError != state.dialogError {
-		form.lastError = state.dialogError
-		if state.hostErrorInBody() {
-			form.offset = state.hostFormHeight()
-		}
-	}
 	// Not a menu: a press on the dimmed area beside the form does nothing, so a
 	// half-filled form is not lost by a click beside it. Escape, the close button
 	// and Cancel still cancel it.
@@ -3583,6 +3596,7 @@ func (state *State) declareHostFormBody(c ui.C, title string) {
 	form.layoutProtocol = editor.protocol
 	form.algoLayout = editor.algoMode
 	form.loginPasswordLayout = editor.loginPasswordShown()
+	form.loginPromptLayout = editor.loginPromptShown()
 	*b = hostFormBody{}
 	// The page controls this form declared last paint are stale now; a box is
 	// valid only until the end of the paint that made it.
@@ -3613,6 +3627,12 @@ func (state *State) declareHostFormBody(c ui.C, title string) {
 			ScrollbarLabels(state.chrome.hostDialogTitle, "")
 		form.pageScroll = scroller.ScrollState()
 		form.scroller = scroller
+		if form.lastError != state.dialogError {
+			form.lastError = state.dialogError
+			if state.hostErrorInBody() {
+				form.pageScroll.ScrollToEnd()
+			}
+		}
 		scroller.Draw(chrome.hostFormViewportDraw)
 		scroller.Children(func() {
 			content := ui.Column(c).FillWidth().MinHeight(state.hostFormHeight()).PadSides(2, 4, 0, 4)
@@ -4057,6 +4077,7 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemAzureLinux, "Azure Linux"},
 	{sshconn.SystemCentOS, "CentOS"},
 	{sshconn.SystemDebian, "Debian"},
+	{sshconn.SystemDevuan, "Devuan"},
 	{sshconn.SystemDeepin, "deepin"},
 	{sshconn.SystemElementary, "elementary OS"},
 	{sshconn.SystemFedora, "Fedora"},
@@ -4163,8 +4184,14 @@ func (state *State) hostIconArt(icon hostIcon, system sshconn.RemoteSystem, prot
 	return icons.Server
 }
 
+var cachedHostIconChoices = buildHostIconChoices()
+
 // hostIconChoices are the icons the list offers, in order.
 func hostIconChoices() []hostIcon {
+	return cachedHostIconChoices
+}
+
+func buildHostIconChoices() []hostIcon {
 	choices := make([]hostIcon, 0, 1+len(hostSystemChoices)+6)
 	choices = append(choices, hostIconAuto)
 	for _, choice := range hostSystemChoices {

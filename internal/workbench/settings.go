@@ -763,6 +763,14 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = state.stepTerminalScrollback(terminalScrollbackStep)
 	case hitSettingsScrollbackValue:
 		state.beginScrollbackEdit()
+	case hitSettingsWorkspacePanesMinus:
+		changed = state.stepWorkspacePanes(-1)
+	case hitSettingsWorkspacePanesPlus:
+		changed = state.stepWorkspacePanes(1)
+	case hitSettingsWorkspacePanesValue:
+		state.beginWorkspacePanesEdit()
+	case hitSettingsSSHDefaultPort:
+		state.beginSSHPortEdit()
 	case hitSettingsShareToggle:
 		if state.shareConnections == shareConnectionsOff {
 			changed = state.setShareConnections(shareConnectionsOn)
@@ -817,7 +825,7 @@ func (state *State) applyTerminalScrollback() {
 // value itself, so these are the values it offers.
 var (
 	settingsLanguageChoices        = [...]i18n.Language{i18n.English, i18n.Chinese, i18n.TraditionalChinese}
-	settingsAppearanceChoices      = [...]appearanceMode{appearanceFollowSystem, appearancePinnedDark, appearancePinnedLight}
+	settingsAppearanceChoices      = [...]appearanceMode{appearanceFollowSystem, appearancePinnedDark, appearancePinnedLight, appearanceCustom}
 	settingsCornerChoices          = [...]cornerStyle{cornersRounded, cornersSquare}
 	settingsToolbarPositionChoices = [...]terminalToolbarPosition{terminalToolbarLeft, terminalToolbarRight}
 	settingsTabOrientationChoices  = [...]tabOrientation{tabsHorizontal, tabsVertical}
@@ -853,6 +861,8 @@ func (state *State) settingsAppearanceLabel(mode appearanceMode) string {
 		return state.messages.SettingsAppearanceDark
 	case appearancePinnedLight:
 		return state.messages.SettingsAppearanceLight
+	case appearanceCustom:
+		return state.messages.Themes.Custom
 	}
 	return state.messages.SettingsAppearanceSystem
 }
@@ -1098,6 +1108,16 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			return result, true
 		}
 	}
+	if state.settingsCategory == settingsGeneral {
+		if result, handled := state.stepperKey(event, &state.workspacePanesEdit, hitSettingsWorkspacePanesValue, state.commitWorkspacePanesEdit); handled {
+			return result, true
+		}
+	}
+	if state.settingsCategory == settingsConnection {
+		if result, handled := state.stepperKey(event, &state.sshPortEdit, hitSettingsSSHDefaultPort, state.commitSSHPortEdit); handled {
+			return result, true
+		}
+	}
 	if event.Target == hitSettingsLocalShell && localShellSettingVisible() && !state.localShellMenu.open && (event.Key == gfx.KeyDown || event.Key == gfx.KeyUp) {
 		state.refreshLocalShells()
 		if len(state.localShellMenu.choices) == 0 {
@@ -1107,4 +1127,22 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	return state.settingsScrollKey(event)
+}
+
+func validSSHPort(port int) bool { return port >= 1 && port <= 65535 }
+
+func (state *State) beginSSHPortEdit() {
+	state.sshPortEdit.begin(state.defaultSSHPort, 0)
+}
+
+func (state *State) commitSSHPortEdit() {
+	port, ok := state.sshPortEdit.commit()
+	if !ok || !validSSHPort(port) {
+		state.showActionWarning(state.messages.SettingsDefaultSSHPort, state.messages.ErrPortInvalid)
+		return
+	}
+	if port != state.defaultSSHPort {
+		state.defaultSSHPort = port
+		state.save()
+	}
 }

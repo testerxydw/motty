@@ -63,6 +63,7 @@ var (
 	hitDialogAgentAccess          = tree.ID(hostProtocolUiHits, "dialog-agent-access")
 	hitDialogAgentAccessHelp      = tree.ID(hostProtocolUiHits, "dialog-agent-access-help")
 	hitDialogLoginPassword        = tree.ID(hostProtocolUiHits, "dialog-login-password")
+	hitDialogLoginPrompt          = tree.ID(hostProtocolUiHits, "dialog-login-prompt")
 	hitDialogOTP                  = tree.ID(hostProtocolUiHits, "dialog-otp")
 	hitDialogOTPRemove            = tree.ID(hostProtocolUiHits, "dialog-otp-remove")
 	hitDialogOTPScan              = tree.ID(hostProtocolUiHits, "dialog-otp-scan")
@@ -645,6 +646,7 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 		editor.wslNoGUI = !editor.wslNoGUI
 	case id == hitDialogAdvanced:
 		editor.advancedOpen = !editor.advancedOpen
+	case state.clickHostAlgorithmPicker(id):
 	case id == hitDialogForwardX11:
 		editor.forwardX11 = !editor.forwardX11
 	case id == hitDialogAgentForward:
@@ -818,10 +820,16 @@ func (state *State) sshAdvancedRowsHeight() float32 {
 		rows++
 	}
 	height := rows*hostFormRowHeight + loginCommandAreaHeight + hostFormRowHeight + otpFieldHeight + otpButtonsRow + state.sshSwitchRowsHeight()
+	if state.editor.algoMode == algoCustom {
+		height += state.editor.form.algoPicker.height()
+	}
 	if !state.editor.bootTerminal() {
 		height += hostFormRowHeight + loginCommandAreaHeight // Backspace and SetEnv
 	}
 	if state.editor.loginPasswordShown() {
+		height += hostFormRowHeight
+	}
+	if state.editor.loginPromptShown() {
 		height += hostFormRowHeight
 	}
 	return height
@@ -923,8 +931,8 @@ type hostVNCRowsBody struct {
 
 // hostAlgoRowsBody is where the SSH algorithm rows put each control.
 type hostAlgoRowsBody struct {
-	algo, custom, login, loginPolicy, loginPassword, backspace, otp, scan, paste, remove ui.Box
-	identitiesOnlyHelp, agentHelp                                                        ui.Box
+	algo, custom, login, loginPrompt, loginPolicy, loginPassword, backspace, otp, scan, paste, remove ui.Box
+	identitiesOnlyHelp, agentHelp                                                                     ui.Box
 }
 
 // paintAlgorithmRows draws the SSH algorithm choice and, for a custom one, the
@@ -933,6 +941,11 @@ type hostAlgoRowsBody struct {
 func (state *State) paintAlgorithmRows(canvas *gfx.Canvas) {
 	m, editor := state.messages.Tools, &state.editor
 	b := &editor.form.algoBody
+	if editor.form.algoLayout == algoCustom {
+		for i, header := range editor.form.algoPicker.headers {
+			state.rememberHostControl(hitAlgorithmGroup.At(i), header.Rect())
+		}
+	}
 	state.rememberHostControl(hitDialogOTPScan, b.scan.Rect())
 	state.rememberHostControl(hitDialogOTPPaste, b.paste.Rect())
 	if editor.otpSaved {
@@ -960,9 +973,14 @@ func (state *State) declareHostAlgoRows(c ui.C) {
 		if customMode {
 			b.custom = ui.Slot(c).Height(rowHeight)
 			state.declareHostTextField(c, b.custom, &form.fieldAlgoCustom, hitDialogAlgorithms, &editor.algorithms, m.AlgoCustomField, m.AlgoCustomPlaceholder, false, rowHeight)
+			state.declareHostAlgorithmPicker(c)
 		}
 		b.login = ui.Slot(c).Height(loginCommandAreaHeight)
 		state.declareHostTextAreaField(c, b.login, &form.fieldLoginCommand, hitDialogLoginCommand, &editor.loginCommand, m.LoginCommandField, m.LoginCommandPlaceholder, loginCommandAreaHeight)
+		if form.loginPromptLayout {
+			b.loginPrompt = ui.Slot(c).Height(rowHeight)
+			state.declareHostTextField(c, b.loginPrompt, &form.fieldLoginPrompt, hitDialogLoginPrompt, &editor.loginPrompt, m.LoginPromptField, m.LoginPromptPlaceholder, false, rowHeight)
+		}
 		b.loginPolicy = hostFormChoice(c, m.LoginCommandPolicyField, rowHeight, &editor.loginFailurePolicy, hostLoginPolicyChoices[:], state.hostLoginPolicyChoiceLabel)
 		if b.loginPolicy.Changed() {
 			state.dialogError = ""

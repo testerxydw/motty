@@ -46,17 +46,3 @@ func databaseTabID(id uint32) gfx.ID {
 func databaseTabCloseID(id uint32) gfx.ID {
 	return databaseCloseList.At(int(id))
 }
-
-// databaseIconMotion names the motion the database glyph plays, out of the
-// shared icon table so a database icon never edits an upstream case list.
-func databaseIconMotion(icon uint8) (iconMotion, bool) {
-	if icon == iconDatabase {
-		return iconMotionSquash, true
-	}
-	return iconMotion{}, false
-}
-
-// databasePlaysIconMotion says the database navigation row plays a motion.
-func databasePlaysIconMotion(id gfx.ID) bool {
-	return id == hitDatabases
-}
