@@ -12,12 +12,14 @@ Captured: 2026-12-04（Asia/Shanghai）。
 | [05-redis-value-pane-1440x900.png](05-redis-value-pane-1440x900.png) | Redis 键页 db1（41 键，a80fa283 包）：键/类型/TTL 三列、删除入口合并「删除选中 (1)」、值面板联动、空态文案 |
 | [06-header-funnel-applied-1440x900.png](06-header-funnel-applied-1440x900.png) | 表头漏斗修复后（d83f98dc 包）：逐列条件预填 alarm_name contains，Enter 应用后 chip「alarm_name contains Mdt ×」、筛选 (1)、统计 10→9 |
 | [07-tab-brand-title-1440x900.png](07-tab-brand-title-1440x900.png) | 页签标题修复后（d83f98dc 包）：显示 `113.46 — MySQL`（大写品牌名） |
+| [08-upstream-0.4.63-merged-1440x900.png](08-upstream-0.4.63-merged-1440x900.png) | 合并上游 0.4.63 后（9f06c338 包）：数据库目录/窗口/动作行分组/漏斗预填均正常 |
 
 ## Verification
 
 两轮 CI 包：
 - `47317238019`：deb `motty_0.4.60~test.20261204T103505Z.a80fa283e632`（04/05 证据）
 - `47389875758`：deb `motty_0.4.60~test.20261204T174246Z.d83f98dcb826`（06/07 证据）
+- `47593671497`：deb `motty_0.4.63~test.20261206T013333Z.9f06c3382025`（08 证据，合并上游 0.4.63 后）
 
 两包均 `sha256sum -c SHA256SUMS` 通过，BUILD-INFO `viva_revision=0e48832`。
 环境：Xvfb `:118` 1440x900x24，CPU 软件渲染。连接：本机保存的 profile，MySQL `192.168.113.46`（tgfsom）
