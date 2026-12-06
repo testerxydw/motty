@@ -39,3 +39,13 @@
 - `gofmt -l` 无输出、`go vet ./internal/workbench` 通过
 - `go test ./internal/workbench -run TestDatabase -count=1`：ok
 - 实机（CI deb + Xvfb + 本地 MySQL 只读）：见 `artifacts/headless/database-usability-batch5-verify/`
+
+## 6. 实机验证（2026-12-06）
+
+CI run `47601103954`，deb `motty_0.4.63~test.20261206T030127Z.3b650d821dd5_amd64.deb`，
+`sha256sum -c SHA256SUMS` 通过（revision `3b650d82`，viva `8d1a895`）。Xvfb `:120` + 本地 MySQL 只读：
+
+- 查询页执行 `SELECT ... FROM tgfsom.tgfsom_alarms LIMIT 20` → 10 行；工具栏出现「显示或隐藏单元格检查器」
+- 点结果第 1 行 alarm_id 单元格 → 下方检查器显示「列: alarm_id · 第 1 行 · 长度: 6」，值 A10014
+
+截图：`artifacts/headless/database-usability-batch5-verify/09-query-result-preview-1440x900.png`（顶部页签条已打码）。

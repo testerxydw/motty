@@ -13,6 +13,7 @@ Captured: 2026-12-04（Asia/Shanghai）。
 | [06-header-funnel-applied-1440x900.png](06-header-funnel-applied-1440x900.png) | 表头漏斗修复后（d83f98dc 包）：逐列条件预填 alarm_name contains，Enter 应用后 chip「alarm_name contains Mdt ×」、筛选 (1)、统计 10→9 |
 | [07-tab-brand-title-1440x900.png](07-tab-brand-title-1440x900.png) | 页签标题修复后（d83f98dc 包）：显示 `113.46 — MySQL`（大写品牌名） |
 | [08-upstream-0.4.63-merged-1440x900.png](08-upstream-0.4.63-merged-1440x900.png) | 合并上游 0.4.63 后（9f06c338 包）：数据库目录/窗口/动作行分组/漏斗预填均正常 |
+| [09-query-result-preview-1440x900.png](09-query-result-preview-1440x900.png) | 查询结果页点击预览（3b650d82 包）：点 SQL 结果单元格后下方出现单元格检查器，工具栏含「显示或隐藏单元格检查器」 |
 
 ## Verification
 
