@@ -920,6 +920,69 @@ func TestDatabaseBrowserCopiesSelectedPreviewCell(t *testing.T) {
 	}
 }
 
+func TestDatabaseBrowserInspectorFormatsJSONCell(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 904, "Local", "app")
+	compact := `{"b":1,"a":[1,2]}`
+	window.result = dbclient.Result{Columns: []string{"id", "payload"}, Rows: [][]string{{"1", compact}}, Nulls: [][]bool{{false, false}}}
+	window.resultColumns = []string{"id", "payload"}
+	window.previewRow, window.previewColumn = 0, 1
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	state.activateDatabaseTab(window.id)
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	format, ok := hitByID(&canvas, hitDatabaseWindowPreviewFormat)
+	if !ok {
+		t.Fatal("format toggle was not painted")
+	}
+	if format.Disabled {
+		t.Fatal("a JSON cell should enable the format toggle")
+	}
+	window.act(hitDatabaseWindowPreviewFormat)
+	if !window.previewFormatted {
+		t.Fatal("the format action did not switch formatting on")
+	}
+	want := "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"
+	if got := window.previewCellJSON(); got != want {
+		t.Fatalf("formatted cell = %q, want %q", got, want)
+	}
+	pressed := gfx.Canvas{}
+	state.Paint(&pressed, gfx.Size{Width: 1400, Height: 900})
+	if hit, ok := hitByID(&pressed, hitDatabaseWindowPreviewFormat); !ok {
+		t.Fatal("format toggle disappeared while pressed")
+	} else if !hit.Checked {
+		t.Fatal("the pressed format toggle lost its pressed state")
+	}
+	// 复制单元格仍取原始值，格式化只改预览显示。
+	window.copyPreviewCell()
+	if copied != compact {
+		t.Fatalf("formatting changed the copied value to %q", copied)
+	}
+	// 再点一次还原为未格式化。
+	window.act(hitDatabaseWindowPreviewFormat)
+	if window.previewFormatted {
+		t.Fatal("a second format action did not switch formatting off")
+	}
+	// 非 JSON 值不可格式化。
+	window.result.Rows[0][0] = "not json"
+	window.previewRow, window.previewColumn = 0, 0
+	if window.previewCellJSON() != "" {
+		t.Fatal("a plain value parsed as JSON")
+	}
+	plain := gfx.Canvas{}
+	state.Paint(&plain, gfx.Size{Width: 1400, Height: 900})
+	plainHit, ok := hitByID(&plain, hitDatabaseWindowPreviewFormat)
+	if !ok {
+		t.Fatal("format toggle was not painted for a plain value")
+	}
+	if !plainHit.Disabled {
+		t.Fatal("a plain value should disable the format toggle")
+	}
+}
+
 func TestDatabaseResultTSVSanitizesCellsAndPreservesNulls(t *testing.T) {
 	result := dbclient.Result{
 		Columns: []string{"id", "=name", "note"},

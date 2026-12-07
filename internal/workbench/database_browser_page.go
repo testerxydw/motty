@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -727,6 +728,16 @@ func (w *databaseWindow) declareBrowserCellInspector(c ui.C) {
 			}
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
 			_, selected := w.selectedPreviewCell()
+			formattable := w.previewCellJSON() != ""
+			formatLabel := m.InspectorFormat
+			if w.previewFormatted {
+				formatLabel = m.InspectorRaw
+			}
+			if ui.Button(c, formatLabel).Small().Ghost().
+				HitWith(hitDatabaseWindowPreviewFormat, formatLabel, gfx.HitOptions{Role: gfx.RoleButton, Checked: w.previewFormatted, Selected: w.previewFormatted}).
+				Disabled(!selected || !formattable).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowPreviewFormat) })
+			}
 			if ui.Button(c, m.CopyCell).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyCell, m.CopyCell).Disabled(!selected).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowCopyCell) })
 			}
@@ -744,9 +755,33 @@ func (w *databaseWindow) declareBrowserCellInspector(c ui.C) {
 			if selected, ok := w.selectedPreviewCell(); ok {
 				value, tint = selected, c.Theme().Foreground
 			}
+			if w.previewFormatted {
+				if pretty := w.previewCellJSON(); pretty != "" {
+					value, tint = pretty, c.Theme().Foreground
+				}
+			}
 			ui.Paragraph(c, value, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(tint).LineHeight(21).PadSides(10, 6, 8, 10)
 		})
 	})
+}
+
+// previewCellJSON indents the selected cell's value when it parses as JSON, so a
+// long JSON column reads like Electerm's formatted preview; other values keep
+// the raw text and stay unformattable.
+func (w *databaseWindow) previewCellJSON() string {
+	value, ok := w.selectedPreviewCell()
+	if !ok || value == "" || len(value) > databaseSQLFormatLimit {
+		return ""
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
+		return ""
+	}
+	pretty, err := json.MarshalIndent(parsed, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(pretty)
 }
 
 func (w *databaseWindow) previewColumnName() string {

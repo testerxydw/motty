@@ -160,6 +160,8 @@ type DatabaseMessages struct {
 	CellInspector, ToggleInspector                            string
 	InspectorColumn, InspectorRow, InspectorLength            string
 	InspectorEmpty, InspectorEdit, InspectorRowFmt            string
+	InspectorFormat                                           string
+	InspectorRaw                                              string
 	AllFolders, LibraryNoRun, LibraryPreviewEmpty             string
 	Folders                                                   string
 	LibraryUpdatedFmt                                         string
@@ -420,8 +422,8 @@ var englishDatabase = DatabaseMessages{
 	CopyCell: "Copy cell", CellCopied: "Cell copied", CellCopyFailed: "Could not copy cell",
 	CellInspector: "Cell inspector", ToggleInspector: "Show or hide the cell inspector",
 	InspectorColumn: "Column", InspectorRow: "Row", InspectorLength: "Length", InspectorEmpty: "Select a cell to inspect its value", InspectorEdit: "Edit row",
-	InspectorRowFmt: "Row %d · %s %s",
-	AllFolders:      "All", LibraryNoRun: "No execution", LibraryPreviewEmpty: "Select a query to preview its SQL", Folders: "Folders",
+	InspectorRowFmt: "Row %d · %s %s", InspectorFormat: "Format", InspectorRaw: "Raw",
+	AllFolders: "All", LibraryNoRun: "No execution", LibraryPreviewEmpty: "Select a query to preview its SQL", Folders: "Folders",
 	LibraryUpdatedFmt: "Updated %s", LibraryFooterSavedFmt: "Current connection · %s · %d saved queries", LibraryFooterHistoryFmt: "Current connection · %s · %d history entries",
 	Total: "Total", RowsPerPage: "Rows per page", GoToPage: "Go to page",
 	SessionDetails: "Session details", TableStructure: "Table structure",
@@ -661,8 +663,8 @@ var chineseDatabase = DatabaseMessages{
 	Apply: "应用", Reset: "重置", CellPreview: "单元格预览",
 	CellInspector: "单元格检查器", ToggleInspector: "显示或隐藏单元格检查器",
 	InspectorColumn: "列", InspectorRow: "行", InspectorLength: "长度", InspectorEmpty: "选择一个单元格查看值", InspectorEdit: "编辑行",
-	InspectorRowFmt: "第 %d 行 · %s %s",
-	AllFolders:      "全部", LibraryNoRun: "不执行", LibraryPreviewEmpty: "选择一条查询查看 SQL", Folders: "文件夹",
+	InspectorRowFmt: "第 %d 行 · %s %s", InspectorFormat: "格式化", InspectorRaw: "原文",
+	AllFolders: "全部", LibraryNoRun: "不执行", LibraryPreviewEmpty: "选择一条查询查看 SQL", Folders: "文件夹",
 	LibraryUpdatedFmt: "更新于 %s", LibraryFooterSavedFmt: "当前连接 · %s · %d 条已保存查询", LibraryFooterHistoryFmt: "当前连接 · %s · %d 条历史记录",
 	CopyCell: "复制单元格", CellCopied: "已复制单元格", CellCopyFailed: "无法复制单元格",
 	Total: "总数", RowsPerPage: "每页行数", GoToPage: "跳转页码",
@@ -903,8 +905,8 @@ var traditionalDatabase = DatabaseMessages{
 	Apply: "套用", Reset: "重設", CellPreview: "儲存格預覽",
 	CellInspector: "儲存格檢查器", ToggleInspector: "顯示或隱藏儲存格檢查器",
 	InspectorColumn: "欄", InspectorRow: "列", InspectorLength: "長度", InspectorEmpty: "選擇一個儲存格檢視值", InspectorEdit: "編輯列",
-	InspectorRowFmt: "第 %d 列 · %s %s",
-	AllFolders:      "全部", LibraryNoRun: "不執行", LibraryPreviewEmpty: "選擇一筆查詢檢視 SQL", Folders: "資料夾",
+	InspectorRowFmt: "第 %d 列 · %s %s", InspectorFormat: "格式化", InspectorRaw: "原文",
+	AllFolders: "全部", LibraryNoRun: "不執行", LibraryPreviewEmpty: "選擇一筆查詢檢視 SQL", Folders: "資料夾",
 	LibraryUpdatedFmt: "更新於 %s", LibraryFooterSavedFmt: "目前連線 · %s · %d 筆已儲存查詢", LibraryFooterHistoryFmt: "目前連線 · %s · %d 筆歷史記錄",
 	CopyCell: "複製儲存格", CellCopied: "已複製儲存格", CellCopyFailed: "無法複製儲存格",
 	Total: "總數", RowsPerPage: "每頁列數", GoToPage: "跳轉頁碼",

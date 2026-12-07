@@ -58,7 +58,7 @@ type toolbarDockUI struct {
 	// tools. It is the dock's own array, not one on the caller's stack: a local
 	// array escapes to the heap on every call, and the docks ask once per strip
 	// in every paint.
-	terminalBuffer [maxBarTools]barTool
+	terminalBuffer    [maxBarTools]barTool
 	bottomLeftWidth   float32
 	bottomRightWidth  float32
 	bottomLeft        ui.Box

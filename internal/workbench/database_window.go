@@ -147,6 +147,7 @@ var (
 	hitDatabaseWindowStructureOpen                = tree.ID(databaseWindowHits, "structure-open")
 	hitDatabaseWindowPageJump                     = tree.ID(databaseWindowHits, "page-jump")
 	hitDatabaseWindowCopyCell                     = tree.ID(databaseWindowHits, "copy-cell")
+	hitDatabaseWindowPreviewFormat                = tree.ID(databaseWindowHits, "preview-format")
 	hitDatabaseWindowInspectorToggle              = tree.ID(databaseWindowHits, "inspector-toggle")
 	hitDatabaseWindowInspectorClose               = tree.ID(databaseWindowHits, "inspector-close")
 	hitDatabaseWindowInspectorEdit                = tree.ID(databaseWindowHits, "inspector-edit")
@@ -405,6 +406,7 @@ type databaseWindow struct {
 	browseRunning          bool
 	previewRow             int
 	previewColumn          int
+	previewFormatted       bool
 	structureView          databaseStructureView
 	structureDatabase      string
 	structureTable         string
@@ -1039,6 +1041,7 @@ func (w *databaseWindow) rebuildResultColumns() {
 	w.rows.numbered = true
 	w.table.Select(-1)
 	w.previewRow, w.previewColumn = -1, 0
+	w.previewFormatted = false
 }
 
 // browserConditionApplied reports whether the shown rows were loaded with an
@@ -1342,6 +1345,9 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.generateDuplicateSQL()
 	case id == hitDatabaseWindowCopyCell:
 		w.copyPreviewCell()
+	case id == hitDatabaseWindowPreviewFormat:
+		w.previewFormatted = !w.previewFormatted
+		w.invalidate()
 	case id == hitDatabaseWindowSessionRefresh:
 		w.refreshSessions()
 	case id == hitDatabaseWindowSessionKill:
@@ -1644,6 +1650,7 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 				rect, ok := w.table.CellRect(row, column)
 				if ok && event.X >= rect.X && event.X < rect.X+rect.Width && event.Y >= rect.Y && event.Y < rect.Y+rect.Height {
 					w.previewRow, w.previewColumn = row, max(column-1, 0)
+					w.previewFormatted = false
 					w.inspectorHidden = false
 					w.invalidate()
 					break
