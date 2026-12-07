@@ -39,6 +39,21 @@ var (
 	hitDatabaseOpenAfterSave  = tree.ID(databaseHits, "open-after-save")
 )
 
+// Session-manager sidebar and "new connection" picker identities stay in the
+// database scope, away from the shell and hosts-panel ID sets.
+var (
+	hitDatabaseSidebarDismiss = tree.ID(databaseHits, "sidebar-menu-dismiss")
+	hitDatabaseSidebarOpen    = tree.ID(databaseHits, "sidebar-menu-open")
+	hitDatabaseSidebarEdit    = tree.ID(databaseHits, "sidebar-menu-edit")
+	hitDatabaseSidebarTest    = tree.ID(databaseHits, "sidebar-menu-test")
+
+	hitNewConnectionDismiss    = tree.ID(databaseHits, "new-connection-dismiss")
+	hitNewConnectionClose      = tree.ID(databaseHits, "new-connection-close")
+	hitNewConnectionProtocol   = tree.Sub(databaseHits, tree.Name("new-connection-protocol"))
+	hitNewConnectionProfile    = tree.Sub(databaseHits, tree.Name("new-connection-profile"))
+	hitNewConnectionNewProfile = tree.ID(databaseHits, "new-connection-new-profile")
+)
+
 func databaseTabID(id uint32) gfx.ID {
 	return databaseTabList.At(int(id))
 }

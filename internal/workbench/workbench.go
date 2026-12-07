@@ -1340,6 +1340,7 @@ type State struct {
 	// form opened it to make an identity for itself; modalNone otherwise.
 	credentialReturn modalKind
 	commandPalette   commandPalette
+	newConnection    newConnectionPickerState
 	// sessionLogs is this window's local connection journal; it is off only
 	// when the user disabled metadata capture in the settings.
 	sessionLogs    sessionLogs
@@ -2338,6 +2339,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		return
 	case modalCommandPalette:
 		state.clickCommandPalette(id)
+		return
+	case modalNewConnection:
+		state.chooseNewConnection(id)
 		return
 	case modalHistory:
 		state.clickHistory(id)
@@ -3808,6 +3812,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.commandPaletteKey(event); handled {
+		return result
+	}
+	if result, handled := state.newConnectionPickerKey(event); handled {
 		return result
 	}
 	if result, handled := state.historyKey(event); handled {

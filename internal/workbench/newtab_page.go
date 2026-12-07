@@ -77,7 +77,7 @@ func (state *State) declareNewTabPage(c ui.C, bounds gfx.Rect) {
 	})
 	if canvas := c.Canvas(); canvas != nil {
 		if canvas.Clicked(hitNewTabHostNew) {
-			state.openHostDialog()
+			state.openNewConnectionPicker()
 		}
 		if canvas.Clicked(hitPaneChooseHost) {
 			state.chooseHostSection()

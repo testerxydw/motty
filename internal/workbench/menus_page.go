@@ -8,6 +8,7 @@ func (state *State) declareMenus(c ui.C) {
 	state.declareHostMenu(c)
 	state.declareHostGroupActions(c)
 	state.declareHostBlankMenu(c)
+	state.declareDatabaseSidebarMenu(c)
 	state.declareTerminalMenu(c)
 	state.declareGhostMenu(c)
 	state.declareSFTPMenu(c)

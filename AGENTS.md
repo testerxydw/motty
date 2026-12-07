@@ -28,8 +28,40 @@
 - 垂直标签顺序、激活、计数：数据库只通过 `database_tabs.go` 暴露的函数接入共享标签逻辑，不直接改共享 `activateVerticalTabAt` 的分支。
 - i18n：数据库文案只在 `i18n/database.go`；共享语言表只登记数据库键的引用入口，不同步大段数据库文案。
 - 合上游前执行合并冲突预检：先 `git merge-base HEAD upstream/main` 列出数据库改动触碰的共享文件，若超过准入范围则先重构去耦合，再合并。
-- 数据库改动允许触碰的共享文件白名单（`internal/workbench/` 内）固定为：`paint.go`（仅绘制分发入口，不直接读 `state.database.*`）、`persist.go`（仅 schema 字段与快照/恢复调用）、`persist_records.go`（仅一条记录注册）、`workbench.go`（仅编辑器/分发入口）、`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`、`settings_search.go`、`backup_ui.go`。其中标签/绘制共享文件（`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`）只调用 `database_tabs.go` 暴露的计数/激活/取窗口函数，不直接读 `state.database.*`；`paint.go` 的数据库绘制分支同样只走 `database_tabs.go`/`database_paint_tabs.go` 的分发。跨切面的数据库功能逻辑（连接关闭枚举、凭据/主机删除阻断、编辑器分发）允许保留在共享文件的最小接入点，但新增此类访问优先收敛到独立数据库文件。`i18n/i18n.go`、`i18n/terminal_tools.go` 及共享语言表只保留数据库键的引用入口或删除已迁走的键。白名单外的共享文件若被数据库改动触碰，先收敛到独立文件再合并。
+- 数据库改动允许触碰的共享文件白名单（`internal/workbench/` 内）固定为：`paint.go`（仅绘制分发入口，不直接读 `state.database.*`）、`persist.go`（仅 schema 字段与快照/恢复调用）、`persist_records.go`（仅一条记录注册）、`workbench.go`（仅编辑器/分发入口，加一个 `State` 字段时须独占一行并保持与相邻字段的注释边界）、`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`、`settings_search.go`、`backup_ui.go`、`hosts_panel.go`（仅行语义/指针/键盘的分发点，逻辑在 `database_hosts_panel.go`；不向 `hostsPanel` 追加数据库字段，表头「+」「搜索占位符」「scope 下拉」只调用数据库文件暴露的函数）、`newtab_page.go`（仅「+」入口一处方法调用）、`menus_page.go`（仅一条菜单声明）。其中标签/绘制共享文件（`window_tabs.go`、`sftp_tabs.go`、`vertical_tabs.go`、`settings_tab.go`）只调用 `database_tabs.go` 暴露的计数/激活/取窗口函数，不直接读 `state.database.*`；`paint.go` 的数据库绘制分支同样只走 `database_tabs.go`/`database_paint_tabs.go` 的分发。跨切面的数据库功能逻辑（连接关闭枚举、凭据/主机删除阻断、编辑器分发）允许保留在共享文件的最小接入点，但新增此类访问优先收敛到独立数据库文件。`i18n/i18n.go`、`i18n/terminal_tools.go` 及共享语言表只保留数据库键的引用入口或删除已迁走的键。白名单外的共享文件若被数据库改动触碰，先收敛到独立文件再合并。
+- 不向共享结构体追加数据库字段，也不借用共享结构体的字段承载数据库数据：数据库行类型常量、行与配置的对应关系、侧栏视图状态均定义在 `database*.go`（如 `hostTreeDatabase` 在 `database_hosts_panel.go` 取远离 `iota` 的值，`databaseState.sidebar` 持有 scope/展开/选中/计数/菜单）。
 - 不得为减少冲突而把数据库行为强塞进上游已冻结的代码路径；优先用独立文件 + 最小适配点。
+
+### 解耦落地判定与自检（强制）
+
+每处改动先归入下表一类再动手，归属不清即视为禁止项。判定顺序：先问"这段逻辑离开上游还能活吗"，能活就进独立文件；只有上游必须在某个分支里"问一句数据库"时才允许碰共享文件。
+
+| 归属 | 判据 | 处置 |
+|---|---|---|
+| A 独立数据库文件 | 状态、语义、绘制、指针/键盘、菜单、文案组织、索引映射 | 直接写 `internal/workbench/database*.go`、`internal/i18n/database.go`，不受白名单限制 |
+| B 上游共享文件的最小适配点 | 上游代码只在一个分支里调用数据库函数 | 允许，整处不超过一个 `case` 或一行调用 |
+| C 共享文件承载数据库逻辑 | 向共享结构体加字段、共享文件出现 `state.database.`/`messages.Database`、共享文件里写数据库文案或布局 | 禁止；先抽到 A 再合并 |
+
+硬规则（侧栏改造得出，后续一律沿用）：
+
+1. **共享结构体零数据库字段。** 不向 `hostsPanel`、`hostTreeRow`、`savedState` 等上游结构体追加 `scope`/`expanded`/`selected`/`count`/`menu`/`index` 之类字段；数据库侧栏视图状态全部挂在 `databaseState.sidebar`。
+2. **共享 `iota` 枚举零新增。** 不往上游 `hostTreeRowKind` 之类常量块里插值。需要新行类型时在数据库文件里用远离子 `iota` 的显式值（如 `const hostTreeDatabase hostTreeRowKind = 200`），上游将来加常量也不会撞号或让既有值漂移。
+3. **行号到数据的映射必须自带校验。** 数据库行是 `panel.rows` 的连续尾巴，由 `appendDatabaseHostsPanelRows` 单点重建；查表用 `databaseSidebarRowAt` 的 `rows[at].at == i` 断言，禁止只靠下标算术推断。
+4. **共享文件只出现函数调用，不出现字段路径。** `hosts_panel.go` 里不得出现 `state.database.` 与 `messages.Database`，只允许 `state.databaseSidebarXxx()` 这类入口名。
+5. **键空间独立。** 数据库行/命中 ID 从独立基数起步（如 `hostsPanelDatabaseKeyBase = 1 << 20`），不与上游 ID 段重叠，也不改上游 `chrome_test.go` 的归属集合。
+6. **新增字段先问 epoch。** 数据库配置新增数组字段要评估 epoch（当前 30，下一版目标 31），旧 writer 必须 `ErrTooNew`。
+
+提交前自检（在 `motty/` 下执行，1–4 应当**无输出**，5 只应列出白名单文件）：
+
+```sh
+grep -n 'state\.database\.\|messages\.Database' internal/workbench/hosts_panel.go
+grep -n 'DatabaseIndex\|hostTreeDatabase' internal/workbench/host_catalog.go
+gofmt -l internal/workbench internal/i18n
+go vet ./internal/workbench
+git diff --name-only "$(git merge-base HEAD upstream/main)" HEAD -- internal/workbench | grep -v 'database'
+```
+
+自检不过说明逻辑还留在共享文件里：先在独立文件补出同名入口（如 `declareDatabaseSidebarRow`、`databaseSidebarPointer`），再把共享文件里的实现体删成一行调用，不要保留两套实现。
 
 ### viva 本地依赖纪律（只用不改）
 

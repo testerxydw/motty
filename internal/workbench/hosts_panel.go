@@ -1,9 +1,10 @@
 package workbench
 
 import (
+	"strings"
+
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"strings"
 )
 
 // hostsPanelHits is the place of the controls the session manager declares.
@@ -134,6 +135,9 @@ func (state *State) clickHostsPanel(id gfx.ID) bool {
 // paint allocates, and the Tree asks for each row.
 func (state *State) hostsPanelFns() *hostsPanel {
 	panel := &state.hostsPanel
+	if state.initDatabaseSidebar() {
+		panel.stale = true
+	}
 	if panel.node != nil {
 		return panel
 	}
@@ -150,20 +154,27 @@ func (state *State) hostsPanelFns() *hostsPanel {
 }
 
 // rebuildHostsPanelRows lists the rows the panel shows: the hosts the panel's
-// search lets through, in the order the user chose for the hosts page, under the
-// groups the page has open.
+// search lets through, under the groups the page has open, then the database
+// virtual group and its matching profiles.
 func (state *State) rebuildHostsPanelRows() {
 	panel := &state.hostsPanel
 	panel.stale = false
 	panel.groups.setQuery(panel.search.Text(), panel.kind)
 	panel.hosts = panel.hosts[:0]
-	for index, host := range state.hosts {
-		if panel.groups.matches(host) {
-			panel.hosts = append(panel.hosts, index)
+	if state.databaseSidebarShowsHosts() {
+		for index, host := range state.hosts {
+			if panel.groups.matches(host) {
+				panel.hosts = append(panel.hosts, index)
+			}
 		}
+		state.sortHostIndexes(panel.hosts)
+		panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded)
+	} else {
+		panel.rows = panel.rows[:0]
 	}
-	state.sortHostIndexes(panel.hosts)
-	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded)
+	// Database rows are built from the same search words, but keep the profile
+	// index so a hit always names the bookmark the row was built from.
+	state.appendDatabaseHostsPanelRows(panel, panel.groups.words)
 	state.pruneHostsPanelBatch()
 }
 
@@ -243,8 +254,11 @@ func (state *State) hostsPanelEntry(i int) (hostTreeRow, bool) {
 		return hostTreeRow{}, false
 	}
 	entry := rows[i]
-	if entry.Kind == hostTreeGroup {
+	switch entry.Kind {
+	case hostTreeGroup:
 		return entry, entry.GroupIndex < len(state.hostGroups)
+	case hostTreeDatabase:
+		return entry, state.databaseSidebarEntryOK(i)
 	}
 	return entry, entry.HostIndex < len(state.hosts)
 }
@@ -256,6 +270,8 @@ func (state *State) hostsPanelKey(i int) int {
 	switch {
 	case !ok:
 		return -1 - i
+	case entry.Kind == hostTreeDatabase:
+		return state.databaseSidebarRowKey(i)
 	case entry.Kind == hostTreeGroup:
 		return 2*entry.GroupIndex + 1
 	}
@@ -272,6 +288,9 @@ func (state *State) hostsPanelNode(i int) ui.TreeNode {
 		group := state.hostGroups[entry.GroupIndex]
 		return ui.TreeNode{Depth: int(entry.Depth), Branch: true, Expanded: panel.groups.expanded(group), Height: hostsPanelGroupRow}
 	}
+	if entry.Kind == hostTreeDatabase {
+		return state.databaseSidebarRowNode(i)
+	}
 	return ui.TreeNode{Depth: int(entry.Depth), Height: hostsPanelHostRow, Selected: panel.highlights(state.hosts[entry.HostIndex].ID)}
 }
 
@@ -282,6 +301,8 @@ func (state *State) hostsPanelLabel(i int) string {
 		return ""
 	case entry.Kind == hostTreeGroup:
 		return state.hostGroupLabel(state.hostGroups[entry.GroupIndex])
+	case entry.Kind == hostTreeDatabase:
+		return state.databaseSidebarRowLabel(i)
 	}
 	return state.hostPrivacySemanticLabel(state.hosts[entry.HostIndex])
 }
@@ -314,6 +335,10 @@ func (state *State) hostsPanelDeclareRow(i int) {
 		})
 		return
 	}
+	if entry.Kind == hostTreeDatabase {
+		state.declareDatabaseSidebarRow(c, i)
+		return
+	}
 	host := state.hosts[entry.HostIndex]
 	d := panel.drawer(state, i)
 	ui.Row(c).Fill().Gap(8).Items(ui.Center).PadSides(0, 0, 0, 4).Draw(d.fn).Children(func() {
@@ -340,7 +365,14 @@ func (panel *hostsPanel) drawer(state *State, index int) *hostsPanelRowDrawer {
 // row's room.
 func (state *State) paintHostsPanelRow(d *ui.DrawContext, index int) {
 	entry, ok := state.hostsPanelEntry(index)
-	if !ok || entry.Kind != hostTreeHost {
+	if !ok {
+		return
+	}
+	if entry.Kind == hostTreeDatabase {
+		state.paintDatabaseHostsPanelRow(d, index)
+		return
+	}
+	if entry.Kind != hostTreeHost {
 		return
 	}
 	host := state.hosts[entry.HostIndex]
@@ -390,8 +422,9 @@ func (state *State) declareHostsPanelBodyAtDock(c ui.C, floating bool) {
 	ui.Column(c).Absolute().Left(x).Top(y).Size(width, height).Clip().Background(pal.workspace).Children(func() {
 		ui.Row(c).Height(hostsPanelHeader).Shrink(0).FillWidth().PadSides(0, 6, 0, 12).Gap(2).Items(ui.Center).Children(func() {
 			ui.Text(c, m.NavHosts).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Grow(1).MinWidth(0)
-			if ui.Button(c, m.NewHost).Icon(lucideIcons[iconPlus]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(m.NewHost).Clicked() {
-				c.After(state.openHostDialog)
+			newConnection := state.databaseNewConnectionLabel()
+			if ui.Button(c, newConnection).Icon(lucideIcons[iconPlus]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(newConnection).Clicked() {
+				c.After(state.openNewConnectionPicker)
 			}
 			// The press is taken by the click path through the button's own
 			// identity, the way the page's toolbar buttons are: a second
@@ -408,7 +441,7 @@ func (state *State) declareHostsPanelBodyAtDock(c ui.C, floating bool) {
 			}
 		})
 		ui.Row(c).Height(hostsPanelSearch).Shrink(0).FillWidth().PadSides(0, 8, 6, 8).Gap(2).Items(ui.Center).Children(func() {
-			input := ui.TextField(c, &panel.search, m.NavSearch, m.SearchPlaceholder, ui.WithID(hitHostsPanelSearch)).
+			input := ui.TextField(c, &panel.search, m.NavSearch, state.databaseSidebarSearchLabel(), ui.WithID(hitHostsPanelSearch)).
 				Icon(lucideIcons[iconSearch]).FontSize(metrics.FontSizeS).Height(28).Grow(1).MinWidth(0)
 			if panel.search.Text() != "" {
 				input = input.Action(lucideIcons[iconClose], m.SearchClear)
@@ -423,13 +456,9 @@ func (state *State) declareHostsPanelBodyAtDock(c ui.C, floating bool) {
 			if input.Submitted() && len(panel.rows) > 0 {
 				c.Canvas().RequestFocus(panel.tree.RowID(0))
 			}
-		})
-		ui.Row(c).Height(hostsPanelSearch).Shrink(0).FillWidth().PadSides(0, 8, 6, 8).Gap(2).Items(ui.Center).Children(func() {
-			if state.hostTypeSelect(c, &panel.kind).Height(28).Grow(1).MinWidth(0).Changed() {
-				panel.stale = true
-			}
 			// The rows follow this frame's search before the buttons ask whether
-			// the bulk controls are available.
+			// the bulk controls are available. The bulk controls share this row
+			// because the scope switch and the protocol filter fill the one below.
 			if panel.stale {
 				state.rebuildHostsPanelRows()
 			}
@@ -441,6 +470,17 @@ func (state *State) declareHostsPanelBodyAtDock(c ui.C, floating bool) {
 			if ui.Button(c, m.HostGroupActions.CollapseAll).Hit(hitHostsPanelCollapse, m.HostGroupActions.CollapseAll).Icon(lucideIcons[iconChevronsCollapse]).IconOnly().Ghost().Size(28, 28).Shrink(0).
 				Tooltip(m.HostGroupActions.CollapseAll).Disabled(!collapse).Clicked() {
 				c.After(func() { state.setHostsPanelGroupsExpanded(false) })
+			}
+		})
+		ui.Row(c).Height(hostsPanelSearch).Shrink(0).FillWidth().PadSides(0, 8, 6, 8).Gap(2).Items(ui.Center).Children(func() {
+			// The scope is a view switch, not a host protocol: a protocol
+			// filter narrows the effective scope to hosts without losing this
+			// choice.
+			if state.declareDatabaseSidebarScope(c) {
+				panel.stale = true
+			}
+			if state.hostTypeSelect(c, &panel.kind).Height(28).Grow(1).MinWidth(0).Changed() {
+				panel.stale = true
 			}
 		})
 		panel.bounds = placement.Panel
@@ -489,17 +529,27 @@ func (state *State) declareHostsPanelBody(c ui.C, panel *hostsPanel) {
 // rearrange the rows run after the paint that declared them.
 func (state *State) hostsPanelChanges(c ui.C, panel *hostsPanel) {
 	if i, ok := panel.tree.Toggled(); ok {
-		if entry, found := state.hostsPanelEntry(i); found && entry.Kind == hostTreeGroup {
-			group := entry.GroupIndex
-			c.After(func() { state.toggleHostsPanelGroup(group) })
+		if entry, found := state.hostsPanelEntry(i); found {
+			switch {
+			case entry.Kind == hostTreeDatabase:
+				state.databaseSidebarToggled(c)
+			case entry.Kind == hostTreeGroup:
+				group := entry.GroupIndex
+				c.After(func() { state.toggleHostsPanelGroup(group) })
+			}
 		}
 	}
 	if i, ok := panel.tree.Chosen(); ok {
 		if entry, found := state.hostsPanelEntry(i); found {
-			if entry.Kind == hostTreeGroup {
+			switch {
+			case entry.Kind == hostTreeDatabase:
+				// Selecting a database row never starts a connection and never
+				// joins the host batch; Enter is routed by hostsPanelKeyPress.
+				state.databaseSidebarChosen(c, i)
+			case entry.Kind == hostTreeGroup:
 				group := entry.GroupIndex
 				c.After(func() { state.toggleHostsPanelGroup(group) })
-			} else {
+			default:
 				panel.chooseOne(state.hosts[entry.HostIndex].ID)
 			}
 		}
@@ -529,6 +579,10 @@ func (state *State) hostsPanelCanDrop(from, to int, where ui.TreeDrop) bool {
 	source, sourceOK := state.hostsPanelEntry(from)
 	target, targetOK := state.hostsPanelEntry(to)
 	if !sourceOK || !targetOK || from == to {
+		return false
+	}
+	// Database rows have no host group or order to move into.
+	if source.Kind == hostTreeDatabase || target.Kind == hostTreeDatabase {
 		return false
 	}
 	if source.Kind == hostTreeGroup {
@@ -713,6 +767,9 @@ func (state *State) hostsPanelPointer(event gfx.PointerEvent) (gfx.EventResult, 
 		}
 		return gfx.EventResult{}, false
 	}
+	if result, handled := state.databaseSidebarPointer(event, at); handled {
+		return result, true
+	}
 	if group, ok := state.hostsPanelGroupFromHit(event.Target); ok {
 		if event.Button == gfx.PointerButtonSecondary {
 			state.openHostGroupActions(state.hostGroups[group].Name, at)
@@ -749,6 +806,9 @@ func (state *State) hostsPanelKeyPress(event gfx.KeyEvent) (gfx.EventResult, boo
 			state.hostsPanel.chooseOne(0)
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
+	}
+	if result, handled := state.databaseSidebarKey(event); handled {
+		return result, true
 	}
 	if !ok || event.Key != gfx.KeyEnter || event.Modifiers != 0 {
 		return gfx.EventResult{}, false

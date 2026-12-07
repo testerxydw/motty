@@ -504,6 +504,7 @@ func (state *State) touchDatabaseLastOpened(id string) {
 }
 
 func (state *State) openDatabaseWindow(profile databaseProfile) {
+	state.hostsPanel.stale = true
 	state.touchDatabaseLastOpened(profile.ID)
 	for _, window := range state.database.windows {
 		if window != nil && window.embedded && !window.closed && window.profile.ID == profile.ID {

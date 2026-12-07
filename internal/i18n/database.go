@@ -9,6 +9,12 @@ type DatabaseMessages struct {
 	FilterAll, NoMatches, Ungrouped  string
 	OpenTabsFmt, NotOpen             string
 
+	// Texts used by the session-manager sidebar and the "new connection" picker.
+	SidebarGroup, SidebarEmpty, SidebarSearchPlaceholder         string
+	SidebarScopeAll, SidebarScopeHosts, SidebarScopeDatabases    string
+	SidebarOpen, SidebarEdit, SidebarTest                        string
+	PickerTitle, PickerHosts, PickerDatabases, PickerNewDatabase string
+
 	DialogAddTitle, DialogEditTitle string
 	DeleteTitle, DeleteMessage      string
 	DeleteConfirm                   string
@@ -265,6 +271,11 @@ var englishDatabase = DatabaseMessages{
 	FilterAll: "All", NoMatches: "No connections match your search.", Ungrouped: "Ungrouped",
 	OpenTabsFmt: "Open · %d", NotOpen: "Not open",
 
+	SidebarGroup: "Databases", SidebarEmpty: "No database connections yet", SidebarSearchPlaceholder: "Search hosts or databases",
+	SidebarScopeAll: "All", SidebarScopeHosts: "Hosts", SidebarScopeDatabases: "Databases",
+	SidebarOpen: "Open", SidebarEdit: "Edit profile", SidebarTest: "Test connection",
+	PickerTitle: "New connection", PickerHosts: "Host protocols", PickerDatabases: "Database profiles", PickerNewDatabase: "New database profile…",
+
 	DialogAddTitle: "Add database", DialogEditTitle: "Edit database",
 	DeleteTitle: "Delete database", DeleteMessage: "Delete the database profile %q? Its saved password will also be removed from the vault.",
 	DeleteConfirm: "Delete",
@@ -507,6 +518,11 @@ var chineseDatabase = DatabaseMessages{
 	FilterAll: "全部", NoMatches: "没有匹配的数据库连接。", Ungrouped: "未分组",
 	OpenTabsFmt: "已打开 %d", NotOpen: "未打开",
 
+	SidebarGroup: "数据库", SidebarEmpty: "还没有数据库连接", SidebarSearchPlaceholder: "搜索主机或数据库",
+	SidebarScopeAll: "全部", SidebarScopeHosts: "主机", SidebarScopeDatabases: "数据库",
+	SidebarOpen: "打开", SidebarEdit: "编辑配置", SidebarTest: "测试连接",
+	PickerTitle: "新建连接", PickerHosts: "主机协议", PickerDatabases: "数据库配置", PickerNewDatabase: "新建数据库配置…",
+
 	DialogAddTitle: "添加数据库", DialogEditTitle: "编辑数据库",
 	DeleteTitle: "删除数据库", DeleteMessage: "删除数据库连接“%s”？保存在密码库中的密码也会被移除。",
 	DeleteConfirm: "删除",
@@ -748,6 +764,11 @@ var traditionalDatabase = DatabaseMessages{
 	Search: "搜尋", CatalogSearchPlaceholder: "搜尋名稱、位址、資料庫或標籤",
 	FilterAll: "全部", NoMatches: "沒有符合的資料庫連線。", Ungrouped: "未分組",
 	OpenTabsFmt: "已開啟 %d", NotOpen: "未開啟",
+
+	SidebarGroup: "資料庫", SidebarEmpty: "還沒有資料庫連線", SidebarSearchPlaceholder: "搜尋主機或資料庫",
+	SidebarScopeAll: "全部", SidebarScopeHosts: "主機", SidebarScopeDatabases: "資料庫",
+	SidebarOpen: "開啟", SidebarEdit: "編輯設定", SidebarTest: "測試連線",
+	PickerTitle: "新增連線", PickerHosts: "主機協定", PickerDatabases: "資料庫設定", PickerNewDatabase: "新增資料庫設定…",
 
 	DialogAddTitle: "新增資料庫", DialogEditTitle: "編輯資料庫",
 	DeleteTitle: "刪除資料庫", DeleteMessage: "刪除資料庫連線「%s」？儲存在密碼庫中的密碼也會被移除。",

@@ -344,6 +344,7 @@ func (state *State) submitDatabaseProfile() {
 	if form.saving || form.testing {
 		return
 	}
+	state.hostsPanel.stale = true
 	draft, problem := state.databaseDraftFromForm(true)
 	if problem != "" {
 		form.dialogError = problem
@@ -421,6 +422,7 @@ func (state *State) deleteDatabaseProfile(id string) {
 	if index < 0 {
 		return
 	}
+	state.hostsPanel.stale = true
 	if state.database.library.selected == id {
 		state.database.library.selected = ""
 	}

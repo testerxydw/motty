@@ -8,6 +8,56 @@ import (
 	"motty/internal/dbclient"
 )
 
+// databaseProfileBadge summarizes the open tabs of one saved profile for the
+// session manager. The sidebar never reads a databaseWindow's own fields.
+func (state *State) databaseProfileBadge(id string) (open int, connecting, failed bool) {
+	m := state.messages.Database
+	for _, window := range state.database.windows {
+		if window == nil || !window.embedded || window.closed || window.profile.ID != id {
+			continue
+		}
+		open++
+		status, _ := window.connectionStatus()
+		switch {
+		case status == m.Connecting:
+			connecting = true
+		case status == m.ConnectFailed:
+			failed = true
+		}
+	}
+	return open, connecting, failed
+}
+
+// openDatabaseProfileByID opens a saved profile through the same de-duplicating
+// path the database page uses, so a second open only raises the existing tab.
+func (state *State) openDatabaseProfileByID(id string) bool {
+	profile, ok := state.databaseProfileByID(id)
+	if !ok {
+		return false
+	}
+	state.openDatabaseWindow(profile)
+	return true
+}
+
+// editDatabaseProfileByID opens the profile form for an existing bookmark.
+func (state *State) editDatabaseProfileByID(id string) bool {
+	if _, ok := state.databaseProfileByID(id); !ok {
+		return false
+	}
+	state.openDatabaseProfileDialog(id)
+	return true
+}
+
+// testDatabaseProfileByID opens the profile form and starts its connection
+// probe, so the sidebar's Test entry reuses the form's result and cancellation.
+func (state *State) testDatabaseProfileByID(id string) bool {
+	if !state.editDatabaseProfileByID(id) {
+		return false
+	}
+	state.startDatabaseTest()
+	return true
+}
+
 func (state *State) databaseTabCount() int {
 	count := 0
 	for _, window := range state.database.windows {

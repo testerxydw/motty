@@ -17,6 +17,7 @@ type databaseState struct {
 	library       databaseLibraryUI
 	catalogUI     databaseLibrarySectionUI
 	form          databaseProfileForm
+	sidebar       databaseSidebar
 	pendingDelete string
 	deleteAck     bool
 }
