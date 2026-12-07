@@ -921,7 +921,11 @@ func (w *databaseWindow) declareBrowserStructure(c ui.C) {
 		w.declareBrowserActions(c)
 		ui.Divider(c).Background(pal.line)
 		previous := w.structureView
-		ui.Tabs(c, &w.structureView, databaseStructureViews, w.structureViewLabel).Line()
+		// 结构子标签与主标签行一致：按标签宽度靠左，右侧留白，不均分整行。
+		ui.Row(c).Height(41).Shrink(0).Children(func() {
+			ui.Tabs(c, &w.structureView, databaseStructureViews, w.structureViewLabel).Line()
+			ui.Spacer(c)
+		})
 		if previous != w.structureView {
 			w.structureTableState = ui.TableState{}
 			w.syncStructureRows()
