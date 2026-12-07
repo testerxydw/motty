@@ -454,11 +454,16 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 					Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
 				ui.Text(c, fmt.Sprintf(m.BrowseStatsFmt, len(w.result.Rows), w.resultTotal, len(w.result.Rows))).
 					FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(0)
-				pagination.View(c, m.Data, &w.pagination, pagination.Spec{
+				spec := pagination.Spec{
 					Total: w.resultTotal, Jumper: true,
 					Labels:   pagination.Labels{Previous: m.RedisPreviousPage, Next: m.NextPage, Total: m.Total, GoTo: m.GoToPage, PerPage: m.RowsPerPage},
 					JumperID: hitDatabaseWindowPageJump,
-				}).Shrink(0)
+				}
+				// 每页条数选择只在数据区够宽时出现：窄窗口里它会把面包屑与统计挤出这一行。
+				if c.Bounds().Width-w.browserSidebar.Pos >= 820 {
+					spec.SizeOptions = []int{50, 100, 200, 500}
+				}
+				pagination.View(c, m.Data, &w.pagination, spec).Shrink(0)
 				if w.pagination.Changed() {
 					// pagination.View 的 Changed() 在 event pass paint 中不返回 true,
 					// 要等下一帧 repaint; 但 AfterPaint 只在 event pass 或 pointer pass

@@ -444,6 +444,60 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 	})
 }
 
+// 数据页的分页行提供每页条数选择：选 200 后回到第一页并按新条数重新查询。
+func TestDatabaseBrowserPageSizeChoiceReloadsTheTable(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+		client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+			if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"500"}}}, nil
+			}
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			result: dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, resultColumns: []string{"id"}, resultTotal: 500,
+			pagination: pagination.State{Page: 1, PageSize: 50}, previewRow: -1,
+		}
+		w.rows.rows = &w.displayRows
+		w.rebuildResultColumns()
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		driver := nativeWindowDriver(t, host.windows[0].config)
+		if err := driver.Resize(1200, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			t.Errorf("browser layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
+		}
+		driverClick(t, driver, driverHit(t, driver, m.RowsPerPage, gfx.RoleCombobox))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, driverHit(t, driver, "200", gfx.RoleOption))
+		host.until(t, func() bool { return w.pagination.PageSize == 200 && !w.browseRunning })
+		if w.pagination.Page != 1 {
+			t.Fatalf("page after the size change = %d, want 1", w.pagination.Page)
+		}
+		if !slices.ContainsFunc(client.statements(), func(statement string) bool { return strings.Contains(statement, "LIMIT 201") }) {
+			t.Fatalf("no query asked for 200 rows: %q", client.statements())
+		}
+	})
+}
+
 func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
