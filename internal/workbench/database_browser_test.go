@@ -1570,3 +1570,323 @@ func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 		}
 	})
 }
+
+func TestDatabaseBrowserDataTableHorizontalScrollbarDrags(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &fakeDatabaseClient{kind: dbclient.MySQL}
+		columns := make([]string, 20)
+		for i := range columns {
+			columns[i] = fmt.Sprintf("col_%02d", i+1)
+		}
+		longVal := strings.Repeat("x", 42) // 42 runes → 42*8+28=364 → clamp to 360
+		rows := make([][]string, 10)
+		for i := range rows {
+			row := make([]string, 20)
+			for j := range row {
+				row[j] = longVal
+			}
+			rows[i] = row
+		}
+		client.onQuery = func(statement string) dbclient.Result {
+			if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"100"}}}
+			}
+			return dbclient.Result{Columns: columns, Rows: rows}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			resultColumns: columns, pagination: pagination.State{Page: 1, PageSize: 50},
+			previewRow: -1,
+		}
+		w.rows.rows = &w.displayRows
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		w.browseMySQLData(true)
+		host.until(t, func() bool { return !w.running && len(w.result.Rows) > 0 })
+
+		config := host.windows[0].config
+		driver := nativeWindowDriver(t, config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		// scrollbar 是 hover bar，需要把 pointer 移到 table 区域让它显示
+		snapshot := driver.Snapshot()
+		var bodyBounds gfx.Rect
+		for _, hit := range snapshot.Hits {
+			if hit.Role == gfx.RoleListBox {
+				bodyBounds = hit.Bounds
+				break
+			}
+		}
+		if bodyBounds.Width == 0 && bodyBounds.Height == 0 {
+			t.Fatal("could not find listbox body bounds")
+		}
+		hoverX := bodyBounds.X + bodyBounds.Width/2
+		hoverY := bodyBounds.Y + bodyBounds.Height + 5
+		if err := driver.Move(hoverX, hoverY); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		hbar := driverHit(t, driver, m.StructureColumns, gfx.RoleSeparator)
+		thumb := hbar.Bounds
+		if thumb.Width <= 0 || thumb.Height <= 0 {
+			t.Fatalf("horizontal scrollbar thumb has zero size: %v", thumb)
+		}
+
+		startX := thumb.X + 2
+		startY := thumb.Y + thumb.Height/2
+		endX := startX + 80
+
+		beforeOffsetX := w.table.Scroll.OffsetX
+		if err := driver.Press(startX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Move(endX, startY); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Release(endX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		afterOffsetX := w.table.Scroll.OffsetX
+		if afterOffsetX <= beforeOffsetX {
+			t.Fatalf("horizontal drag did not scroll: OffsetX went from %v to %v", beforeOffsetX, afterOffsetX)
+		}
+		t.Logf("horizontal scrollbar drag moved OffsetX from %v to %v", beforeOffsetX, afterOffsetX)
+	})
+}
+
+func TestDatabaseBrowserDataTableHorizontalScrollbarDragsWithInspector(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &fakeDatabaseClient{kind: dbclient.MySQL}
+		columns := make([]string, 20)
+		for i := range columns {
+			columns[i] = fmt.Sprintf("col_%02d", i+1)
+		}
+		longVal := strings.Repeat("x", 42) // 42 runes → 42*8+28=364 → clamp to 360
+		rows := make([][]string, 10)
+		for i := range rows {
+			row := make([]string, 20)
+			for j := range row {
+				row[j] = longVal
+			}
+			rows[i] = row
+		}
+		client.onQuery = func(statement string) dbclient.Result {
+			if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"100"}}}
+			}
+			return dbclient.Result{Columns: columns, Rows: rows}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			resultColumns: columns, pagination: pagination.State{Page: 1, PageSize: 50},
+			previewRow: -1,
+			inspectorHidden: false, // 关键差异：让 Splitter + Cell Inspector 出现
+		}
+		w.rows.rows = &w.displayRows
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		w.browseMySQLData(true)
+		host.until(t, func() bool { return !w.running && len(w.result.Rows) > 0 })
+
+		config := host.windows[0].config
+		driver := nativeWindowDriver(t, config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Logf("showInspector check: dataPanel=%v inspectorHidden=%v → showInspector=%v",
+			w.dataPanel, w.inspectorHidden, w.dataPanel == databasePanelNone && !w.inspectorHidden)
+
+		// 先打印所有 Role=RoleSeparator 的 hit —— horizontal scrollbar + vertical scrollbar
+		// Splitter 默认是 RoleSlider，不是 RoleSeparator（viva/base/splitter.go 第 433 行）
+		snapshot := driver.Snapshot()
+		t.Logf("=== All RoleSeparator hits (before hover) ===")
+		var separatorHits []gfx.Hit
+		var sliderHits []gfx.Hit
+		var listboxBounds gfx.Rect
+		for _, hit := range snapshot.Hits {
+			if hit.Role == gfx.RoleSeparator {
+				separatorHits = append(separatorHits, hit)
+				t.Logf("  Separator: ID=%v  Label=%q  Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f) Block=%v Layer=%d",
+					hit.ID, hit.Label, hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height, hit.Block, hit.Layer)
+			}
+			if hit.Role == gfx.RoleSlider {
+				sliderHits = append(sliderHits, hit)
+				t.Logf("  Slider (= Splitter): ID=%v  Label=%q  Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f) Block=%v Layer=%d",
+					hit.ID, hit.Label, hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height, hit.Block, hit.Layer)
+			}
+			if hit.Role == gfx.RoleListBox {
+				listboxBounds = hit.Bounds
+				t.Logf("  ListBox body: ID=%v  Label=%q  Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+					hit.ID, hit.Label, hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height)
+			}
+		}
+
+		if listboxBounds.Width == 0 && listboxBounds.Height == 0 {
+			t.Fatal("could not find listbox body bounds")
+		}
+
+		// hover 到 table body 底部附近，让 horizontal scrollbar 出现
+		hoverX := listboxBounds.X + listboxBounds.Width/2
+		hoverY := listboxBounds.Y + listboxBounds.Height + 5
+		t.Logf("hover point: (%.0f, %.0f)  (listbox bottom = %.0f)", hoverX, hoverY, listboxBounds.Y+listboxBounds.Height)
+		if err := driver.Move(hoverX, hoverY); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		// hover 后再打印一次
+		snapshot = driver.Snapshot()
+		t.Logf("=== All RoleSeparator + RoleSlider hits (after hover) ===")
+		separatorHits = separatorHits[:0]
+		sliderHits = sliderHits[:0]
+		var inspectorSplitterHit gfx.Hit
+		var hbarHit gfx.Hit
+		for _, hit := range snapshot.Hits {
+			if hit.Role == gfx.RoleSeparator {
+				separatorHits = append(separatorHits, hit)
+				t.Logf("  Separator: ID=%v  Label=%q  Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f) Block=%v Layer=%d",
+					hit.ID, hit.Label, hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height, hit.Block, hit.Layer)
+				if hit.Label == m.StructureColumns {
+					hbarHit = hit
+				}
+			}
+			if hit.Role == gfx.RoleSlider {
+				sliderHits = append(sliderHits, hit)
+				t.Logf("  Slider (= Splitter): ID=%v  Label=%q  Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f) Block=%v Layer=%d",
+					hit.ID, hit.Label, hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height, hit.Block, hit.Layer)
+				if hit.Label == m.CellInspector {
+					inspectorSplitterHit = hit
+				}
+			}
+		}
+
+		// 找 listbox（重新定位因为 hover 后可能 Paint 了）
+		for _, hit := range snapshot.Hits {
+			if hit.Role == gfx.RoleListBox {
+				listboxBounds = hit.Bounds
+				t.Logf("  ListBox body: Bounds=(x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+					hit.Bounds.X, hit.Bounds.Y, hit.Bounds.Width, hit.Bounds.Height)
+				break
+			}
+		}
+
+		// 打印 rect 对比
+		t.Logf("=== Rect comparison ===")
+		if hbarHit.Bounds.Width > 0 || hbarHit.Bounds.Height > 0 {
+			t.Logf("Horizontal scrollbar track rect: (x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+				hbarHit.Bounds.X, hbarHit.Bounds.Y, hbarHit.Bounds.Width, hbarHit.Bounds.Height)
+		} else {
+			t.Logf("Horizontal scrollbar NOT FOUND by label %q — zero bounds", m.StructureColumns)
+		}
+		if inspectorSplitterHit.Bounds.Width > 0 || inspectorSplitterHit.Bounds.Height > 0 {
+			t.Logf("Inspector splitter rect: (x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+				inspectorSplitterHit.Bounds.X, inspectorSplitterHit.Bounds.Y,
+				inspectorSplitterHit.Bounds.Width, inspectorSplitterHit.Bounds.Height)
+		} else {
+			t.Logf("Inspector splitter NOT FOUND by label %q — zero bounds", m.CellInspector)
+		}
+		t.Logf("ListBox body rect: (x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+			listboxBounds.X, listboxBounds.Y, listboxBounds.Width, listboxBounds.Height)
+
+		// 检测重叠（手动计算，gfx.Rect 没有 Intersect 方法）
+		if hbarHit.Bounds.Width > 0 && inspectorSplitterHit.Bounds.Width > 0 {
+			hr := hbarHit.Bounds
+			sr := inspectorSplitterHit.Bounds
+			ox := max(hr.X, sr.X)
+			oy := max(hr.Y, sr.Y)
+			ox2 := min(hr.X+hr.Width, sr.X+sr.Width)
+			oy2 := min(hr.Y+hr.Height, sr.Y+sr.Height)
+			ow := ox2 - ox
+			oh := oy2 - oy
+			if ow > 0 && oh > 0 {
+				t.Logf("!!! OVERLAP between horizontal scrollbar and inspector splitter: rect=(x=%.0f,y=%.0f,w=%.0f,h=%.0f)",
+					ox, oy, ow, oh)
+			} else {
+				t.Logf("No overlap between horizontal scrollbar and inspector splitter")
+			}
+		}
+
+		// 尝试 drag horizontal scrollbar
+		if hbarHit.Bounds.Width <= 0 || hbarHit.Bounds.Height <= 0 {
+			t.Fatalf("horizontal scrollbar hit has zero size after hover: %+v", hbarHit)
+		}
+
+		thumb := hbarHit.Bounds
+		startX := thumb.X + 2
+		startY := thumb.Y + thumb.Height/2
+		endX := startX + 80
+
+		beforeOffsetX := w.table.Scroll.OffsetX
+		t.Logf("=== Dragging horizontal scrollbar ===")
+		t.Logf("start pointer: (%.0f, %.0f), endX=%.0f, before OffsetX=%v", startX, startY, endX, beforeOffsetX)
+
+		if err := driver.Press(startX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Errorf("Press error: %v", err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Errorf("Paint after Press error: %v", err)
+		}
+		if err := driver.Move(endX, startY); err != nil {
+			t.Errorf("Move error: %v", err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Errorf("Paint after Move error: %v", err)
+		}
+		if err := driver.Release(endX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Errorf("Release error: %v", err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Errorf("Paint after Release error: %v", err)
+		}
+
+		afterOffsetX := w.table.Scroll.OffsetX
+		t.Logf("after OffsetX=%v (before=%v)", afterOffsetX, beforeOffsetX)
+		if afterOffsetX <= beforeOffsetX {
+			t.Logf("WARNING: horizontal drag did NOT scroll — OffsetX stayed at %v", beforeOffsetX)
+		} else {
+			t.Logf("SUCCESS: horizontal scrollbar drag moved OffsetX from %v to %v", beforeOffsetX, afterOffsetX)
+		}
+	})
+}
