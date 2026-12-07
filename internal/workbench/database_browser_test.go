@@ -1541,30 +1541,29 @@ func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		// 点击 "下一页" 按钮 — event pass 中 pagination.View 内部 goTo 会把 Page 设为 2
+		beforeQueries := len(client.queries)
 		driverClick(t, driver, driverHit(t, driver, m.NextPage, gfx.RoleButton))
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
 		host.drain()
-		// 验证：goTo 在 event pass 中已经把 Page 更新为 2
 		if w.pagination.Page != 2 {
 			t.Fatalf("pagination.Page after Next click = %d, want 2", w.pagination.Page)
 		}
-		// 手动执行 browseMySQLData，使用更新后的 Page 值
-		beforeQueries := len(client.queries)
-		w.browseMySQLData(true)
+		// pagination.View 的 after-change goroutine 应该自动触发 browseMySQLData
 		host.until(t, func() bool { return !w.running && len(client.queries) >= beforeQueries+2 })
-		if len(client.queries) != beforeQueries+2 {
-			t.Fatalf("queries after manual browse = %q (%d), want %d more",
-				client.queries, len(client.queries), beforeQueries+2)
+		got := len(client.queries) - beforeQueries
+		if got < 2 {
+			t.Fatalf("pagination browse produced %d new queries, want at least 2; all queries: %q",
+				got, client.queries)
 		}
-		// 验证第二次查询使用了 Page=2 → OFFSET 50
-		if !strings.Contains(client.queries[beforeQueries], "SELECT COUNT(*)") {
-			t.Fatalf("missing second COUNT query: %q", client.queries[beforeQueries])
+		// 验证最后两个查询使用了 Page=2 → OFFSET 50
+		last := len(client.queries) - 2
+		if !strings.Contains(client.queries[last], "SELECT COUNT(*)") {
+			t.Fatalf("missing COUNT query: %q", client.queries[last])
 		}
-		if !strings.Contains(client.queries[beforeQueries+1], "LIMIT 51 OFFSET 50") {
-			t.Fatalf("missing OFFSET 50 in second data query: %q", client.queries[beforeQueries+1])
+		if !strings.Contains(client.queries[last+1], "LIMIT 51 OFFSET 50") {
+			t.Fatalf("missing OFFSET 50 in data query: %q", client.queries[last+1])
 		}
 		if w.pagination.Page != 2 {
 			t.Fatalf("final pagination.Page = %d, want 2", w.pagination.Page)
