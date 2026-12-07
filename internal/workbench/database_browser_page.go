@@ -460,8 +460,12 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 					JumperID: hitDatabaseWindowPageJump,
 				}).Shrink(0)
 				if w.pagination.Changed() {
+					// pagination.View 的 Changed() 在 event pass paint 中不返回 true,
+					// 要等下一帧 repaint; 但 AfterPaint 只在 event pass 或 pointer pass
+					// 中接收回调, repaint 里 c.After 会被丢弃。直接开 goroutine 触发
+					// 异步查询, browseMySQLData 入口本身仅做轻量状态设置。
 					page := w.pagination.Page
-					c.After(func() { w.pagination.Page = page; w.browseMySQLData(true) })
+					go func() { w.pagination.Page = page; w.browseMySQLData(true) }()
 				}
 			}
 		})

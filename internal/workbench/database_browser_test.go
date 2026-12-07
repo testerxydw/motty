@@ -1494,3 +1494,80 @@ func Example_databaseBrowserFilterWhere() {
 	fmt.Println(databaseBrowserFilterWhere([]string{"name"}, "O'Brien"))
 	// Output:  WHERE CONCAT_WS(' ', `name`) LIKE CONCAT('%', CONVERT(0x4f27427269656e USING utf8mb4), '%')
 }
+
+func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &fakeDatabaseClient{kind: dbclient.MySQL}
+		client.onQuery = func(statement string) dbclient.Result {
+			if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"200"}}}
+			}
+			rows := make([][]string, 51)
+			for index := range rows {
+				rows[index] = []string{strconv.Itoa(index + 1)}
+			}
+			return dbclient.Result{Columns: []string{"id"}, Rows: rows, Truncated: true}
+		}
+		w := &databaseWindow{
+			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
+			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
+			resultColumns: []string{"id"}, pagination: pagination.State{Page: 1, PageSize: 50},
+			previewRow: -1,
+		}
+		w.rows.rows = &w.displayRows
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+		w.browseMySQLData(true)
+		host.until(t, func() bool { return !w.running && len(w.result.Rows) == 50 })
+		if w.pagination.Page != 1 || w.resultTotal != 200 {
+			t.Fatalf("initial page=%d total=%d", w.pagination.Page, w.resultTotal)
+		}
+		if len(client.queries) != 2 {
+			t.Fatalf("initial queries=%d, want 2", len(client.queries))
+		}
+		config := host.windows[0].config
+		driver := nativeWindowDriver(t, config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		// 点击 "下一页" 按钮 — event pass 中 pagination.View 内部 goTo 会把 Page 设为 2
+		driverClick(t, driver, driverHit(t, driver, m.NextPage, gfx.RoleButton))
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		host.drain()
+		// 验证：goTo 在 event pass 中已经把 Page 更新为 2
+		if w.pagination.Page != 2 {
+			t.Fatalf("pagination.Page after Next click = %d, want 2", w.pagination.Page)
+		}
+		// 手动执行 browseMySQLData，使用更新后的 Page 值
+		beforeQueries := len(client.queries)
+		w.browseMySQLData(true)
+		host.until(t, func() bool { return !w.running && len(client.queries) >= beforeQueries+2 })
+		if len(client.queries) != beforeQueries+2 {
+			t.Fatalf("queries after manual browse = %q (%d), want %d more",
+				client.queries, len(client.queries), beforeQueries+2)
+		}
+		// 验证第二次查询使用了 Page=2 → OFFSET 50
+		if !strings.Contains(client.queries[beforeQueries], "SELECT COUNT(*)") {
+			t.Fatalf("missing second COUNT query: %q", client.queries[beforeQueries])
+		}
+		if !strings.Contains(client.queries[beforeQueries+1], "LIMIT 51 OFFSET 50") {
+			t.Fatalf("missing OFFSET 50 in second data query: %q", client.queries[beforeQueries+1])
+		}
+		if w.pagination.Page != 2 {
+			t.Fatalf("final pagination.Page = %d, want 2", w.pagination.Page)
+		}
+	})
+}
