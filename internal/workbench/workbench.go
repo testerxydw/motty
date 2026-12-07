@@ -115,6 +115,7 @@ var (
 	hitConnLog                 = tree.ID(connHits, "conn-log")
 	hitConnProgress            = tree.ID(connHits, "conn-progress")
 	hitConnClose               = tree.ID(connHits, "conn-close")
+	hitConnMirror              = tree.ID(connHits, "conn-mirror")
 	hitConnRetry               = tree.ID(connHits, "conn-retry")
 	hitConnForget              = tree.ID(connHits, "conn-forget")
 	hitConnCancelReconnect     = tree.ID(connHits, "conn-cancel-reconnect")
@@ -413,10 +414,16 @@ var (
 
 const ()
 
-// TitlebarHeight is the height of the window bar the workbench paints under the
-// traffic lights. The window gives it to the platform as the custom titlebar
-// strip, so the lights are centered in it and dragging it moves the window.
+// TitlebarHeight is the height of the main window's bar: the strip the
+// workbench paints under the traffic lights, with room for its tabs. The window
+// gives it to the platform as the custom titlebar strip, so the lights are
+// centered in it and dragging it moves the window.
 const TitlebarHeight = float32(36)
+
+// standaloneTitlebarHeight is the strip of a detached content window (a file
+// transfer, editor, tools or note window). It follows the platform's own title
+// strip instead of the main window's taller tab bar.
+const standaloneTitlebarHeight = float32(28)
 
 const (
 	windowBarHeight = TitlebarHeight
@@ -580,7 +587,9 @@ type State struct {
 	// terminals and leaves out every page, panel and tool of host management
 	// (see terminal_only.go). It covers the other preferences without changing
 	// them, so turning it off brings the window back as it was.
-	terminalOnly bool
+	terminalOnly     bool
+	appNavigation    appNavigationState
+	rdpFloatingHosts bool
 	// elevated is set for the window of an elevated copy of the program, and
 	// elevatedShell is the shell its first terminal still has to start (elevated.go).
 	elevated           bool
@@ -672,8 +681,9 @@ type State struct {
 	hostActionIDs      []uint32
 	hostGroups         []hostGroup
 	hostSide           hostCatalogSide
-	systemUserHint     systemUserHintCache
+	hostLoginHint      hostDefaultUserHintCache
 	hostsPanel         hostsPanel
+	adbMirroring       map[string]bool
 	// panelDocks is the edge each side panel is docked to (dock_plan.go), and
 	// dockDragPanel is 1 plus the panel whose divider the pointer holds.
 	panelDocks    [sidePanelCount]panelDock
@@ -718,6 +728,8 @@ type State struct {
 	hostView        hostViewMode
 	hostOrder       hostOrderMode
 	hostOrderMenu   bool
+	hostFields      hostListFields
+	hostFieldsMenu  bool
 	hostOrderButton gfx.Rect
 	hostSort        hostSortState
 	bg              backgroundState
@@ -915,6 +927,8 @@ type State struct {
 	connectionReconnect   reconnectPolicy
 	defaultSSHPort        int
 	sshPortEdit           numberStepperEdit
+	defaultSSHUsername    string
+	sshUsernameField      ui.Field
 	closeOnEnd            closeOnEndPolicy
 	restoreConnect        restoreConnectPolicy
 	// What a launch opens once, from the first Wake (see openStartupSessions):
@@ -1009,6 +1023,7 @@ type State struct {
 	sftpFilesSettings       sftpFilesSettingsCache
 	sftpDownloadDirectory   string
 	sftpDownloadByHostDate  bool
+	terminalReceiveQuiet    bool           // terminal receives skip the offer dialog; needs a default download folder
 	defaultEditor           ExternalEditor // hands remote folders to this computer's editor
 	customEditorPath        string
 	monitorRect             gfx.Rect
@@ -1301,6 +1316,8 @@ type State struct {
 	sudoSFTP                    sudoSFTPDialog
 	passwordInputs              []dialogField
 	passwordQuestions           []sshconn.Question
+	passwordBaseIndex           int // base password field for this round; -1 when none
+	passwordVerificationOnly    bool
 	passwordContextScratch      []string
 	passwordError               string
 	passwordDescription         string
@@ -1832,7 +1849,7 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		if hit == hitDialogLoginPrompt && state.editor.loginPromptShown() {
 			return &state.editor.loginPrompt
 		}
-		if hit == hitDialogOTP && state.editor.protocol == protocolSSH {
+		if hit == hitDialogOTP && state.editor.protocol.supportsPasswordTOTP() {
 			return &state.editor.otp
 		}
 		if state.editor.protocol == protocolWSL {
@@ -2344,7 +2361,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clickCopyCredentialConfirmDialog(id)
 		return
 	}
-	if state.clickHostOrder(id) || state.clickHostsPanel(id) || state.clickToolbarDockMenu(id) || state.clickWorkspaceTemplateManagement(id) ||
+	if state.clickHostOrder(id) || state.clickHostFields(id) || state.clickHostsPanel(id) || state.clickToolbarDockMenu(id) || state.clickWorkspaceTemplateManagement(id) ||
 		state.clickHostGroupActions(id) || state.clickTabMenu(id) {
 		return
 	}
@@ -2477,6 +2494,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case state.devClick(id):
 		// The development-only component gallery handled it; a release build has
 		// no such page, so this is never its click.
+	case id == hitAppNavigation:
+		state.toggleAppNavigation()
 	case id == hitSettings || id == hitWindowSettings:
 		state.openSettings()
 	case id == hitShortcutClearAll:
@@ -2595,6 +2614,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clickForwards(id)
 	case tree.Within(id.Scope(), keysHits):
 		state.clickKeys(id)
+	case id == hitADBMirror:
+		state.clickADBMirror()
 	case tree.Within(id.Scope(), sftpHits):
 		// While a file-manager tab is in front it is the only sftp view painted,
 		// so its overlays' window-named rows go to its window; otherwise the
@@ -3018,6 +3039,9 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		}
 		chosen := host
 		chosen.linkPassword = parsed.password
+		if parsed.interactiveOnly {
+			chosen.InteractiveOnly = true
+		}
 		state.selectedHostID = chosen.ID
 		state.openParsedHost(chosen, parsed.files)
 		return true
@@ -3053,6 +3077,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 	adhoc := Host{
 		Label: parsed.host, Address: parsed.host, User: parsed.user, Port: parsed.port,
 		Protocol: parsed.protocol, ViaSSH: parsed.viaSSH, linkPassword: parsed.password,
+		InteractiveOnly: parsed.interactiveOnly,
 	}
 	adhoc.finish()
 	adhoc.Label = adhoc.target
@@ -3388,6 +3413,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 }
 
 func (state *State) pointer(event gfx.PointerEvent) gfx.EventResult {
+	if result, handled := state.dashboardSimpleColumnPointer(event); handled {
+		return result
+	}
 	if state.modal == modalNone && state.activeSection == sectionSnippets && event.Kind == gfx.PointerDown {
 		state.snippets.inline.abandonOther(event.Target)
 	}

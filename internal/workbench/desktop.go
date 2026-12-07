@@ -2062,8 +2062,8 @@ func (state *State) desktopStripLeft(view *desktopView, session *Session) string
 // in as, or for a VNC host that signs in to nothing, the protocol.
 func (state *State) hostSubtitle(host Host) string {
 	switch {
-	// TODO(upstream): protocolADB constant + ProtocolADB i18n live in feat/adb-scrcpy-2255,
-	// not yet in upstream/main. Restore the case when the feature lands.
+	case host.Protocol == protocolADB:
+		return state.messages.Tools.ProtocolADB
 	case host.Protocol == protocolRDP:
 		if host.User == "" {
 			return state.messages.Desktop.ProtocolRDP

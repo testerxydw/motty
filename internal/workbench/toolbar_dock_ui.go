@@ -59,9 +59,6 @@ type toolbarDockUI struct {
 	// array escapes to the heap on every call, and the docks ask once per strip
 	// in every paint.
 	terminalBuffer [maxBarTools]barTool
-	// countBuffer is the same array for the count the window bar only measures;
-	// it is not the top buffer, whose tools the bar then paints.
-	countBuffer       [maxBarTools]barTool
 	bottomLeftWidth   float32
 	bottomRightWidth  float32
 	bottomLeft        ui.Box
@@ -442,6 +439,8 @@ func (state *State) terminalToolbarOffers(session *Session, id gfx.ID) bool {
 	switch id {
 	case hitSFTPDetach:
 		return session.hasServer()
+	case hitADBMirror:
+		return session.host.Protocol == protocolADB
 	case hitSFTPOpen, hitConnExport, hitTerminalRecordingExport, hitTerminalRecord,
 		hitTerminalSaveOutput, hitTerminalEncoding, hitContainerToolsOpen, hitProcessToolsOpen, hitPaneSplitVertical, hitPaneSplitHorizontal,
 		hitTerminalSnippets:
