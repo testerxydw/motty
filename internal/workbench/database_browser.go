@@ -143,7 +143,16 @@ func (w *databaseWindow) refreshBrowserSchema() {
 }
 
 func (w *databaseWindow) loadBrowserSchema(database string) {
-	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL {
+	if w.closed || w.client == nil {
+		return
+	}
+	// 连接成功回调只调这个 loader；Redis 没有 MySQL 的表结构，这里直接拉起键空间，
+	// 否则首屏要等用户切库或点刷新才有数据。
+	if w.profile.Kind == dbclient.Redis {
+		w.loadRedisKeyspace("0", true)
+		return
+	}
+	if w.profile.Kind != dbclient.MySQL {
 		return
 	}
 	if w.schemaLoading {

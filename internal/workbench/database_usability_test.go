@@ -224,3 +224,25 @@ func TestDatabaseQueryResultCellClickShowsInspector(t *testing.T) {
 		}
 	})
 }
+
+// TestDatabaseRedisConnectLoadsKeyspace covers the reported gap: the connect
+// success callback runs only rebuildBrowserSchemaRows + loadBrowserSchema, which
+// both no-op for Redis, so the key space stayed empty until the user switched a
+// database or pressed refresh. The callback must load the key space directly.
+func TestDatabaseRedisConnectLoadsKeyspace(t *testing.T) {
+	client := &fakeDatabaseClient{kind: dbclient.Redis, result: dbclient.Result{
+		Columns: []string{"Cursor", "Key"}, Cursor: "0", Rows: [][]string{{"0", "first"}},
+	}}
+	w, _ := sessionFixture(t, dbclient.Redis, client)
+	w.resetRedisBrowser()
+	if w.schemaMode {
+		t.Fatal("fixture should start without a loaded schema mode")
+	}
+	// loadBrowserSchema is the only schema loader the connect callback calls; it
+	// must load Redis keys instead of returning early for the non-MySQL kind.
+	w.browserTab = databaseBrowserData
+	w.loadBrowserSchema("")
+	if !w.running && len(w.redisBrowser.keys) == 0 && w.redisBrowser.error == "" {
+		t.Fatal("loadBrowserSchema did not start a Redis key space scan")
+	}
+}
