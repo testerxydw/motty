@@ -103,6 +103,47 @@ func (state *State) snapshotDatabase(saved *savedState) {
 	saved.DatabaseFavorites = append([]savedDatabaseFavorite(nil), state.database.favorites...)
 	saved.DatabaseFolders = append([]savedDatabaseQueryFolder(nil), state.database.folders...)
 	saved.DatabaseColumnViews = cloneSavedDatabaseColumnViews(state.database.columnViews)
+	state.snapshotDatabaseTabs(saved)
+}
+
+// maxRestoredDatabaseTabs 限制一次恢复最多重开的标签数，避免状态文件要求无上限的窗口。
+const maxRestoredDatabaseTabs = 32
+
+// snapshotDatabaseTabs 记录打开中的数据库标签（按标签栏顺序）与前台标签，
+// 只存配置 ID：恢复时按配置重开标签，连接由用户重新发起。
+func (state *State) snapshotDatabaseTabs(saved *savedState) {
+	for _, window := range state.database.windows {
+		if window == nil || !window.embedded || window.closed {
+			continue
+		}
+		saved.DatabaseOpenTabs = append(saved.DatabaseOpenTabs, window.profile.ID)
+		if state.activeSection == sectionDatabaseView && window.id == state.database.activeTab {
+			saved.DatabaseActiveTab = window.profile.ID
+		}
+	}
+}
+
+// restoreDatabaseTabs 按上次打开的标签重开数据库标签：标签回到前台时恢复其视图，
+// 但不主动拨号，页头显示未连接与「重新连接」，与终端标签的恢复语义一致。
+func (state *State) restoreDatabaseTabs(saved savedState) {
+	restored := 0
+	for _, id := range saved.DatabaseOpenTabs {
+		if restored == maxRestoredDatabaseTabs {
+			break
+		}
+		profile, ok := state.databaseProfileByID(id)
+		if !ok || state.databaseOpenTabCountForProfile(id) > 0 {
+			continue
+		}
+		window := state.newDatabaseWindow(profile)
+		state.database.windows = append(state.database.windows, window)
+		restored++
+		if id == saved.DatabaseActiveTab {
+			state.database.activeTab = window.id
+			state.setActiveSection(sectionDatabaseView)
+		}
+	}
+	state.hostsPanel.stale = true
 }
 
 func (state *State) savedDatabaseProfiles() []savedDatabaseProfile {

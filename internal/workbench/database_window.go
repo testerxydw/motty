@@ -512,6 +512,13 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 			return
 		}
 	}
+	state.openDatabaseTab(state.newDatabaseWindow(profile))
+}
+
+// newDatabaseWindow builds one embedded tab for a profile without opening or
+// dialing it: the caller decides whether the tab connects now, so a restored
+// tab can come back disconnected until the user reconnects it.
+func (state *State) newDatabaseWindow(profile databaseProfile) *databaseWindow {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{
 		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", embedded: true,
@@ -542,7 +549,7 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 	w.rows.rows = &w.displayRows
 	w.bindSessionSources()
 	w.syncDatabaseLibraryChoices()
-	state.openDatabaseTab(w)
+	return w
 }
 
 func (w *databaseWindow) pageRoot() string {

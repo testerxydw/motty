@@ -320,6 +320,12 @@ type savedState struct {
 	DatabaseFavorites   []savedDatabaseFavorite     `json:"database_favorites,omitempty"`
 	DatabaseFolders     []savedDatabaseQueryFolder  `json:"database_query_folders,omitempty"`
 	DatabaseColumnViews []savedDatabaseColumnView   `json:"database_column_views,omitempty"`
+	// DatabaseOpenTabs are the database tabs that were open, in tab order, and
+	// DatabaseActiveTab is the profile of the one in front. Both are this
+	// window's view state: a restored tab comes back disconnected, like a
+	// restored terminal, and connects only when the user asks it to.
+	DatabaseOpenTabs  []string `json:"database_open_tabs,omitempty"`
+	DatabaseActiveTab string   `json:"database_active_tab,omitempty"`
 }
 
 type savedOutboundProxy struct {
@@ -1174,6 +1180,7 @@ func (state *State) restore(saved savedState) {
 	state.restoreWorkspaceLayouts(saved.WorkspaceLayouts)
 	state.rebuildTabOptions()
 	state.restoreWorkspace(saved.Workspace)
+	state.restoreDatabaseTabs(saved)
 	state.restoreNoteSidebars(saved.NoteSidebars, saved.NoteView.Panel)
 	migratedPanels := state.migratePanelDocks(saved)
 	if state.mergedHosts || staleDefaults || migratedPanels || saved.Theme == "terminal" {

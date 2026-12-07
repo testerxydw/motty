@@ -112,6 +112,8 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		"hidden_nav": true, "nav_order": true, "sync_excluded": true,
 		// SQL text, favorites and table projections belong to this computer, not the shared profiles.
 		"database_history": true, "database_favorites": true, "database_query_folders": true, "database_column_views": true,
+		// 打开的数据库标签和前台标签是这台电脑的窗口视图，和终端标签的 sessions 一样属于本机。
+		"database_open_tabs": true, "database_active_tab": true,
 		// 隐藏应用导航、RDP 浮动主机面板与主机字段的显示是这台电脑的窗口布局，与终端标签同属本机。
 		"hide_app_navigation": true, "rdp_floating_hosts": true, "hidden_host_fields": true,
 		// The multi-line paste confirmation belongs to this computer. Its

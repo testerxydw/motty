@@ -132,3 +132,67 @@ func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
 		t.Fatalf("restored section = %d, want databases", restarted.activeSection)
 	}
 }
+
+// 重开应用时数据库标签按上次的顺序回来，前台标签仍是前台，但都不主动拨号。
+func TestDatabaseTabsComeBackDisconnectedAfterRestart(t *testing.T) {
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
+	state := newTestState(t, options)
+	state.database.profiles = []databaseProfile{
+		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer"},
+		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: "cache.example.com:6379", Database: "2"},
+	}
+	first := state.newDatabaseWindow(state.database.profiles[0])
+	second := state.newDatabaseWindow(state.database.profiles[1])
+	state.database.windows = []*databaseWindow{first, second}
+	state.database.activeTab = second.id
+	state.setActiveSection(sectionDatabaseView)
+	snapshot := state.snapshot()
+	if !reflect.DeepEqual(snapshot.DatabaseOpenTabs, []string{"database_mysql", "database_redis"}) {
+		t.Fatalf("snapshot open tabs = %v", snapshot.DatabaseOpenTabs)
+	}
+	if snapshot.DatabaseActiveTab != "database_redis" {
+		t.Fatalf("snapshot active tab = %q, want database_redis", snapshot.DatabaseActiveTab)
+	}
+	if err := state.saveWithResult(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newTestState(t, options)
+	if got := restarted.databaseTabCount(); got != 2 {
+		t.Fatalf("restored %d database tabs, want 2", got)
+	}
+	if restarted.database.windows[0].profile.ID != "database_mysql" || restarted.database.windows[1].profile.ID != "database_redis" {
+		t.Fatalf("restored tab order = %q, %q", restarted.database.windows[0].profile.ID, restarted.database.windows[1].profile.ID)
+	}
+	if restarted.database.activeTab != restarted.database.windows[1].id || restarted.activeSection != sectionDatabaseView {
+		t.Fatalf("restored active tab %d in section %d, want %d in databases", restarted.database.activeTab, restarted.activeSection, restarted.database.windows[1].id)
+	}
+	for _, window := range restarted.database.windows {
+		if window.connecting || window.clientStarting || window.client != nil || window.connectError != "" {
+			t.Fatalf("restored tab %q dialed on restore", window.profile.ID)
+		}
+	}
+}
+
+// 恢复时只认仍然存在的配置，重复或失效的 ID 不会多开标签，也不会把界面切到数据库页。
+func TestRestoredDatabaseTabsSkipUnknownProfilesAndDuplicates(t *testing.T) {
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
+	state := newTestState(t, options)
+	state.database.profiles = []databaseProfile{
+		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer"},
+	}
+	state.restoreDatabaseTabs(savedState{
+		DatabaseOpenTabs:  []string{"database_missing", "database_mysql", "database_mysql"},
+		DatabaseActiveTab: "database_missing",
+	})
+	if got := state.databaseTabCount(); got != 1 {
+		t.Fatalf("restored %d database tabs, want 1", got)
+	}
+	if state.activeSection == sectionDatabaseView {
+		t.Fatal("an unknown active tab switched the window to the database view")
+	}
+	if state.database.activeTab != 0 {
+		t.Fatalf("active tab = %d, want none", state.database.activeTab)
+	}
+}
