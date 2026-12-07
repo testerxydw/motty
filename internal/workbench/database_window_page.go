@@ -224,6 +224,7 @@ func (w *databaseWindow) declareResult(c ui.C) {
 			ui.Table(c, &w.table, ui.TableSpec{
 				Rows: hitDatabaseWindowRows, Columns: w.columns,
 				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
+				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
 			}).Grow(1).Shrink(1)
 		})

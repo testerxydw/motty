@@ -658,6 +658,7 @@ func (w *databaseWindow) declareRedisEditor(c ui.C) {
 				ui.Table(c, &editor.table, ui.TableSpec{
 					Rows: hitDatabaseWindowRedisRows, Columns: columns, Source: &editor.source,
 					Scrollbar: hitDatabaseWindowRedisScrollbar, ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
+					HorizontalScrollbar: hitDatabaseWindowRedisHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				}).Grow(1).Shrink(1)
 				if editor.table.Changed() {
 					w.selectRedisEditorRow()

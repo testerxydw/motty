@@ -797,6 +797,7 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 			Rows: hitDatabaseWindowRedisKeys, Columns: redisKeyColumns(m),
 			Source: &browser.source, Scrollbar: hitDatabaseWindowRedisKeyScrollbar,
 			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+			HorizontalScrollbar: hitDatabaseWindowRedisKeyHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 			Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
 		}).Grow(1).Shrink(1)
 		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
@@ -889,6 +890,7 @@ func (w *databaseWindow) declareRedisDetail(c ui.C) {
 		ui.Table(c, &browser.detail, ui.TableSpec{
 			Rows: hitDatabaseWindowRedisDetail, Columns: browser.detailColumns, Source: &browser.detailSource,
 			Scrollbar: hitDatabaseWindowRedisDetailScrollbar, ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
+			HorizontalScrollbar: hitDatabaseWindowRedisDetailHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 		}).Grow(1).Shrink(1)
 	})
 }

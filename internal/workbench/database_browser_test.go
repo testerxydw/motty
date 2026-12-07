@@ -1710,7 +1710,7 @@ func TestDatabaseBrowserDataTableHorizontalScrollbarDragsWithInspector(t *testin
 			owner: state, profile: databaseProfile{ID: "browser", Kind: dbclient.MySQL}, client: client,
 			ctx: ctx, cancel: cancel, browseDatabase: "app", browseTable: "users",
 			resultColumns: columns, pagination: pagination.State{Page: 1, PageSize: 50},
-			previewRow: -1,
+			previewRow:      -1,
 			inspectorHidden: false, // 关键差异：让 Splitter + Cell Inspector 出现
 		}
 		w.rows.rows = &w.displayRows
@@ -1888,5 +1888,113 @@ func TestDatabaseBrowserDataTableHorizontalScrollbarDragsWithInspector(t *testin
 		} else {
 			t.Logf("SUCCESS: horizontal scrollbar drag moved OffsetX from %v to %v", beforeOffsetX, afterOffsetX)
 		}
+	})
+}
+
+func TestDatabaseWindowResultTableHorizontalScrollbarDrags(t *testing.T) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
+		state := newTestState(t, testOptions(t))
+		m := state.messages.Database
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		columns := make([]string, 20)
+		for i := range columns {
+			columns[i] = fmt.Sprintf("col_%02d", i+1)
+		}
+		longVal := strings.Repeat("x", 42)
+		rows := make([][]string, 10)
+		for i := range rows {
+			row := make([]string, 20)
+			for j := range row {
+				row[j] = longVal
+			}
+			rows[i] = row
+		}
+
+		w := &databaseWindow{
+			owner:           state,
+			profile:         databaseProfile{ID: "result", Kind: dbclient.MySQL},
+			ctx:             ctx,
+			cancel:          cancel,
+			result:          dbclient.Result{Columns: columns, Rows: rows},
+			resultColumns:   columns,
+			inspectorHidden: true,
+		}
+		w.rows.rows = &w.displayRows
+		w.rebuildResultColumns()
+
+		window, err := application.OpenContentWindow(w.config(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.window = window
+		state.database.windows = append(state.database.windows, w)
+		defer w.close()
+
+		config := host.windows[0].config
+		driver := nativeWindowDriver(t, config)
+		if err := driver.Resize(databaseWindowMinWidth, databaseWindowMinHeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		snapshot := driver.Snapshot()
+		var bodyBounds gfx.Rect
+		for _, hit := range snapshot.Hits {
+			if hit.Role == gfx.RoleListBox {
+				bodyBounds = hit.Bounds
+				break
+			}
+		}
+		if bodyBounds.Width == 0 && bodyBounds.Height == 0 {
+			t.Fatal("could not find listbox body bounds")
+		}
+		hoverX := bodyBounds.X + bodyBounds.Width/2
+		hoverY := bodyBounds.Y + bodyBounds.Height + 5
+		if err := driver.Move(hoverX, hoverY); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		hbar := driverHit(t, driver, m.StructureColumns, gfx.RoleSeparator)
+		thumb := hbar.Bounds
+		if thumb.Width <= 0 || thumb.Height <= 0 {
+			t.Fatalf("horizontal scrollbar thumb has zero size: %v", thumb)
+		}
+
+		startX := thumb.X + 2
+		startY := thumb.Y + thumb.Height/2
+		endX := startX + 80
+
+		beforeOffsetX := w.table.Scroll.OffsetX
+		if err := driver.Press(startX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Move(endX, startY); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Release(endX, startY, gfx.PointerButtonPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+
+		afterOffsetX := w.table.Scroll.OffsetX
+		if afterOffsetX <= beforeOffsetX {
+			t.Fatalf("horizontal drag did not scroll: OffsetX went from %v to %v", beforeOffsetX, afterOffsetX)
+		}
+		t.Logf("horizontal scrollbar drag moved OffsetX from %v to %v", beforeOffsetX, afterOffsetX)
 	})
 }
