@@ -1743,6 +1743,14 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 					w.previewRow, w.previewColumn = row, max(column-1, 0)
 					w.previewFormatted = false
 					w.inspectorHidden = false
+					// 筛选/排序/列面板和检查器共用表格下面这块地方：面板开着时点
+					// 数据单元格，预览已经指向新值却显示不出来。点数据单元格就是
+					// 要看这个值，所以把底部让给检查器；面板只是收起，已应用的
+					// 筛选仍在 chips 上，再点工具栏按钮就能展开继续调。行号列
+					// （勾选框那一列）不算数据，勾选时不动面板。
+					if column >= 1 {
+						w.dataPanel = databasePanelNone
+					}
 					w.invalidate()
 					break
 				}

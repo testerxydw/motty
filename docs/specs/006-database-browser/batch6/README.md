@@ -37,6 +37,7 @@
 - 单元格预览框**已存在**（`previewRow/previewColumn` + `declareBrowserCellInspector`）；筛选失效疑似因 `rebuildResultColumns()`（database_window.go:1053-1055）把 `previewRow` 重置为 `-1`。
 - 复制单元格**已存在**（`copyPreviewCell`，database_browser_page.go:877-884）但只在检查器工具栏；右键菜单（:399-422）需新增 CopyCell 项。
 - 编辑当前为**整行**（`openResultEditor`，database_edit.go:232-269）；需新增单元格级模式，与整行编辑并存。
+- 追加修复（用户反馈「筛选之后的结果也可以点击单元格预览」）：筛选面板与检查器共用表格下方那块地方，面板开着时点数据单元格，预览状态已更新却看不见。`pointer()` 命中数据列时收起面板（行号/勾选列不动），底部让给检查器；已应用的筛选仍在 chips 上，工具栏按钮可再展开。回归测试 `database_filter_preview_test.go`（无修复必失败）。
 
 ### 第 4 点 — 保存未入库：已定位根因（两类故障）
 把"保存未入库"拆成两类本质不同的故障，修复方向不同：
