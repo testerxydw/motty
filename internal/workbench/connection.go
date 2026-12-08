@@ -1001,6 +1001,7 @@ func (state *State) finishStartingConnection(session *Session, automatic bool) {
 	session.version = 0
 	session.phase = sshconn.PhaseConnecting
 	session.answered, session.prompt, session.otpSent, session.round, session.passwordSaveChoice = 0, 0, nil, 0, false
+	session.exchange, session.seenExchange, session.factorAccepted = 0, 0, false
 	session.busy = true
 	session.tone = toneBusy
 	session.stage, session.since, session.finished = stageConnect, state.now(), 0
@@ -1186,9 +1187,7 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 	previousPhase := session.phase
 	session.version = status.Version
 	session.phase = status.Phase
-	session.attempt = status.Attempt
-	session.round = status.Round
-	session.prompt = status.Prompt
+	state.adoptAuthPrompt(session, status)
 	session.securityKey = status.SecurityKey
 	session.busy = false
 	session.hostKey = status.HostKey
@@ -1601,6 +1600,21 @@ func bannerLines(banner string) []string {
 		lines = append(lines, strings.TrimRight(line, "\r\t "))
 	}
 	return lines
+}
+
+// adoptAuthPrompt copies the authentication prompt identity. A new endpoint
+// starts that tracking over, so a jump host's accepted password is not treated
+// as the target's. Prompt is the published question; exchange is the
+// authentication exchange that question belongs to.
+func (state *State) adoptAuthPrompt(session *Session, status sshconn.Status) {
+	if status.Endpoint.Host != "" && (status.Endpoint != session.endpoint || status.EndpointRole != session.role) {
+		session.factorAccepted = false
+		session.seenExchange = 0
+	}
+	session.attempt = status.Attempt
+	session.round = status.Round
+	session.exchange = status.Exchange
+	session.prompt = status.Prompt
 }
 
 // promptKey identifies the question a session is waiting on, so an answered one
