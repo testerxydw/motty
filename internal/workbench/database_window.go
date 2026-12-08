@@ -530,8 +530,8 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 }
 
 // newDatabaseWindow builds one embedded tab for a profile without opening or
-// dialing it: the caller decides whether the tab connects now, so a restored
-// tab can come back disconnected until the user reconnects it.
+// dialing it: the caller decides whether the tab connects now — openDatabaseTab
+// dials right away, and so does restoreDatabaseTabs since 0.4.68.
 func (state *State) newDatabaseWindow(profile databaseProfile) *databaseWindow {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{

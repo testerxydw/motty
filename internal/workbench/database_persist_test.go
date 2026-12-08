@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"net"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -133,14 +134,31 @@ func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
 	}
 }
 
-// 重开应用时数据库标签按上次的顺序回来，前台标签仍是前台，但都不主动拨号。
-func TestDatabaseTabsComeBackDisconnectedAfterRestart(t *testing.T) {
+// 重开应用时数据库标签按上次的顺序回来，前台标签仍是前台，且恢复后立即自动
+// 拨号：无需点一次「重新连接」就能看到数据。拨号断言依赖一个只接受连接、
+// 从不响应的本地监听器，让两条连接都停在握手期，connecting 保持为真。
+func TestDatabaseTabsReconnectAfterRestart(t *testing.T) {
 	options := freshOptions(t)
 	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
 	state := newTestState(t, options)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn // 保持打开且不回应，连接停留在拨号中
+		}
+	}()
+	address := listener.Addr().String()
 	state.database.profiles = []databaseProfile{
-		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer"},
-		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: "cache.example.com:6379", Database: "2"},
+		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: address, Database: "app", Username: "writer"},
+		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: address, Database: "2"},
 	}
 	first := state.newDatabaseWindow(state.database.profiles[0])
 	second := state.newDatabaseWindow(state.database.profiles[1])
@@ -168,8 +186,8 @@ func TestDatabaseTabsComeBackDisconnectedAfterRestart(t *testing.T) {
 		t.Fatalf("restored active tab %d in section %d, want %d in databases", restarted.database.activeTab, restarted.activeSection, restarted.database.windows[1].id)
 	}
 	for _, window := range restarted.database.windows {
-		if window.connecting || window.clientStarting || window.client != nil || window.connectError != "" {
-			t.Fatalf("restored tab %q dialed on restore", window.profile.ID)
+		if !window.connecting {
+			t.Fatalf("restored tab %q did not dial on restore", window.profile.ID)
 		}
 	}
 }
@@ -180,7 +198,7 @@ func TestRestoredDatabaseTabsSkipUnknownProfilesAndDuplicates(t *testing.T) {
 	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
 	state := newTestState(t, options)
 	state.database.profiles = []databaseProfile{
-		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer"},
+		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "127.0.0.1:1", Database: "app", Username: "writer"},
 	}
 	state.restoreDatabaseTabs(savedState{
 		DatabaseOpenTabs:  []string{"database_missing", "database_mysql", "database_mysql"},

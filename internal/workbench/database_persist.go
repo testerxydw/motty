@@ -110,7 +110,7 @@ func (state *State) snapshotDatabase(saved *savedState) {
 const maxRestoredDatabaseTabs = 32
 
 // snapshotDatabaseTabs 记录打开中的数据库标签（按标签栏顺序）与前台标签，
-// 只存配置 ID：恢复时按配置重开标签，连接由用户重新发起。
+// 只存配置 ID：恢复时按配置重开标签并立即拨号，与手动打开标签的语义一致。
 func (state *State) snapshotDatabaseTabs(saved *savedState) {
 	for _, window := range state.database.windows {
 		if window == nil || !window.embedded || window.closed {
@@ -123,8 +123,9 @@ func (state *State) snapshotDatabaseTabs(saved *savedState) {
 	}
 }
 
-// restoreDatabaseTabs 按上次打开的标签重开数据库标签：标签回到前台时恢复其视图，
-// 但不主动拨号，页头显示未连接与「重新连接」，与终端标签的恢复语义一致。
+// restoreDatabaseTabs 按上次打开的标签重开数据库标签，并立即自动拨号：
+// 恢复后无需点一次「重新连接」就能看到数据；拨号失败走常规的
+// 连接错误展示，用户仍可手动重连。
 func (state *State) restoreDatabaseTabs(saved savedState) {
 	restored := 0
 	for _, id := range saved.DatabaseOpenTabs {
@@ -138,6 +139,7 @@ func (state *State) restoreDatabaseTabs(saved savedState) {
 		window := state.newDatabaseWindow(profile)
 		state.database.windows = append(state.database.windows, window)
 		restored++
+		window.connect()
 		if id == saved.DatabaseActiveTab {
 			state.database.activeTab = window.id
 			state.setActiveSection(sectionDatabaseView)
