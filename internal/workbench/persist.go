@@ -1013,6 +1013,12 @@ func (state *State) saveWithResultModeRecovery(flushSync, refreshConflict, notif
 	if state.appAccessBlocked() {
 		return errAppLocked
 	}
+	// A closed window has written its last state. Teardown releases its
+	// database tabs and moves the tab bar, and those moves must not save a
+	// state that has lost the tabs the next start should reopen.
+	if state.closed {
+		return nil
+	}
 	defer func() {
 		message := state.noteSaveFailure()
 		// Pending note text is not by itself a failure: a draft inside an IME

@@ -211,7 +211,9 @@ func (state *State) databaseTabTitle(window *databaseWindow) string {
 }
 
 func (state *State) afterDatabaseTabClosed(window *databaseWindow, index int, wasActive bool) {
-	if !wasActive {
+	if !wasActive || state.closed {
+		// A window that is closing gives the tab bar nothing to move to: the
+		// save it already made recorded which tabs were open.
 		return
 	}
 	state.database.activeTab = 0

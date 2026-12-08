@@ -1393,13 +1393,17 @@ func (state *State) Close() {
 	state.flushNoteDraft()
 	state.noteActiveLocalDirectory()
 	state.save()
+	// The save above is this window's last word. Everything past here tears the
+	// window down, and releasing a database tab moves the tab bar to its
+	// neighbour, which would otherwise save a state whose open tabs are already
+	// gone — losing the database tabs the next start should reopen.
+	state.closed = true
 	state.closeNoteWatches()
 	state.cancelNoteImages()
 	for id := range state.noteSidebars {
 		state.closeNoteSidebar(id)
 	}
 	state.callbacksClosed.Store(true)
-	state.closed = true
 	state.closeTabPreview()
 	state.remote.auto.enabled = false
 	state.closeRemoteProcessDetails()
