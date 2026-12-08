@@ -122,7 +122,9 @@ type DatabaseMessages struct {
 	InspectKey, KeyDetails                                    string
 	Keyspace, ScanKeys, EmptyResult                           string
 	EditTitle, EditHint, EditUnchanged                        string
-	EditRowMessage, EditRedisMessage                          string
+	EditRowMessage, EditCellMessage, EditRedisMessage         string
+	EditCell, EditRow                                         string
+	EditNoRowsAffected, WriteBusyRetry                        string
 	ErrorEditResult                                           string
 	ErrorRedisTTL                                             string
 	DeleteRow, DeleteRowTitle                                 string
@@ -261,6 +263,8 @@ type DatabaseMessages struct {
 	RedisSwitchDatabaseFmt, Actions, BrowseStatsFmt           string
 	RedisCursorHint                                           string
 	KindMySQL, KindRedis                                      string
+	TabIcon, TabColor, TabIconAuto                            string
+	TabIconStyleHint, TabColorHint                            string
 }
 
 var englishDatabase = DatabaseMessages{
@@ -343,6 +347,8 @@ var englishDatabase = DatabaseMessages{
 
 	WindowTitle: "%s — %s", Reconnect: "Reconnect", Close: "Close",
 	KindMySQL: "MySQL", KindRedis: "Redis",
+	TabIcon: "Tab icon", TabColor: "Tab color", TabIconAuto: "Auto",
+	TabIconStyleHint: "Auto follows the database type. Presets are generic glyphs and colours, not vendor logos.", TabColorHint: "Choose a theme token; custom colours are not supported.",
 	RedisCursorHint: "The cursor is a SCAN protocol value; use the page buttons for everyday browsing.",
 	Query:           "Query", QueryPlaceholder: "Enter SQL or a Redis command…",
 	Run: "Run", CancelRun: "Cancel", Running: "Running…",
@@ -397,7 +403,9 @@ var englishDatabase = DatabaseMessages{
 	InspectKey: "Inspect key", KeyDetails: "Key details",
 	Keyspace: "Keyspace", ScanKeys: "Scan keys", EmptyResult: "No results",
 	EditTitle: "Edit result", EditHint: "Changes match every row with the same displayed values. Duplicate rows are updated or deleted together.",
-	EditUnchanged: "No values changed.", EditRowMessage: "Update all rows in %s matching the displayed values?", EditRedisMessage: "Update Redis key %q and keep its remaining TTL?",
+	EditUnchanged: "No values changed.", EditRowMessage: "Update all rows in %s matching the displayed values?", EditCellMessage: "Update this cell in %s? Rows matching all displayed values are updated together.", EditRedisMessage: "Update Redis key %q and keep its remaining TTL?",
+	EditCell: "Edit cell", EditRow: "Edit row",
+	EditNoRowsAffected: "No rows were updated. Rows with the same displayed values may have changed; refresh and retry.", WriteBusyRetry: "The connection is busy or unavailable; retry the write.",
 	ErrorEditResult: "The selected result row cannot be edited safely.", ErrorRedisTTL: "The Redis key TTL is invalid or has expired.",
 	DeleteRow: "Delete row", DeleteRowTitle: "Delete matching rows?", DeleteRowMessage: "Delete every row in %s matching the displayed values?",
 	DeleteKey: "Delete key", DeleteKeyTitle: "Delete Redis key?", DeleteKeyMessage: "Delete Redis key %q?",
@@ -590,6 +598,8 @@ var chineseDatabase = DatabaseMessages{
 
 	WindowTitle: "%s — %s", Reconnect: "重新连接", Close: "关闭",
 	KindMySQL: "MySQL", KindRedis: "Redis",
+	TabIcon: "标签图标", TabColor: "标签颜色", TabIconAuto: "自动",
+	TabIconStyleHint: "自动按数据库类型显示；预设为通用图形与配色，不使用厂商 logo。", TabColorHint: "从主题色中选择，不支持自定义颜色。",
 	RedisCursorHint: "游标是 SCAN 协议内部值；日常浏览用上/下页即可。",
 	Query:           "查询", QueryPlaceholder: "输入 SQL 或 Redis 命令…",
 	Run: "运行", CancelRun: "取消运行", Running: "正在运行…",
@@ -644,7 +654,9 @@ var chineseDatabase = DatabaseMessages{
 	InspectKey: "查看键", KeyDetails: "键详情",
 	Keyspace: "Keyspace", ScanKeys: "扫描键", EmptyResult: "没有查询结果",
 	EditTitle: "编辑结果", EditHint: "修改会作用于所有显示值相同的行；重复行会一起更新或删除。",
-	EditUnchanged: "没有值发生变化。", EditRowMessage: "更新 %s 中所有显示值相同的行？", EditRedisMessage: "更新 Redis 键 %q 并保留剩余 TTL？",
+	EditUnchanged: "没有值发生变化。", EditRowMessage: "更新 %s 中所有显示值相同的行？", EditCellMessage: "更新 %s 中该单元格的值？所有显示值相同的行会被一起更新。", EditRedisMessage: "更新 Redis 键 %q 并保留剩余 TTL？",
+	EditCell: "编辑单元格", EditRow: "编辑行",
+	EditNoRowsAffected: "没有更新任何行。显示值相同的行可能已被修改，请刷新后重试。", WriteBusyRetry: "连接繁忙或不可用，请重试写入。",
 	ErrorEditResult: "无法安全编辑所选结果行。", ErrorRedisTTL: "Redis 键的 TTL 无效或已过期。",
 	DeleteRow: "删除行", DeleteRowTitle: "删除匹配行？", DeleteRowMessage: "删除 %s 中所有显示值相同的行？",
 	DeleteKey: "删除键", DeleteKeyTitle: "删除 Redis 键？", DeleteKeyMessage: "删除 Redis 键 %q？",
@@ -837,6 +849,8 @@ var traditionalDatabase = DatabaseMessages{
 
 	WindowTitle: "%s — %s", Reconnect: "重新連線", Close: "關閉",
 	KindMySQL: "MySQL", KindRedis: "Redis",
+	TabIcon: "標籤圖示", TabColor: "標籤顏色", TabIconAuto: "自動",
+	TabIconStyleHint: "自動依資料庫類型顯示；預設為通用圖形與配色，不使用廠商 logo。", TabColorHint: "請選擇主題色彩，不支援自訂顏色。",
 	RedisCursorHint: "游標是 SCAN 協定內部值；日常瀏覽用上/下頁即可。",
 	Query:           "查詢", QueryPlaceholder: "輸入 SQL 或 Redis 指令…",
 	Run: "執行", CancelRun: "取消執行", Running: "正在執行…",
@@ -891,7 +905,9 @@ var traditionalDatabase = DatabaseMessages{
 	InspectKey: "查看鍵", KeyDetails: "鍵詳情",
 	Keyspace: "Keyspace", ScanKeys: "掃描鍵值", EmptyResult: "沒有查詢結果",
 	EditTitle: "編輯結果", EditHint: "修改會作用於所有顯示值相同的列；重複列會一起更新或刪除。",
-	EditUnchanged: "沒有值發生變化。", EditRowMessage: "更新 %s 中所有顯示值相同的列？", EditRedisMessage: "更新 Redis 鍵 %q 並保留剩餘 TTL？",
+	EditUnchanged: "沒有值發生變化。", EditRowMessage: "更新 %s 中所有顯示值相同的列？", EditCellMessage: "更新 %s 中該儲存格的值？所有顯示值相同的列會被一起更新。", EditRedisMessage: "更新 Redis 鍵 %q 並保留剩餘 TTL？",
+	EditCell: "編輯儲存格", EditRow: "編輯列",
+	EditNoRowsAffected: "沒有更新任何列。顯示值相同的列可能已被修改，請重新整理後重試。", WriteBusyRetry: "連線繁忙或無法使用，請重試寫入。",
 	ErrorEditResult: "無法安全編輯所選結果列。", ErrorRedisTTL: "Redis 鍵的 TTL 無效或已過期。",
 	DeleteRow: "刪除列", DeleteRowTitle: "刪除符合列？", DeleteRowMessage: "刪除 %s 中所有顯示值相同的列？",
 	DeleteKey: "刪除鍵", DeleteKeyTitle: "刪除 Redis 鍵？", DeleteKeyMessage: "刪除 Redis 鍵 %q？",

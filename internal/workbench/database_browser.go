@@ -386,7 +386,13 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 			statement = "SELECT * FROM " + qualified + where + order + " LIMIT " + strconv.Itoa(pageSize+1) + " OFFSET " + strconv.Itoa(offset)
 			result, queryErr = client.Query(ctx, statement, pageSize+1)
 		}
+		discard := func() {
+			if !w.closed && serial == w.browseSerial {
+				w.running, w.commandCancel, w.browseRunning = false, nil, false
+			}
+		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.browseSerial {
 				return
 			}
@@ -424,7 +430,7 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 			w.rebuildResultColumns()
 			w.owner.saveDatabaseColumnView(viewKey.profileID, viewKey.database, viewKey.table, w.resultView, time.Now().Unix())
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
 }
 

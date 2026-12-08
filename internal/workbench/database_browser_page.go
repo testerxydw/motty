@@ -403,7 +403,17 @@ func (w *databaseWindow) declareRowMenu(c ui.C) {
 	ui.PopupLayer(c, popupLayer)
 	ui.MenuAt(c, &w.rowMenu, gfx.Rect{X: w.rowMenuAt.X, Y: w.rowMenuAt.Y}, func(menu *ui.MenuItems) {
 		menu.WidthRange(176, 176)
-		if menu.Item(m.Edit).Disabled(!w.canEditResult()).Clicked() {
+		// 右键命中已由 pointer() 定位到具体单元格，这里直接复用预览态。
+		if w.profile.Kind == dbclient.MySQL {
+			if menu.Item(m.CopyCell).Disabled(!w.hasPreviewCell()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowCopyCell) })
+			}
+			if menu.Item(m.EditCell).Disabled(!w.canEditResult()).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowEditCell) })
+			}
+			menu.Separator()
+		}
+		if menu.Item(m.EditRow).Disabled(!w.canEditResult()).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowEdit) })
 		}
 		if menu.Item(m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
@@ -857,6 +867,14 @@ func (w *databaseWindow) previewValueLength() (int, bool) {
 		return 0, true
 	}
 	return utf8.RuneCountInString(databaseResultCell(w.result, w.previewRow, column)), true
+}
+
+// hasPreviewCell reports whether the right-clicked cell can be copied. The
+// preview row/column were already located by pointer(), so no extra state is
+// needed for the menu's disabled check.
+func (w *databaseWindow) hasPreviewCell() bool {
+	_, ok := w.selectedPreviewCell()
+	return ok
 }
 
 func (w *databaseWindow) selectedPreviewCell() (string, bool) {

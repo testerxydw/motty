@@ -242,7 +242,7 @@ func databaseBuildBatchPlan(table string, result dbclient.Result, rows []int, mo
 			}
 			fields[columnIndex].value = *text.NewEditor(replaced)
 		}
-		statement, args, changed, err := databaseUpdateStatement(table, result, row, fields)
+		statement, args, changed, err := databaseUpdateStatement(table, result, row, fields, -1)
 		if err != nil {
 			return plan, err
 		}
@@ -343,7 +343,7 @@ func (w *databaseWindow) submitBatchDialog() {
 	w.invalidate()
 }
 
-func (w *databaseWindow) executeDatabaseBatch(pending databasePendingWrite) {
+func (w *databaseWindow) executeDatabaseBatch(pending databasePendingWrite) bool {
 	plan := pending.batch
 	m := w.owner.messages.Database
 	rows := make([]string, len(plan.operations))
@@ -351,7 +351,7 @@ func (w *databaseWindow) executeDatabaseBatch(pending databasePendingWrite) {
 		rows[index] = fmt.Sprintf(m.BatchRowFmt, plan.operations[index].row+1)
 	}
 	partialError := ""
-	w.executeWriteWithCompletion(plan.summary, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+	return w.executeWriteWithCompletion(plan.summary, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
 		var affected int64
 		succeeded := 0
 		failures := make([]string, 0)

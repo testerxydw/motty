@@ -13,6 +13,10 @@ var (
 	databaseCloseList = tree.Sub(dbTabsHits, tree.Name("tab-close"))
 )
 
+// Window-level database hits live here too, in the database-window scope, so
+// newly added database identities never land in an upstream-owned hit set.
+var hitDatabaseWindowEditCell = tree.ID(databaseWindowHits, "edit-cell")
+
 var (
 	hitDatabaseAdd            = tree.ID(databaseHits, "add")
 	hitDatabaseSearch         = tree.ID(databaseHits, "search")
@@ -37,6 +41,8 @@ var (
 	hitDatabaseTestConnection = tree.ID(databaseHits, "test-connection")
 	hitDatabaseRemovePassword = tree.ID(databaseHits, "remove-password")
 	hitDatabaseOpenAfterSave  = tree.ID(databaseHits, "open-after-save")
+	hitDatabaseColor          = tree.ID(databaseHits, "color")
+	hitDatabaseIconStyle      = tree.ID(databaseHits, "icon-style")
 )
 
 // Session-manager sidebar and "new connection" picker identities stay in the

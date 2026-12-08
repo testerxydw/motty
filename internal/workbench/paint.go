@@ -508,7 +508,15 @@ type windowBar struct {
 	tabs       []barTab
 }
 
+// tabBadgeSpec is a tab's optional icon and ink for its badge. It is neutral
+// data: the tab's owner decides what to show, the shared painter only draws it.
+type tabBadgeSpec struct {
+	icon  gfx.Icon
+	color gfx.Color
+}
+
 type barTab struct {
+	badgeSpec    *tabBadgeSpec
 	badge, light ui.Box
 	box          ui.Box // the tab's place, for a file drag looking for a target
 	pathLabel    string

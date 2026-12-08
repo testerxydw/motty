@@ -30,7 +30,7 @@ func TestDatabaseUpdateUsesChangedColumnsAndNullSafeOriginalValues(t *testing.T)
 		{column: "name", value: *text.NewEditor("new")},
 		{column: "note", value: *text.NewEditor("restored")},
 	}
-	statement, args, changed, err := databaseUpdateStatement("`db`.`odd``table`", result, 0, fields)
+	statement, args, changed, err := databaseUpdateStatement("`db`.`odd``table`", result, 0, fields, -1)
 	wantStatement := "UPDATE `db`.`odd``table` SET `name` = ?, `note` = ? WHERE `id` <=> ? AND `name` <=> ? AND `note` <=> ?"
 	wantArgs := []any{"new", "restored", "1", "old", nil}
 	if err != nil || !changed || statement != wantStatement || !reflect.DeepEqual(args, wantArgs) {
@@ -38,7 +38,7 @@ func TestDatabaseUpdateUsesChangedColumnsAndNullSafeOriginalValues(t *testing.T)
 	}
 	fields[1].value = *text.NewEditor("old")
 	fields[2].null = true
-	statement, args, changed, err = databaseUpdateStatement("`db`.`odd``table`", result, 0, fields)
+	statement, args, changed, err = databaseUpdateStatement("`db`.`odd``table`", result, 0, fields, -1)
 	if err != nil || changed || statement != "" || args != nil {
 		t.Fatalf("unchanged update = %q, %#v, %v, %v", statement, args, changed, err)
 	}
@@ -128,7 +128,7 @@ func TestDatabaseRowWritesRejectAmbiguousOrInvalidResults(t *testing.T) {
 		{column: "id", value: *text.NewEditor("3")},
 		{column: "id", value: *text.NewEditor("2")},
 	}
-	if _, _, _, err := databaseUpdateStatement("`users`", result, 0, fields); err == nil {
+	if _, _, _, err := databaseUpdateStatement("`users`", result, 0, fields, -1); err == nil {
 		t.Fatal("UPDATE accepted duplicate result columns")
 	}
 	if _, _, err := databaseDeleteStatement("`users`", result, 0); err == nil {
@@ -431,7 +431,7 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
-			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}},
+			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}}, Affected: 1,
 		}}
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{ID: "database_native_import", Name: "Local", Kind: dbclient.MySQL},
@@ -662,7 +662,7 @@ func TestDatabaseNativeWindowEditsResultThroughRealInputPath(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
-			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}},
+			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}}, Affected: 1,
 		}}
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{ID: "database_native_edit", Name: "Local", Kind: dbclient.MySQL},

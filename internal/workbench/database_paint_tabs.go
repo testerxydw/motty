@@ -3,7 +3,37 @@ package workbench
 import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"motty/internal/dbclient"
 )
+
+// databaseTabBadgeSpec resolves every database-specific badge decision into a
+// neutral icon and colour. The shared painter only draws the returned spec.
+func databaseTabBadgeSpec(profile databaseProfile, pal *palette) (gfx.Icon, gfx.Color) {
+	icon := lucideIcons[iconDatabase]
+	color := pal.accent
+	if profile.Kind == dbclient.Redis {
+		color = pal.success
+	}
+	switch databaseBadgeIconStyleChoice(profile.IconStyle) {
+	case "mysql":
+		color = pal.accent
+	case "redis":
+		color = pal.success
+	case "database":
+		color = pal.muted
+	}
+	switch databaseBadgeColorChoice(profile.Color) {
+	case "accent":
+		color = pal.accent
+	case "success":
+		color = pal.success
+	case "warning":
+		color = pal.warning
+	case "danger":
+		color = pal.danger
+	}
+	return icon, color
+}
 
 // databaseBeginPaint resets the database window's layout state at the start of
 // a paint. Shared paint.go only dispatches here; it does not clear database
@@ -48,6 +78,8 @@ func (state *State) declareDatabaseBarTab(c ui.C, window *databaseWindow, probe 
 	}
 	m, pal := state.messages, state.pal
 	entry := barTab{id: id, closeID: closeID}
+	icon, ink := databaseTabBadgeSpec(window.profile, pal)
+	entry.badgeSpec = &tabBadgeSpec{icon: icon, color: ink}
 	if state.tabNumbers {
 		entry.number = tabNumber(state.windowTabIndex(windowTab{kind: windowTabDatabase, id: window.id}) + 1)
 	}

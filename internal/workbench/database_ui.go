@@ -267,6 +267,20 @@ func databaseKindGlyph(kind dbclient.Kind) string {
 	return strings.ToUpper(string(kind))
 }
 
+func (state *State) databaseBadgeIconLabel(value string) string {
+	m := state.messages.Database
+	switch value {
+	case "auto":
+		return m.TabIconAuto
+	case "mysql":
+		return m.KindMySQL
+	case "redis":
+		return m.KindRedis
+	default:
+		return m.Database
+	}
+}
+
 func databaseCatalogDetail(profile databaseProfile) string {
 	parts := []string{profile.Address}
 	if profile.Database != "" {
@@ -407,6 +421,25 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 						state.databaseProfileField(c, hitDatabaseTags, &form.tagsField, m.Tags, m.TagsPlaceholder, false, true)
 					},
 				)
+				state.databaseProfilePair(c,
+					func() {
+						ui.Column(c).Height(62).Children(func() {
+							ui.Text(c, m.TabIcon).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4).Ellipsis()
+							ui.Choice(c, &form.iconStyleChoice, databaseBadgeIconStyles, state.databaseBadgeIconLabel).
+								Fill().Height(metrics.ControlHeight).Hit(hitDatabaseIconStyle, m.TabIcon).Changed()
+						})
+					},
+					func() {
+						ui.Column(c).Height(62).Children(func() {
+							ui.Text(c, m.TabColor).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).LineHeight(metrics.FontSizeM + 4).Ellipsis()
+							ui.Choice(c, &form.colorChoice, databaseBadgeColors, strings.ToUpper).
+								Fill().Height(metrics.ControlHeight).Hit(hitDatabaseColor, m.TabColor).Changed()
+						})
+					},
+				)
+				ui.Column(c).PadSides(0, 0, 6, 0).Children(func() {
+					ui.Wrap(c, m.TabIconStyleHint+" · "+m.TabColorHint).FontSize(metrics.FontSizeS).LineHeight(17).Color(state.pal.muted)
+				})
 				state.databaseProfilePair(c,
 					func() {
 						ui.Column(c).Height(62).Children(func() {

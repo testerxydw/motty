@@ -257,6 +257,18 @@ func (result *databaseConnectResult) discard() {
 
 type databaseCommandRunner func(context.Context, databaseClient, dbclient.Kind, string, int) (dbclient.Result, error)
 
+// queuedWrite keeps a confirmed write that arrived while a query was in
+// flight. Generation is captured so a stale item can never run against a
+// different connection; cancellation and switches empty the queue instead.
+type queuedWrite struct {
+	statement     string
+	schema        bool
+	runner        databaseCommandRunner
+	recordHistory bool
+	done          func(error)
+	generation    uint64
+}
+
 type databaseWindow struct {
 	owner      *State
 	profile    databaseProfile
@@ -317,6 +329,7 @@ type databaseWindow struct {
 	actionError              string
 	running                  bool
 	commandCancel            context.CancelFunc
+	writeQueue               []queuedWrite
 	elapsed                  time.Duration
 	sqlBatch                 *databaseSQLBatch
 	sqlBatchSerial           uint64
@@ -348,6 +361,7 @@ type databaseWindow struct {
 	editDialog               bool
 	editError                string
 	editRow                  int
+	editingCell              int
 	inserting                bool
 	editFields               []databaseEditField
 	batchDialog              bool
@@ -527,7 +541,7 @@ func (state *State) newDatabaseWindow(profile databaseProfile) *databaseWindow {
 		inspectorSplit: ui.SplitterState{Ratio: 0.68}, inspectorHidden: true,
 		pagination:   pagination.State{Page: 1, PageSize: 50},
 		schemaTables: make(map[string][]string), schemaColumns: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
-		previewRow: -1, previewColumn: 0,
+		previewRow: -1, previewColumn: 0, editingCell: -1,
 	}
 	w.initBrowserSchemaTree()
 	w.resetRedisBrowser()
@@ -701,6 +715,7 @@ func (w *databaseWindow) connect() {
 
 func (w *databaseWindow) invalidateConnectAttempt() {
 	w.generation++
+	w.clearWriteQueue()
 	if w.connectDiscard != nil {
 		w.connectDiscard()
 		w.connectDiscard = nil
@@ -921,17 +936,59 @@ func (w *databaseWindow) executeWithCompletion(statement string, schema bool, ru
 	w.executeDatabaseCommand(statement, schema, runner, recordHistory, false, done)
 }
 
-func (w *databaseWindow) executeWriteWithCompletion(statement string, schema bool, runner databaseCommandRunner, recordHistory bool, done func(error)) {
-	w.executeDatabaseCommand(statement, schema, runner, recordHistory, true, done)
+func (w *databaseWindow) executeWriteWithCompletion(statement string, schema bool, runner databaseCommandRunner, recordHistory bool, done func(error)) bool {
+	return w.executeDatabaseCommand(statement, schema, runner, recordHistory, true, done)
 }
 
-func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, runner databaseCommandRunner, recordHistory, write bool, done func(error)) {
-	if w.closed || w.running || w.client == nil {
+// clearWriteQueue drops writes that can no longer be safely replayed. Closing
+// is silent; a cancelled or switched connection reports the dropped intent.
+func (w *databaseWindow) clearWriteQueue() {
+	if len(w.writeQueue) == 0 {
 		return
+	}
+	w.writeQueue = nil
+	if !w.closed {
+		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+	}
+}
+
+// drainWriteQueue replays the oldest confirmed write once the in-flight
+// command finishes. Only the generation is checked: the queue is emptied on
+// cancellation and connection switches, so a later serial only means another
+// queued write already ran, not that this one went stale.
+func (w *databaseWindow) drainWriteQueue() {
+	if w.closed || w.client == nil || w.running || len(w.writeQueue) == 0 {
+		return
+	}
+	item := w.writeQueue[0]
+	w.writeQueue = w.writeQueue[1:]
+	if item.generation != w.generation {
+		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		return
+	}
+	w.executeDatabaseCommand(item.statement, item.schema, item.runner, item.recordHistory, true, item.done)
+}
+
+func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, runner databaseCommandRunner, recordHistory, write bool, done func(error)) bool {
+	if w.closed || w.client == nil {
+		if write && !w.closed {
+			w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		}
+		return false
+	}
+	if w.running {
+		if !write {
+			return false
+		}
+		w.writeQueue = append(w.writeQueue, queuedWrite{
+			statement: statement, schema: schema, runner: runner, recordHistory: recordHistory,
+			done: done, generation: w.generation,
+		})
+		return true
 	}
 	w.closeDatabaseImport()
 	if write && w.rejectReadOnlyWrite() {
-		return
+		return false
 	}
 	w.resetSQLBatch()
 	client, kind, generation := w.client, w.client.Kind(), w.generation
@@ -951,6 +1008,13 @@ func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, r
 	w.invalidate()
 	go func() {
 		result, err := runner(ctx, client, kind, statement, databaseResultLimit)
+		// Only the command that is still current may reset running; a newer
+		// command's state must not be clobbered by a discarded callback.
+		discard := func() {
+			if !w.closed && serial == w.commandSerial {
+				w.running, w.commandCancel = false, nil
+			}
+		}
 		w.post(generation, func() {
 			if w.closed || generation != w.generation || serial != w.commandSerial {
 				return
@@ -973,8 +1037,10 @@ func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, r
 			if done != nil {
 				done(err)
 			}
-		}, nil)
+			w.drainWriteQueue()
+		}, discard)
 	}()
+	return true
 }
 
 func runDatabaseCommand(ctx context.Context, client databaseClient, kind dbclient.Kind, statement string, limit int) (dbclient.Result, error) {
@@ -987,6 +1053,7 @@ func runDatabaseCommand(ctx context.Context, client databaseClient, kind dbclien
 func (w *databaseWindow) cancelCommand() {
 	w.commandSerial++
 	w.browseSerial++
+	w.clearWriteQueue()
 	if w.sqlBatch != nil && !w.sqlBatch.finished {
 		w.sqlBatch.canceled = true
 		w.finishSQLBatch(w.sqlBatch)
@@ -1051,8 +1118,17 @@ func (w *databaseWindow) rebuildResultColumns() {
 	w.rows.rows = &w.displayRows
 	w.rows.numbered = true
 	w.table.Select(-1)
-	w.previewRow, w.previewColumn = -1, 0
-	w.previewFormatted = false
+	// 筛选/翻页/刷新重建后保留用户真实的预览选择；仅在空结果或行越界时清空，
+	// 并对列索引做夹紧，避免列数变化时 selectedPreviewCell 取到旧列。
+	if len(w.result.Rows) == 0 || w.previewRow >= len(w.result.Rows) {
+		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, false
+	} else if w.previewRow >= 0 {
+		columns := len(w.displayColumns)
+		if !w.resultFromBrowser {
+			columns = len(w.resultColumns)
+		}
+		w.previewColumn = min(max(w.previewColumn, 0), max(columns-1, 0))
+	}
 }
 
 // browserConditionApplied reports whether the shown rows were loaded with an
@@ -1177,9 +1253,11 @@ func (w *databaseWindow) act(id gfx.ID) {
 		switch id {
 		case hitDatabaseWindowConfirm:
 			if pending := w.pendingWrite; pending != nil {
-				w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
-				w.confirmTitle, w.confirmMessage = "", ""
-				w.executePendingWrite(*pending)
+				// 只有写入被受理（已执行或已入队）才关闭确认框，失败时保留供重试。
+				if w.executePendingWrite(*pending) {
+					w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
+					w.confirmTitle, w.confirmMessage = "", ""
+				}
 			} else if w.sqlBatch != nil {
 				w.confirmSQLBatchStatement()
 			} else {
@@ -1268,6 +1346,8 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.inspectSelectedMySQLTable()
 	case id == hitDatabaseWindowEdit:
 		w.openResultEditor()
+	case id == hitDatabaseWindowEditCell:
+		w.openCellEditor()
 	case id == hitDatabaseWindowAddRow:
 		w.openAddRowEditor()
 	case id == hitDatabaseWindowBatchSet:

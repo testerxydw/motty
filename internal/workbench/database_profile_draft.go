@@ -3,12 +3,34 @@ package workbench
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
 	"motty/internal/dbclient"
 	"motty/internal/i18n"
 )
+
+// The badge controls offer a controlled preset set only: no arbitrary colours,
+// images or brand logos. Unknown or empty values fall back to "auto".
+var (
+	databaseBadgeIconStyles = []string{"auto", "mysql", "redis", "database"}
+	databaseBadgeColors     = []string{"auto", "accent", "success", "warning", "danger"}
+)
+
+func databaseBadgeIconStyleChoice(value string) string {
+	if slices.Contains(databaseBadgeIconStyles, value) {
+		return value
+	}
+	return "auto"
+}
+
+func databaseBadgeColorChoice(value string) string {
+	if slices.Contains(databaseBadgeColors, value) {
+		return value
+	}
+	return "auto"
+}
 
 type databaseProfileDraft struct {
 	ProfileID       string

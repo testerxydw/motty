@@ -346,7 +346,13 @@ func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor str
 	w.invalidate()
 	go func() {
 		data, err := loadRedisEditorData(ctx, client, editor.key, editor.kind, cursor, offset)
+		discard := func() {
+			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
+				w.running, w.commandCancel, editor.loading = false, nil, false
+			}
+		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
 				return
 			}
@@ -361,7 +367,7 @@ func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor str
 				}
 			}
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
 }
 
@@ -559,10 +565,14 @@ func (w *databaseWindow) submitRedisEditor(action databaseRedisEditAction) {
 	w.pendingWrite.redisEditor = true
 }
 
-func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
+func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) bool {
 	editor := w.redisEditor
-	if editor == nil || w.client == nil || w.rejectReadOnlyWrite() {
-		return
+	if editor == nil || w.client == nil {
+		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		return false
+	}
+	if w.rejectReadOnlyWrite() {
+		return false
 	}
 	client, generation := w.client, w.generation
 	w.commandSerial++
@@ -589,7 +599,13 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 				detail, detailErr = loadRedisEditorData(ctx, client, editor.key, editor.kind, reloadCursor, editor.offset)
 			}
 		}
+		discard := func() {
+			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
+				w.running, w.commandCancel, editor.loading = false, nil, false
+			}
+		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
 				return
 			}
@@ -622,8 +638,9 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 			}
 			w.rebuildResultColumns()
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
+	return true
 }
 
 func (w *databaseWindow) declareRedisEditor(c ui.C) {

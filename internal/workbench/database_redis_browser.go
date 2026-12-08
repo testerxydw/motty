@@ -631,8 +631,8 @@ func (w *databaseWindow) submitRedisKeyForm() {
 	w.pendingWrite.redisBrowser = true
 }
 
-func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) {
-	w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) bool {
+	return w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 		result, err := client.Exec(ctx, pending.statement)
 		if err != nil {
 			return dbclient.Result{}, err

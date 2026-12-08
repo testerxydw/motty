@@ -106,8 +106,19 @@ func databaseOriginalRowArgs(result dbclient.Result, row int) ([]any, error) {
 	return args, nil
 }
 
-func databaseUpdateStatement(table string, result dbclient.Result, row int, fields []databaseEditField) (string, []any, bool, error) {
-	if table == "" || row < 0 || row >= len(result.Rows) || len(result.Rows[row]) != len(result.Columns) || len(fields) != len(result.Columns) {
+// databaseUpdateStatement builds a parameterized UPDATE. column >= 0 selects
+// cell mode: only fields[column] may be SET, while the WHERE still matches all
+// original result columns with <=>. column < 0 keeps the whole-row mode.
+func databaseUpdateStatement(table string, result dbclient.Result, row int, fields []databaseEditField, column int) (string, []any, bool, error) {
+	if table == "" || row < 0 || row >= len(result.Rows) || len(result.Rows[row]) != len(result.Columns) {
+		return "", nil, false, errors.New("invalid row editor state")
+	}
+	cellMode := column >= 0
+	if cellMode {
+		if column >= len(fields) || fields[column].column == "" || slices.Index(result.Columns, fields[column].column) < 0 {
+			return "", nil, false, errors.New("invalid cell editor state")
+		}
+	} else if len(fields) != len(result.Columns) {
 		return "", nil, false, errors.New("invalid row editor state")
 	}
 	original, err := databaseOriginalRowArgs(result, row)
@@ -116,30 +127,42 @@ func databaseUpdateStatement(table string, result dbclient.Result, row int, fiel
 	}
 	changed := false
 	args := make([]any, 0, len(fields)*2)
-	set := make([]string, 0, len(fields))
-	where := make([]string, len(fields))
+	set := make([]string, 0, 1)
+	where := make([]string, len(result.Columns))
 	seen := make(map[string]bool, len(fields))
-	for column, field := range fields {
+	for index, field := range fields {
 		if field.column == "" || seen[field.column] {
 			return "", nil, false, errors.New("result columns are empty or ambiguous")
 		}
 		seen[field.column] = true
-		if field.column != result.Columns[column] {
+		if !cellMode && field.column != result.Columns[index] {
 			return "", nil, false, errors.New("result columns changed while editing")
+		}
+		if cellMode && index != column {
+			continue
+		}
+		resultColumn := index
+		if cellMode {
+			resultColumn = slices.Index(result.Columns, field.column)
 		}
 		var value any
 		if !field.null {
 			value = field.value.String()
 		}
-		if field.null != databaseResultIsNull(result, row, column) || !field.null && value != result.Rows[row][column] {
+		if field.null != databaseResultIsNull(result, row, resultColumn) || !field.null && value != result.Rows[row][resultColumn] {
 			changed = true
 			args = append(args, value)
 			set = append(set, quoteMySQLIdentifier(field.column)+" = ?")
 		}
-		where[column] = quoteMySQLIdentifier(field.column) + " <=> ?"
 	}
 	if !changed {
 		return "", nil, false, nil
+	}
+	for index, name := range result.Columns {
+		if name == "" {
+			return "", nil, false, errors.New("result columns are empty or ambiguous")
+		}
+		where[index] = quoteMySQLIdentifier(name) + " <=> ?"
 	}
 	args = append(args, original...)
 	return "UPDATE " + table + " SET " + strings.Join(set, ", ") + " WHERE " + strings.Join(where, " AND "), args, true, nil
@@ -239,7 +262,7 @@ func (w *databaseWindow) openResultEditor() {
 		// 检查结果固定一行，键表选中项已由 selectedRedisInspection 校验。
 		row, result = 0, w.redisBrowser.detailResult
 	}
-	w.editRow, w.editError, w.editDialog, w.inserting = row, "", true, false
+	w.editRow, w.editError, w.editDialog, w.inserting, w.editingCell = row, "", true, false, -1
 	w.editFields = w.editFields[:0]
 	if w.profile.Kind == dbclient.Redis {
 		key, kind, _, _ := w.selectedRedisInspection()
@@ -268,6 +291,34 @@ func (w *databaseWindow) openResultEditor() {
 	w.invalidate()
 }
 
+// openCellEditor opens a one-field editor for the previewed cell. The single
+// edit field carries the real result column name; editingCell indexes that
+// field (0) and marks this as cell mode instead of whole-row mode.
+func (w *databaseWindow) openCellEditor() {
+	if !w.canEditResult() || w.profile.Kind == dbclient.Redis {
+		return
+	}
+	column := w.previewColumnIndex()
+	if w.previewRow < 0 || w.previewRow >= len(w.result.Rows) ||
+		column < 0 || column >= len(w.result.Columns) ||
+		len(w.result.Rows[w.previewRow]) != len(w.result.Columns) {
+		w.failAction(w.owner.messages.Database.ErrorEditResult)
+		return
+	}
+	value := ""
+	if !databaseResultIsNull(w.result, w.previewRow, column) {
+		value = databaseResultCell(w.result, w.previewRow, column)
+	}
+	w.editRow, w.editError, w.editDialog, w.inserting, w.editingCell = w.previewRow, "", true, false, 0
+	w.editFields = []databaseEditField{{
+		column: w.result.Columns[column],
+		value:  *text.NewEditor(value),
+		null:   databaseResultIsNull(w.result, w.previewRow, column),
+	}}
+	w.editFields[0].field.Bind(&w.editFields[0].value)
+	w.invalidate()
+}
+
 func (w *databaseWindow) openAddRowEditor() {
 	if !w.canAddResult() {
 		return
@@ -280,7 +331,7 @@ func (w *databaseWindow) openAddRowEditor() {
 		}
 		seen[column] = true
 	}
-	w.editRow, w.editError, w.editDialog, w.inserting = -1, "", true, true
+	w.editRow, w.editError, w.editDialog, w.inserting, w.editingCell = -1, "", true, true, -1
 	w.editFields = w.editFields[:0]
 	for _, column := range w.resultColumns {
 		w.editFields = append(w.editFields, databaseEditField{column: column, value: *text.NewEditor(""), mode: "default"})
@@ -295,7 +346,7 @@ func (w *databaseWindow) closeRowEditor() {
 	if w.redisEditor != nil && w.running {
 		w.cancelCommand()
 	}
-	w.editDialog, w.editError, w.redisEditor, w.inserting = false, "", nil, false
+	w.editDialog, w.editError, w.redisEditor, w.inserting, w.editingCell = false, "", nil, false, -1
 	w.editFields = nil
 	w.invalidate()
 }
@@ -327,7 +378,7 @@ func (w *databaseWindow) submitRowEditor() {
 		return
 	}
 	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
-	statement, args, changed, err := databaseUpdateStatement(table, w.result, w.editRow, w.editFields)
+	statement, args, changed, err := databaseUpdateStatement(table, w.result, w.editRow, w.editFields, w.editingCell)
 	if err != nil {
 		w.editError = m.ErrorEditResult
 		w.invalidate()
@@ -338,8 +389,12 @@ func (w *databaseWindow) submitRowEditor() {
 		w.invalidate()
 		return
 	}
+	message := fmt.Sprintf(m.EditRowMessage, table)
+	if w.editingCell >= 0 {
+		message = fmt.Sprintf(m.EditCellMessage, table)
+	}
 	w.closeRowEditor()
-	w.confirmWrite(m.EditTitle, fmt.Sprintf(m.EditRowMessage, table), statement, args, true, true, "", false)
+	w.confirmWrite(m.EditTitle, message, statement, args, true, true, "", false)
 }
 
 func (w *databaseWindow) deleteSelectedResult() {
@@ -405,29 +460,32 @@ func (w *databaseWindow) confirmWrite(title, message, statement string, args []a
 	w.invalidate()
 }
 
-func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
+// executePendingWrite reports whether the confirmed write was accepted, either
+// started or queued. The caller keeps the confirmation open on a false return.
+func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) bool {
 	if pending.importContext != nil && !w.databaseImportContextCurrent(*pending.importContext) {
 		w.failAction(w.owner.messages.Database.ImportStale)
-		return
+		return false
 	}
-	if w.client == nil || w.rejectReadOnlyWrite() {
-		return
+	if w.client == nil {
+		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		return false
+	}
+	if w.rejectReadOnlyWrite() {
+		return false
 	}
 	if pending.batch != nil {
-		w.executeDatabaseBatch(pending)
-		return
+		return w.executeDatabaseBatch(pending)
 	}
 	if w.profile.Kind == dbclient.Redis {
 		if pending.redisBrowser {
-			w.executeRedisBrowserWrite(pending)
-			return
+			return w.executeRedisBrowserWrite(pending)
 		}
 		if pending.redisEditor {
-			w.executeRedisEditorWrite(pending)
-			return
+			return w.executeRedisEditorWrite(pending)
 		}
 		key := pending.redisKey
-		w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+		return w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 			if pending.redisDelete {
 				return runDatabaseCommand(ctx, client, dbclient.Redis, pending.statement, limit)
 			}
@@ -440,7 +498,6 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
 			}
 			return runRedisKeyInspection(ctx, client, key, limit)
 		}, false, nil)
-		return
 	}
 	statement, args := pending.statement, pending.args
 	columns := slices.Clone(w.resultColumns)
@@ -451,8 +508,15 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) {
 			w.browseMySQLData(false)
 		}
 	}
-	w.executeWriteWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
-		return client.ExecParams(ctx, statement, args...)
+	return w.executeWriteWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+		writeResult, err := client.ExecParams(ctx, statement, args...)
+		if err != nil {
+			return dbclient.Result{}, err
+		}
+		if writeResult.Affected == 0 {
+			return dbclient.Result{}, errors.New(w.owner.messages.Database.EditNoRowsAffected)
+		}
+		return writeResult, nil
 	}, false, func(err error) {
 		if err == nil && done != nil {
 			done()

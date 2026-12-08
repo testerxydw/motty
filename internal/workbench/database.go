@@ -67,6 +67,7 @@ type databaseProfileForm struct {
 	groups, tags                   text.Editor
 	kind                           dbclient.Kind
 	kindChoice, hostChoice         string
+	colorChoice, iconStyleChoice   string
 	credentialChoice               string
 	tls                            bool
 	readOnly                       bool
@@ -131,7 +132,7 @@ func (state *State) openDatabaseProfileDialog(id string) {
 	form, m := &state.database.form, state.messages.Database
 	state.cancelDatabaseTest()
 	testSerial, revision := form.testSerial, form.Revision
-	*form = databaseProfileForm{open: true, editing: id, kind: dbclient.MySQL}
+	*form = databaseProfileForm{open: true, editing: id, kind: dbclient.MySQL, colorChoice: "auto", iconStyleChoice: "auto"}
 	form.testSerial, form.Revision = testSerial, revision
 	capability := databaseCapabilityFor(form.kind)
 	form.address = *text.NewEditor("127.0.0.1")
@@ -150,6 +151,12 @@ func (state *State) openDatabaseProfileDialog(id string) {
 			form.address = *text.NewEditor(host)
 		}
 		form.tls, form.readOnly, form.productionProtection = profile.TLS, profile.ReadOnly, profile.ProductionProtection
+		if slices.Contains(databaseBadgeIconStyles, profile.IconStyle) {
+			form.iconStyleChoice = profile.IconStyle
+		}
+		if slices.Contains(databaseBadgeColors, profile.Color) {
+			form.colorChoice = profile.Color
+		}
 		form.name.Insert(profile.Name)
 		form.database.Insert(profile.Database)
 		form.username.Insert(profile.Username)
@@ -273,9 +280,14 @@ func (state *State) databaseDraftFromForm(requireName bool) (databaseProfileDraf
 	draft.Editing = form.editing != ""
 	if previous, ok := state.databaseProfileByID(form.editing); ok {
 		draft.Profile.Favorite = previous.Favorite
-		draft.Profile.Color = previous.Color
-		draft.Profile.IconStyle = previous.IconStyle
 		draft.Profile.LastOpenedAt = previous.LastOpenedAt
+	}
+	// "auto" keeps the stored fields empty so old bookmarks need no migration.
+	if form.iconStyleChoice != "auto" && slices.Contains(databaseBadgeIconStyles, form.iconStyleChoice) {
+		draft.Profile.IconStyle = form.iconStyleChoice
+	}
+	if form.colorChoice != "auto" && slices.Contains(databaseBadgeColors, form.colorChoice) {
+		draft.Profile.Color = form.colorChoice
 	}
 	draft.Profile.Groups = databaseLabels(form.groups.String())
 	draft.Profile.Tags = databaseLabels(form.tags.String())

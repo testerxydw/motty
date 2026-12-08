@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Motty 数据库浏览器 · 配置入口与 tab 徽标草图（第1/5点）</title>
+<style>
+:root{
+  --bg:#080a0d;--bg2:#0b0e13;--panel:#10141a;--line:#202832;--line2:#2c3643;
+  --ink:#e6edf3;--muted:#8b98a9;--dim:#5b6777;
+  --green:#3fb950;--green2:#7ee787;--blue:#58a6ff;--amber:#d29922;--red:#f85149;
+  --sel:#122136;--mono:"JetBrains Mono","IBM Plex Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6;background:
+ radial-gradient(1100px 520px at 18% -8%,rgba(88,166,255,.09),transparent 60%),
+ radial-gradient(900px 500px at 92% 0%,rgba(126,231,135,.05),transparent 55%),
+ linear-gradient(180deg,#090b0f,#080a0d);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.hidden{display:none!important}.mono{font-family:var(--mono)}
+.board{max-width:1560px;margin:0 auto;padding:28px 28px 70px}
+.masthead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--green2);display:flex;align-items:center;gap:9px}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--green2)}
+h1{font-size:clamp(23px,2vw,29px);line-height:1.25;margin:9px 0 7px;font-weight:650}
+h1 em{font-style:normal;color:var(--green2)}
+.lede{max-width:900px;color:var(--muted);font-size:13.5px;margin:0}.lede b{color:var(--ink);font-weight:550}
+.meta{display:flex;flex-direction:column;gap:8px;align-items:flex-end;font-family:var(--mono);font-size:11px;color:var(--dim);white-space:nowrap}
+.meta .status{border:1px solid rgba(126,231,135,.4);background:rgba(126,231,135,.08);color:var(--green2);border-radius:999px;padding:4px 12px}
+.switcher{display:flex;gap:12px;margin:18px 0 14px;flex-wrap:wrap;align-items:center}
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:#0d1116}
+.seg button{padding:8px 15px;font-size:12.5px;color:var(--muted);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}.seg button.on{background:#17202b;color:var(--ink);box-shadow:inset 0 -2px 0 var(--green2)}
+.seg button .k{font-family:var(--mono);font-size:10px;color:var(--dim);margin-right:6px}
+.hintline{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+
+.app{border:1px solid var(--line2);border-radius:11px;overflow:hidden;background:var(--bg2);box-shadow:0 30px 80px rgba(0,0,0,.55);height:600px;display:flex;flex-direction:column}
+.titlebar{height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#0d1116;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);flex:0 0 auto}
+.brand{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--dim)}.brand b{color:var(--green2)}
+.win-actions{margin-left:auto;color:var(--dim);font-family:var(--mono);font-size:10.5px}
+.app-body{display:grid;grid-template-columns:210px minmax(0,1fr);flex:1;min-height:0}
+.side{border-right:1px solid var(--line);background:#0b0f14;padding:9px 8px;display:flex;flex-direction:column;min-height:0}
+.side-head{display:flex;justify-content:space-between;font-size:11.5px;padding:0 2px 7px;font-weight:550}
+.search{height:27px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;gap:6px;padding:0 7px;color:var(--dim);font-size:11px;background:#0e1218}
+.side-list{margin-top:7px;font-size:11.5px;overflow:auto}
+.grp{display:flex;align-items:center;gap:6px;padding:3px 6px;color:var(--dim);font-size:10px;font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.row{display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:4px;color:var(--muted);white-space:nowrap;cursor:pointer}
+.row.on{background:var(--sel);color:var(--ink)}.row .ic{width:14px;text-align:center;font-size:11px}
+.row .badge{font-family:var(--mono);font-size:8.5px;font-weight:700;padding:1px 4px;border-radius:3px}
+.badge.mysql{background:rgba(210,153,34,.15);color:#e3b341;border:1px solid rgba(210,153,34,.4)}
+.badge.redis{background:rgba(248,81,73,.12);color:#ffa198;border:1px solid rgba(248,81,73,.4)}
+.badge.pg{background:rgba(88,166,255,.12);color:var(--blue);border:1px solid rgba(88,166,255,.4)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+.tabline{height:38px;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.wtab{display:flex;align-items:center;gap:8px;height:100%;padding:0 6px;margin-right:12px;font-size:12px;color:var(--muted);position:relative;white-space:nowrap}
+.wtab.on{color:var(--ink)}.wtab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--green2)}
+.tbadge{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:9px;font-weight:700;border:1px solid}
+.tbadge.mysql{background:rgba(210,153,34,.14);border-color:rgba(210,153,34,.5);color:#e3b341}
+.tbadge.redis{background:rgba(248,81,73,.12);border-color:rgba(248,81,73,.5);color:#ffa198}
+.tbadge.pg{background:rgba(88,166,255,.12);border-color:rgba(88,166,255,.5);color:var(--blue)}
+.tbadge.term{background:rgba(126,231,135,.08);border-color:rgba(126,231,135,.35);color:var(--green2)}
+.wtab .x{margin-left:6px;color:var(--dim)}
+.content{flex:1;padding:16px 20px;overflow:auto;min-height:0}
+.card{border:1px solid var(--line2);border-radius:8px;background:#0d1218;padding:14px 16px;margin-bottom:12px}
+.card h3{margin:0 0 4px;font-size:13px}.card .sub{font-size:10.5px;color:var(--dim);font-family:var(--mono);margin-bottom:11px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.field{margin-bottom:9px}.field label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px}
+.field input,.field select{width:100%;height:28px;border:1px solid var(--line2);border-radius:5px;background:#0a0e13;color:var(--ink);font-family:var(--mono);font-size:11px;padding:0 8px;outline:0}
+.btn{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border-radius:5px;border:1px solid var(--line2);background:#141a22;font-size:11.5px;white-space:nowrap}
+.btn.default{background:#1f6feb;border-color:#2f81f7;color:#fff}.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.picker{display:flex;gap:5px;flex-wrap:wrap}
+.opt{width:34px;height:34px;border-radius:7px;border:1px solid var(--line2);background:#0a0e13;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:10px;font-weight:700;color:var(--muted);cursor:pointer}
+.opt.on{border-color:var(--blue);box-shadow:0 0 0 2px rgba(88,166,255,.25);color:var(--ink)}
+.opt.mysql{color:#e3b341}.opt.redis{color:#ffa198}.opt.pg{color:var(--blue)}
+.tagline{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:6px}
+.banner{display:flex;gap:10px;align-items:flex-start;border:1px solid rgba(88,166,255,.3);background:rgba(88,166,255,.06);border-radius:7px;padding:9px 11px;font-size:11.5px;color:var(--muted);margin-bottom:12px}
+.banner b{color:var(--blue)}.banner .n{font-family:var(--mono);color:var(--blue);font-weight:700}
+
+.callout{margin-top:14px;border:1px solid var(--line2);border-radius:8px;background:#0c1117;padding:13px 15px}
+.callout h3{margin:0 0 8px;font-size:12px;color:var(--green2);font-family:var(--mono)}
+.callout ul{margin:0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.8}
+.callout ul b{color:var(--ink)}.callout code{font-family:var(--mono);font-size:11px;color:var(--green2)}
+.legend{display:flex;gap:14px;font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="masthead">
+    <div>
+      <div class="eyebrow">Design Sketch · Batch 6 · Points 1 &amp; 5</div>
+      <h1>配置入口形态 &amp; <em>数据库 tab 徽标</em></h1>
+      <p class="lede">第 1 点：三种方案对比与推荐（<b>方案 B：统一入口、保留独立表单</b>）；第 5 点：数据库 tab 显示徽标，新增/编辑时可选，默认按类型映射。草图供拍板，非最终实现。</p>
+    </div>
+    <div class="meta">
+      <span class="status">DRAFT · 待确认</span>
+      <span>docs/specs/006-database-browser/batch6/</span>
+      <span>主题：模拟 motty 深色应用</span>
+    </div>
+  </div>
+
+  <div class="switcher">
+    <div class="seg" id="seg">
+      <button class="on" data-s="s1"><span class="k">S1</span>现状：独立配置页</button>
+      <button data-s="s2"><span class="k">S2</span>方案A：并入主机表单</button>
+      <button data-s="s3"><span class="k">S3</span>方案B：统一入口（推荐）</button>
+      <button data-s="s4"><span class="k">S4</span>第5点：徽标选择与默认映射</button>
+    </div>
+    <div class="hintline" id="hint">现状：数据库配置在独立 catalog 页 + 模态弹窗，与主机新增/编辑分离</div>
+  </div>
+
+  <div class="app">
+    <div class="titlebar">
+      <span class="brand">MOTTY · <b>WORKBENCH</b></span>
+      <span class="mono" style="color:var(--dim)">数据库配置 / 连接管理</span>
+      <span class="win-actions">—&nbsp; □&nbsp; ×</span>
+    </div>
+    <div class="app-body">
+      <aside class="side">
+        <div class="side-head"><span>连接</span><span style="color:var(--dim)">+</span></div>
+        <div class="search">⌕ 搜索主机 / 数据库</div>
+        <div class="side-list">
+          <div class="grp">最近</div>
+          <div class="row on"><span class="ic">▤</span> prod-web-01</div>
+          <div class="row"><span class="ic">▤</span> staging-db-host</div>
+          <div class="grp" style="margin-top:8px">数据库</div>
+          <div class="row"><span class="badge mysql">MY</span> tgfsom</div>
+          <div class="row"><span class="badge redis">RE</span> cache-local</div>
+          <div class="row"><span class="badge pg">PG</span> analytics</div>
+        </div>
+      </aside>
+      <main class="main">
+        <div class="tabline">
+          <div class="wtab"><span class="tbadge term">$_</span> prod-web-01 <span class="x">×</span></div>
+          <div class="wtab on" id="dbTab"><span class="tbadge mysql" id="dbBadge">MY</span> tgfsom — MySQL <span class="x">×</span></div>
+          <div class="wtab"><span class="tbadge redis">RE</span> cache — Redis <span class="x">×</span></div>
+        </div>
+        <div class="content">
+          <!-- S1 现状 -->
+          <section id="s1">
+            <div class="banner"><span class="n">现状</span><span><b>独立 catalog 页</b>：左侧导航"数据库"进入，页内"+ 新增"，行内 pencil 编辑，模态弹窗保存（宽720）。主机则在另一处"+"新建连接。两套入口、两套文案、两套保存反馈。</span></div>
+            <div class="card">
+              <h3>数据库目录页</h3><div class="sub">sectionDatabases · declareDatabaseLibrary（database_ui.go:20）</div>
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><button class="btn default">＋ 新增数据库</button><button class="btn">测试连接</button><span style="font-family:var(--mono);font-size:10px;color:var(--dim)">3 个连接</span></div>
+              <div class="grid2">
+                <div class="field"><label>名称</label><input value="tgfsom（MY）"></div>
+                <div class="field"><label>操作</label><div style="display:flex;gap:6px"><button class="btn sm">编辑</button><button class="btn sm">测试</button><button class="btn sm">删除</button></div></div>
+              </div>
+            </div>
+            <div class="card"><h3>新增数据库 · 模态弹窗</h3><div class="sub">declareDatabaseProfileDialog（database_ui.go:367） · Width=720</div>
+              <div class="grid2"><div class="field"><label>名称 / 类型</label><input value="tgfsom · MySQL"></div><div class="field"><label>地址 / 端口</label><input value="192.168.115.68:13306"></div></div>
+              <div style="margin-top:8px"><button class="btn">测试连接</button> <button class="btn default">保存</button></div>
+            </div>
+          </section>
+
+          <!-- S2 方案A -->
+          <section id="s2" class="hidden">
+            <div class="banner"><span class="n">方案 A</span><span><b>完全并入主机表单</b>：在主机新增/编辑弹窗里追加数据库字段。收益是"只有一个新建按钮"；代价是触碰白名单外共享文件（editor.go / host_protocol_ui.go / paint.go / workbench.go），违反"共享结构体零数据库字段"硬规则，冲突面大。</span></div>
+            <div class="card">
+              <h3>新建连接（主机 + 数据库合一）</h3><div class="sub"> hypothetical · declareHostDialog（paint.go:3785）追加数据库分区</div>
+              <div class="grid2">
+                <div class="field"><label>主机字段（保留）</label><input value="主机 / 协议 / 端口 / 认证"></div>
+                <div class="field"><label>数据库字段（新增）</label><input value="类型 / 库名 / 账号 / 密码" style="border-color:rgba(248,81,73,.5)"></div>
+              </div>
+              <div style="margin-top:10px"><button class="btn default">保存</button></div>
+              <div class="tagline" style="color:#ffa198">⚠ 需向 hostEditor 追加数据库字段 → 违反 AGENTS.md C 类禁止项；合上游高冲突</div>
+            </div>
+          </section>
+
+          <!-- S3 方案B -->
+          <section id="s3" class="hidden">
+            <div class="banner"><span class="n">方案 B</span><span><b>统一入口、保留独立表单</b>：所有新建从侧栏"+"→统一"新连接"选择器（已存在，new_connection_picker.go:33）进入；数据库表单保留独立弹窗，但对齐按钮位置、文案与保存反馈。改动小、去耦合、冲突面最小。</span></div>
+            <div class="card">
+              <h3>统一「新连接」选择器（已存在，复用）</h3><div class="sub">openNewConnectionPicker（new_connection_picker.go:20）</div>
+              <div class="grid2">
+                <div class="field"><label>协议（主机）</label><input value="SSH / SFTP / Serial / WSL…"></div>
+                <div class="field"><label>数据库</label><input value="tgfsom（MY） / cache（RE） / ＋ 新建数据库"></div>
+              </div>
+              <div class="tagline">选择已有 → 打开对应表单；选择"＋ 新建数据库" → 打开数据库弹窗（现有 hitNewConnectionNewProfile）</div>
+            </div>
+            <div class="card"><h3>对齐项（不改承载形态）</h3>
+              <div class="grid2">
+                <div class="field"><label>按钮位置一致</label><input value="新建 / 测试 / 保存 同序"></div>
+                <div class="field"><label>保存反馈一致</label><input value="成功 toast + 列表即时刷新"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- S4 徽标 -->
+          <section id="s4" class="hidden">
+            <div class="banner"><span class="n">第5点</span><span><b>数据库 tab 徽标</b>：复用 20×20 badge 槽（database_paint_tabs.go:70，当前空置）。默认按 Kind 映射 MY/RE，用户可在新增/编辑时覆盖（活化已存在但未用的 Color/IconStyle 字段，无需提升 epoch）。</span></div>
+            <div class="card">
+              <h3>新增 / 编辑数据库 · 徽标选择</h3><div class="sub">建议放在数据库表单顶部；复用共享 i18n 的 FieldIcon / FieldColor</div>
+              <div class="field"><label>徽标（默认按类型）</label>
+                <div class="picker" id="picker">
+                  <div class="opt mysql on" data-b="MY" title="MySQL 默认">MY</div>
+                  <div class="opt redis" data-b="RE" title="Redis 默认">RE</div>
+                  <div class="opt pg" data-b="PG" title="PostgreSQL（规划）">PG</div>
+                  <div class="opt" data-b="DB" title="通用数据库">DB</div>
+                </div>
+                <div class="tagline">选中后写入 IconStyle；Color 可独立于徽标设置</div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>效果预览：tab 栏徽标</h3><div class="sub">declareDatabaseBarTab（database_paint_tabs.go:34-93）填充 badge 槽</div>
+              <div class="tagline" style="color:var(--ink);font-size:11.5px">见上方标签栏：<span class="tbadge mysql" style="display:inline-flex;vertical-align:middle">MY</span> tgfsom — MySQL &nbsp; · &nbsp; <span class="tbadge redis" style="display:inline-flex;vertical-align:middle">RE</span> cache — Redis</div>
+              <div class="tagline">未知类型回退通用 DB 字形（延续 databaseKindGlyph 思路，database_ui.go:260）</div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 场景切换时更新 tab 徽标演示 -->
+      </main>
+    </div>
+  </div>
+
+  <div class="legend"><span>方案 B 为推荐方向，最终以产品决策文档结论为准</span><span>徽标草图展示默认映射 + 用户覆盖两种能力</span></div>
+
+  <div class="callout">
+    <h3>设计要点（对应探查事实）</h3>
+    <ul>
+      <li><b>第1点耦合</b>：主机表单在 editor.go/host_protocol_ui.go/paint.go/workbench.go（白名单外或大文件），数据库表单在独立 database*.go；方案A 需向共享结构体加字段，属 AGENTS.md C 类禁止项。</li>
+      <li><b>方案B基础已存在</b>：new_connection_picker.go:33-42 已列出主机协议 + 数据库 profile + 新建数据库，仅"+"新建数据库入口:hover，无需重构承载形态。</li>
+      <li><b>第5点徽标槽已存在</b>：database_paint_tabs.go:70 已声明 badge slot 但不填绘；共享 painter（vertical_tabs.go:664-701）依赖 session，数据库 tab 无 session 故为空。</li>
+      <li><b>死字段活化</b>：Color/IconStyle（database.go:40-41）只持久化未使用（database_persist.go:158/199），用于徽标自定义可不新增字段、不提升 epoch（当前31）。</li>
+      <li><b>i18n</b>：复用共享 FieldIcon/FieldColor（i18n.go:677/680），数据库专用新文案只加到 internal/i18n/database.go。</li>
+    </ul>
+  </div>
+</div>
+<script>
+const hints={
+ s1:"现状：数据库配置在独立 catalog 页 + 模态弹窗，与主机新增/编辑分离",
+ s2:"方案A：并入主机表单 —— 收益是单一入口，代价是高耦合与高冲突",
+ s3:"方案B（推荐）：统一入口、保留独立表单 —— 最小改动、符合去耦合纪律",
+ s4:"第5点：徽标默认按类型映射，可在新增/编辑时覆盖"
+};
+const dbTabs={s1:{badge:'MY',cls:'mysql',label:'tgfsom — MySQL'},s2:{badge:'MY',cls:'mysql',label:'tgfsom — MySQL'},
+ s3:{badge:'MY',cls:'mysql',label:'tgfsom — MySQL'},s4:{badge:'MY',cls:'mysql',label:'tgfsom — MySQL'}};
+document.querySelectorAll('#seg button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('#seg button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+  const s=b.dataset.s;
+  ['s1','s2','s3','s4'].forEach(x=>document.getElementById(x).classList.toggle('hidden',x!==s));
+  document.getElementById('hint').textContent=hints[s];
+}));
+document.querySelectorAll('#picker .opt').forEach(o=>o.addEventListener('click',()=>{
+  document.querySelectorAll('#picker .opt').forEach(x=>x.classList.remove('on'));o.classList.add('on');
+  const b=o.dataset.b, badge=document.getElementById('dbBadge');badge.textContent=b;
+  badge.className='tbadge '+(b==='MY'?'mysql':b==='RE'?'redis':b==='PG'?'pg':'term');
+}));
+</script>
+</body>
+</html>
