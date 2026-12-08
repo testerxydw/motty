@@ -1521,8 +1521,16 @@ func (state *State) goLive(session *Session) {
 // bounded. The budget is half a frame at the 120 Hz wake spacing, which leaves
 // the rest to input, painting and everything else on the thread. A slice is
 // always parsed, so a Wake makes progress however slow the thread is. The shell
-// ending, an exec capture and a caller without an Invalidator keep the old
-// "all at once" behavior.
+// ending and a caller without an Invalidator keep the old "all at once"
+// behavior.
+//
+// The budget is the frame's, not a terminal's: every session one Wake pumps
+// shares one window of it (pumpWindow, which the next Wake opens again), so
+// that four panes printing at once cost one budget and not four, and an
+// assistant command's output is parsed under it like any other. A command the
+// assistant is waiting on is captured by a tap that holds back what may still
+// become its completion marker, so parsing its output in slices ends the
+// command no later than the frame that carries the marker.
 //
 // While rx holds maxPumpBacklog unparsed bytes, a Wake drains no more: the
 // output stays in the shell's own bounded buffer, whose reader blocks on it
@@ -1583,8 +1591,20 @@ func (state *State) pumpFor(session *Session, budget time.Duration) {
 	// A command still waiting for a clean prompt has typed nothing: what the shell
 	// prints meanwhile is the user's own, not the command's output.
 	wasExec := t.exec != nil && t.exec.sent
-	sliced := !finished && (!wasExec || hidden) && state.options.Invalidate != nil
+	sliced := !finished && state.options.Invalidate != nil
 	started := time.Now()
+	// The window every session of one Wake shares: the first to parse opens it
+	// and the others parse what is left of it, so a Wake over several panes is
+	// bounded by one budget. A session that starts after the window ran out
+	// still parses a slice, and leaves the rest for the next frame.
+	limit := started.Add(budget)
+	if state.pumpOpen {
+		if state.pumpWindow.Before(limit) {
+			limit = state.pumpWindow
+		}
+	} else {
+		state.pumpWindow, state.pumpOpen = limit, true
+	}
 	consumed := 0
 	for consumed < len(data) {
 		chunk := data[consumed:]
@@ -1595,7 +1615,7 @@ func (state *State) pumpFor(session *Session, budget time.Duration) {
 		}
 		consumed += len(chunk)
 		state.applyOutput(session, chunk, wasExec)
-		if !sliced || time.Since(started) >= budget {
+		if !sliced || !time.Now().Before(limit) {
 			break
 		}
 	}
@@ -2846,7 +2866,7 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	}
 	// Dialogs own the wheel even over their backdrop. Menus and scrollable
 	// dialogs above have their own handlers; nothing behind them should move.
-	if state.modal != modalNone || state.knownHosts.action != knownHostsActionNone ||
+	if state.modal != modalNone || state.monitorProcessDetailsOpen() || state.knownHosts.action != knownHostsActionNone ||
 		(state.aiSettingsVisible() && state.ai.cfg.dialog != aiDialogNone) {
 		return gfx.EventResult{Handled: true}
 	}
@@ -2881,6 +2901,13 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	// The command bar is a strip of its own below the panes: a wheel over it
 	// moves its chips sideways rather than scrolling a terminal behind it.
 	if result, handled := state.scrollCommandsBar(event); handled {
+		return result
+	}
+	// An open file dialog owns the wheel over its backdrop; only its own list
+	// takes it, and the panel behind does not move.
+	if state.sftpFileDialogOpen() {
+		result := state.windowPage().RouteWheel(event)
+		result.Handled = true
 		return result
 	}
 	// A wheel over a control of the files panel belongs to the panel's list. The

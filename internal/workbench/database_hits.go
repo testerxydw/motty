@@ -52,7 +52,28 @@ var (
 	hitNewConnectionProtocol   = tree.Sub(databaseHits, tree.Name("new-connection-protocol"))
 	hitNewConnectionProfile    = tree.Sub(databaseHits, tree.Name("new-connection-profile"))
 	hitNewConnectionNewProfile = tree.ID(databaseHits, "new-connection-new-profile")
+
+	// The new-tab picker's database rows sit in the database feature, past the
+	// host rows' item numbers, so the two lists cannot hand out the same row.
+	hitConnectPickDatabase = tree.Sub(databaseHits, tree.Name("connect-pick-database"))
 )
+
+func connectPickDatabaseID(index int) gfx.ID {
+	return hitConnectPickDatabase.At(hostsPanelDatabaseKeyBase + index)
+}
+
+// connectPickDatabaseIndex reads a picker row's profile index back from its
+// identity; ok is false for any other row.
+func connectPickDatabaseIndex(id gfx.ID) (index int, ok bool) {
+	if id.Scope() != hitConnectPickDatabase {
+		return 0, false
+	}
+	at, ok := id.In(hitConnectPickDatabase)
+	if !ok || at < hostsPanelDatabaseKeyBase {
+		return 0, false
+	}
+	return at - hostsPanelDatabaseKeyBase, true
+}
 
 func databaseTabID(id uint32) gfx.ID {
 	return databaseTabList.At(int(id))

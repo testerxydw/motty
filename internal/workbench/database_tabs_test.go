@@ -10,9 +10,11 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
+	"slices"
 )
 
 func databaseTabFixture(t *testing.T, state *State, id uint32, name, database string) *databaseWindow {
@@ -329,5 +331,46 @@ func TestClosingSFTPTabSelectsNeighboringDatabaseTab(t *testing.T) {
 	state.removeSFTPTab(file)
 	if state.activeDatabaseWindow() != window {
 		t.Fatalf("closing file tab selected section %d, want database %d", state.activeSection, window.id)
+	}
+}
+
+func TestNewTabPickerListsAndOpensSavedDatabaseProfiles(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 8)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	state.database.profiles = []databaseProfile{
+		{ID: "cache", Name: "Prod Cache", Kind: dbclient.Redis, Address: "10.0.0.2:6379"},
+		{ID: "orders", Name: "Orders", Kind: dbclient.MySQL, Address: "10.0.0.1:3306", Database: "orders"},
+	}
+
+	state.Click(hitNewTab)
+	if state.modal != modalCommandPalette || !state.commandPalette.connect {
+		t.Fatalf("modal=%d connect=%v", state.modal, state.commandPalette.connect)
+	}
+	rows := pickerRowLabels(state)
+	if !slices.Equal(rows[len(rows)-3:], []string{state.messages.Database.SidebarGroup, "Orders", "Prod Cache"}) {
+		t.Fatalf("picker rows = %v, want the database group with its profiles last", rows)
+	}
+	// A search keeps the rows it matches, headed by no group.
+	state.commandPalette.search.Insert("orders")
+	state.refreshCommandPalette()
+	if got := pickerRowLabels(state); !slices.Equal(got, []string{"Orders"}) {
+		t.Fatalf("search rows = %v", got)
+	}
+	state.commandPalette.search.ReplaceRange(text.Range{Start: 0, End: state.commandPalette.search.RuneCount()}, "")
+	state.refreshCommandPalette()
+
+	clickPickerRow(t, state, "Prod Cache")
+	if state.modal != modalNone {
+		t.Fatalf("modal=%d: choosing a profile must close the picker", state.modal)
+	}
+	if state.activeSection != sectionDatabaseView || state.databaseTabCount() != 1 {
+		t.Fatalf("section=%d tabs=%d", state.activeSection, state.databaseTabCount())
+	}
+	window := state.activeDatabaseWindow()
+	if window == nil || window.profile.ID != "cache" {
+		t.Fatalf("active window = %+v", window)
 	}
 }

@@ -131,6 +131,7 @@ func (state *State) eachConnectPickerCandidate(add func(connectPickerCandidate))
 			}
 		}
 	}
+	state.databaseConnectPickerCandidates(add)
 }
 
 // shellsListed rebuilds an open picker when the WSL distributions have been
@@ -225,6 +226,13 @@ func (state *State) clickConnectPick(id gfx.ID) bool {
 		}
 		state.pendingWorkspace, state.pendingPane = 0, 0
 		state.newHostSession(host)
+	case id.Scope() == hitConnectPickDatabase:
+		index, ok := connectPickDatabaseIndex(id)
+		if !ok || index < 0 || index >= len(state.database.profiles) {
+			return true
+		}
+		state.pendingWorkspace, state.pendingPane = 0, 0
+		state.openDatabaseProfileByID(state.database.profiles[index].ID)
 	default:
 		return false
 	}

@@ -39,7 +39,7 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		"terminal_toolbar_position": true,
 		"terminal_toolbar_size":     true,
 		"terminal_find":             true,
-		"workspace":                 true, "active_session": true, "shortcuts": true, "identity_files": true, "agent_hosts": true, "agent_host_mode": true, "sessions": true, "deck": true, "sync": true,
+		"workspace":                 true, "active_session": true, "shortcuts": true, "global_toggle_shortcut": true, "identity_files": true, "agent_hosts": true, "agent_host_mode": true, "sessions": true, "deck": true, "sync": true,
 		// The generation of default chords this computer's table was reconciled
 		// against: which defaults a build ships is not another device's business.
 		"shortcut_defaults_generation": true,
@@ -165,11 +165,12 @@ func richState() savedState {
 		Proxies:              []savedProxy{{TargetAddress: "a.example.com", TargetUser: "me", TargetPort: 2222, JumpAddress: "b.example.com", JumpUser: "me", JumpPort: 22}},
 		Autofill:             []savedAutofill{{ID: "r1", Name: "sudo", Pattern: "password", Send: "vault"}},
 
-		SFTPBookmarks: []savedBookmark{{Host: "host_a", Path: "/var/log"}},
-		Shortcuts:     []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
-		OutboundProxy: &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
-		IdentityFiles: []string{"/Users/me/.ssh/id_ed25519"},
-		Workspace:     "settings",
+		SFTPBookmarks:        []savedBookmark{{Host: "host_a", Path: "/var/log"}},
+		Shortcuts:            []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
+		GlobalToggleShortcut: &savedGlobalShortcut{Key: " ", Modifiers: 4},
+		OutboundProxy:        &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
+		IdentityFiles:        []string{"/Users/me/.ssh/id_ed25519"},
+		Workspace:            "settings",
 	}
 }
 

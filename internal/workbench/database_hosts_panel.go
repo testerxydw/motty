@@ -126,6 +126,37 @@ func (state *State) databaseSidebarSearchLabel() string {
 	return state.messages.Database.SidebarSearchPlaceholder
 }
 
+// databaseConnectPickerCandidates lists the saved profiles the new-tab picker
+// offers after the hosts, under a virtual group built here so the picker's own
+// heading, sorting and recency logic treat them like hosts from one group. The
+// candidate's item number is the profile's place in state.database.profiles,
+// kept so a hit always names the bookmark the row was built from.
+func (state *State) databaseConnectPickerCandidates(add func(connectPickerCandidate)) {
+	if len(state.database.profiles) == 0 {
+		return
+	}
+	group := &hostGroup{Name: state.messages.Database.SidebarGroup, Count: strconv.Itoa(len(state.database.profiles))}
+	indexes := make([]int, 0, len(state.database.profiles))
+	for index := range state.database.profiles {
+		indexes = append(indexes, index)
+	}
+	sort.SliceStable(indexes, func(left, right int) bool {
+		first, second := state.database.profiles[indexes[left]], state.database.profiles[indexes[right]]
+		firstGroup, secondGroup := databaseSidebarGroupName(first), databaseSidebarGroupName(second)
+		if (firstGroup == "") != (secondGroup == "") {
+			return secondGroup == ""
+		}
+		if firstGroup != secondGroup {
+			return strings.ToLower(firstGroup) < strings.ToLower(secondGroup)
+		}
+		return strings.ToLower(first.Name) < strings.ToLower(second.Name)
+	})
+	for _, index := range indexes {
+		profile := state.database.profiles[index]
+		add(connectPickerCandidate{label: profile.Name, detail: databaseCatalogDetail(profile), target: connectPickDatabaseID(index), group: group})
+	}
+}
+
 // databaseSidebarRowAt is the database view of one session-manager row: the
 // database rows are the panel's tail, so its position names the row.
 func (state *State) databaseSidebarRowAt(i int) (databaseSidebarRow, bool) {

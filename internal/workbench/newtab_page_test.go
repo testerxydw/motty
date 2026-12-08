@@ -64,8 +64,8 @@ func TestNewTabPageEditsAndAddsHosts(t *testing.T) {
 	}
 	state.modal = modalNone
 	newTabClick(t, state, hitNewTabHostNew)
-	if state.modal != modalNewHost || state.hostDialogMode != hostDialogAdd {
-		t.Fatalf("modal %d mode %d: the footer button must open the add dialog", state.modal, state.hostDialogMode)
+	if state.modal != modalNewConnection {
+		t.Fatalf("modal %d: the footer button must open the new-connection picker", state.modal)
 	}
 	if len(state.deck.Workspaces(nil)) != before {
 		t.Fatalf("tabs %d -> %d: opening the dialogs must create no tab", before, len(state.deck.Workspaces(nil)))

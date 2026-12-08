@@ -107,9 +107,17 @@ func (state *State) rebuildRecentConnectPicker(rawQuery string) {
 		if item.group != nil {
 			group = state.hostGroupLabel(*item.group)
 		}
+		at := state.recentConnections[item.key]
+		// A database profile keeps its own last-opened time; its rows stand for
+		// the bookmark, which a saved-host recency key never names.
+		if index, ok := connectPickDatabaseIndex(item.target); ok {
+			if profile, ok := state.databaseSidebarProfile(index); ok {
+				at = time.Unix(profile.LastOpenedAt, 0)
+			}
+		}
 		candidates = append(candidates, candidate{
 			entry: commandPaletteEntry{label: item.label, detail: item.detail, search: search, target: item.target, searchOnly: item.searchOnly},
-			group: group, at: state.recentConnections[item.key],
+			group: group, at: at,
 		})
 	})
 	slices.SortStableFunc(candidates, func(a, b candidate) int { return -a.at.Compare(b.at) })
