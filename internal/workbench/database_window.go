@@ -213,7 +213,9 @@ var (
 	hitDatabaseWindowRedisKeyHorizontalScrollbar  = tree.ID(databaseWindowHits, "redis-key-horizontal-scrollbar")
 	hitDatabaseWindowRedisCopy                    = tree.ID(databaseWindowHits, "redis-copy-key")
 	hitDatabaseWindowRedisCopyValue               = tree.ID(databaseWindowHits, "redis-copy-value")
-	hitDatabaseWindowRedisFormat                  = tree.ID(databaseWindowHits, "redis-format")
+	hitDatabaseWindowRedisViewJSON                = tree.ID(databaseWindowHits, "redis-view-json")
+	hitDatabaseWindowRedisViewLine                = tree.ID(databaseWindowHits, "redis-view-line")
+	hitDatabaseWindowRedisViewRaw                 = tree.ID(databaseWindowHits, "redis-view-raw")
 	hitDatabaseWindowRedisMonitorOpen             = tree.ID(databaseWindowHits, "redis-monitor-open")
 	hitDatabaseWindowRedisDeleteSelected          = tree.ID(databaseWindowHits, "redis-delete-selected")
 	hitDatabaseWindowRedisPagePrevious            = tree.ID(databaseWindowHits, "redis-page-previous")
@@ -1466,10 +1468,20 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.loadRedisKeyspace("0", true)
 	case id == hitDatabaseWindowRedisMatchReset:
 		w.resetRedisKeyspaceMatch()
-	case id == hitDatabaseWindowRedisFormat:
+	case id == hitDatabaseWindowRedisViewJSON, id == hitDatabaseWindowRedisViewLine, id == hitDatabaseWindowRedisViewRaw:
 		if browser := w.redisBrowser; browser != nil {
-			browser.detailFormatted = !browser.detailFormatted
-			w.invalidate()
+			view := redisViewJSON
+			switch id {
+			case hitDatabaseWindowRedisViewLine:
+				view = redisViewLine
+			case hitDatabaseWindowRedisViewRaw:
+				view = redisViewRaw
+			}
+			if browser.detailView != view {
+				browser.detailView = view
+				browser.detailJSONRevision++
+				w.invalidate()
+			}
 		}
 	case id == hitDatabaseWindowRedisCopyValue:
 		w.copyRedisKeyValue()

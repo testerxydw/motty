@@ -452,7 +452,7 @@ func TestDatabaseRedisReadOnlyRejectsKeyManagement(t *testing.T) {
 	}
 }
 
-func TestDatabaseRedisDetailPanePreviewsValueWithFormatToggle(t *testing.T) {
+func TestDatabaseRedisDetailPaneViewToggleAndCopy(t *testing.T) {
 	options := testOptions(t)
 	options.Invalidate = func() {}
 	state := newTestState(t, options)
@@ -479,12 +479,13 @@ func TestDatabaseRedisDetailPanePreviewsValueWithFormatToggle(t *testing.T) {
 	state.activateDatabaseTab(w.id)
 	var canvas gfx.Canvas
 	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
-	format, ok := hitByID(&canvas, hitDatabaseWindowRedisFormat)
-	if !ok {
-		t.Fatal("the format toggle was not painted")
+	for _, id := range []gfx.ID{hitDatabaseWindowRedisViewJSON, hitDatabaseWindowRedisViewLine, hitDatabaseWindowRedisViewRaw} {
+		if _, ok := hitByID(&canvas, id); !ok {
+			t.Fatal("the view toggle was not painted")
+		}
 	}
-	if format.Disabled {
-		t.Fatal("a JSON value should enable the format toggle")
+	if hit, ok := hitByID(&canvas, hitDatabaseWindowRedisViewJSON); !ok || !hit.Checked {
+		t.Fatalf("json view ok=%v checked=%v, want the default checked json view", ok, hit.Checked)
 	}
 	if _, ok := hitByID(&canvas, hitDatabaseWindowRedisCopyValue); !ok {
 		t.Fatal("the copy value button was not painted")
@@ -496,36 +497,89 @@ func TestDatabaseRedisDetailPanePreviewsValueWithFormatToggle(t *testing.T) {
 	if copied != compact {
 		t.Fatalf("copied %q, want %q", copied, compact)
 	}
-	// 切到格式化后显示缩进 JSON，再切回原文。
-	w.act(hitDatabaseWindowRedisFormat)
-	if !w.redisBrowser.detailFormatted {
-		t.Fatal("the format action did not switch formatting on")
+	// 行视图是紧凑单行 JSON，原文视图回到原始文本。
+	w.act(hitDatabaseWindowRedisViewLine)
+	if w.redisBrowser.detailView != redisViewLine {
+		t.Fatal("the line view action did not switch the detail view")
 	}
-	want := "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"
-	if got := w.redisDetailJSON(); got != want {
-		t.Fatalf("formatted value = %q, want %q", got, want)
+	if got := w.redisDetailCompactJSON(); got != `{"a":[1,2],"b":1}` {
+		t.Fatalf("compact value = %q", got)
 	}
-	var pressed gfx.Canvas
-	state.Paint(&pressed, gfx.Size{Width: 1400, Height: 900})
-	if hit, ok := hitByID(&pressed, hitDatabaseWindowRedisFormat); !ok || !hit.Checked {
-		t.Fatalf("pressed format toggle ok=%v checked=%v", ok, hit.Checked)
+	w.act(hitDatabaseWindowRedisViewRaw)
+	if w.redisBrowser.detailView != redisViewRaw {
+		t.Fatal("the raw view action did not switch the detail view")
 	}
-	w.act(hitDatabaseWindowRedisFormat)
-	if w.redisBrowser.detailFormatted {
-		t.Fatal("a second format action did not switch formatting off")
+	w.act(hitDatabaseWindowRedisViewJSON)
+	if w.redisBrowser.detailView != redisViewJSON {
+		t.Fatal("the json view action did not switch the detail view back")
 	}
-	// 非 JSON 值不可格式化。
+	// 非 JSON 值只有原文可用；复制值仍可用。
 	w.redisBrowser.detailResult.Rows[0][3] = "plain text"
-	if w.redisDetailJSON() != "" {
-		t.Fatal("a plain text value was accepted for formatting")
-	}
 	var plain gfx.Canvas
 	state.Paint(&plain, gfx.Size{Width: 1400, Height: 900})
-	if hit, ok := hitByID(&plain, hitDatabaseWindowRedisFormat); !ok || !hit.Disabled {
-		t.Fatalf("plain value format toggle ok=%v disabled=%v", ok, hit.Disabled)
+	for _, id := range []gfx.ID{hitDatabaseWindowRedisViewJSON, hitDatabaseWindowRedisViewLine} {
+		if hit, ok := hitByID(&plain, id); !ok || !hit.Disabled {
+			t.Fatalf("plain value view toggle ok=%v disabled=%v, want disabled", ok, hit.Disabled)
+		}
 	}
-	// 复制值在值面板上仍然可用。
+	if hit, ok := hitByID(&plain, hitDatabaseWindowRedisViewRaw); !ok || hit.Disabled {
+		t.Fatalf("raw view toggle ok=%v disabled=%v, want enabled", ok, hit.Disabled)
+	}
 	if _, ok := hitByID(&plain, hitDatabaseWindowRedisCopyValue); !ok {
 		t.Fatal("the copy value button disappeared for a plain value")
+	}
+}
+
+func TestDatabaseRedisInspectFetchesElementCount(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		kind      string
+		count     string
+		countFail bool
+		wantCount int64
+		wantValid bool
+	}{
+		{"hash", "hash", "3", false, 3, true},
+		{"list", "list", "7", false, 7, true},
+		{"count denied", "hash", "", true, 0, false},
+		{"string", "string", "", false, 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &sessionDatabaseClient{kind: dbclient.Redis}
+			client.query = func(_ context.Context, statement string, _ int) (dbclient.Result, error) {
+				switch {
+				case strings.HasPrefix(statement, "TYPE "):
+					return dbclient.Result{Rows: [][]string{{test.kind}}}, nil
+				case strings.HasPrefix(statement, "TTL "):
+					return dbclient.Result{Rows: [][]string{{"-1"}}}, nil
+				case strings.HasPrefix(statement, "GET "):
+					return dbclient.Result{Rows: [][]string{{"v"}}}, nil
+				case strings.HasPrefix(statement, "HSCAN "), strings.HasPrefix(statement, "LRANGE "),
+					strings.HasPrefix(statement, "SSCAN "), strings.HasPrefix(statement, "ZRANGE "),
+					strings.HasPrefix(statement, "XRANGE "):
+					return dbclient.Result{Rows: [][]string{{"0"}, {"member", "v"}}}, nil
+				}
+				if statement == redisCountStatement(test.kind, "h") {
+					if test.countFail {
+						return dbclient.Result{}, errors.New("count denied")
+					}
+					return dbclient.Result{Rows: [][]string{{test.count}}}, nil
+				}
+				return dbclient.Result{}, errors.New("unexpected statement " + statement)
+			}
+			w, posted := sessionFixture(t, dbclient.Redis, client)
+			w.resetRedisBrowser()
+			w.inspectRedisKey("h")
+			drainDatabasePosts(t, posted, func() bool { return !w.running })
+			if w.resultError != "" {
+				t.Fatalf("inspection failed: %q", w.resultError)
+			}
+			if w.redisBrowser.detailCount != test.wantCount || w.redisBrowser.detailCountValid != test.wantValid {
+				t.Fatalf("count=%d valid=%v, want %d/%v", w.redisBrowser.detailCount, w.redisBrowser.detailCountValid, test.wantCount, test.wantValid)
+			}
+			if w.redisBrowser.detailView != redisViewJSON {
+				t.Fatalf("detail view = %d, want the json default", w.redisBrowser.detailView)
+			}
+		})
 	}
 }

@@ -2,7 +2,6 @@ package workbench
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -14,6 +13,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/textview"
 	"motty/internal/dbclient"
 	"motty/internal/i18n"
 )
@@ -54,12 +54,16 @@ type databaseRedisBrowser struct {
 	sortColumn  int
 	sortDesc    bool
 	// 值面板独立于键表与主结果，避免互相串选；点击键名后显示整段值文本。
-	detailKey       string
-	detailSet       bool
-	detailResult    dbclient.Result
-	detailFormatted bool
-	detailSplit     ui.SplitterState
-	pendingEdit     bool
+	detailKey          string
+	detailSet          bool
+	detailResult       dbclient.Result
+	detailView         uint8 // redisViewJSON / redisViewLine / redisViewRaw
+	detailCount        int64 // 复杂类型的元素个数（HLEN/LLEN/SCARD/ZCARD/XLEN）
+	detailCountValid   bool  // count 命令成功才置位
+	detailSplit        ui.SplitterState
+	detailTextView     *textview.View // JSON 高亮视图状态（懒建，回退路径下不使用）
+	detailJSONRevision uint64         // 值或视图切换时递增，让 textview 重排
+	pendingEdit        bool
 	// 键表复选框的多选集合：keySelection 是 viva 的行号语义（渲染时同步），
 	// selectedKeys 按键名持有真实选择，行序随扫描或排序变化时保留。
 	keySelection ui.Selection
@@ -507,12 +511,24 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 	browser.detailKey, browser.detailSet = key, true
 	statement := "TYPE " + quoteRedisArgument(key)
 	w.setQuery(statement)
+	var detailCount int64
+	var detailCountValid bool
 	w.executeWith(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
-		return runRedisKeyInspection(ctx, client, key, limit)
+		result, err := runRedisKeyInspection(ctx, client, key, limit)
+		if err != nil {
+			return dbclient.Result{}, err
+		}
+		// 元素个数是详情头部的一条轻量只读附加命令；失败只降级不报错。
+		if count, ok := runRedisKeyElementCount(ctx, client, key, databaseResultCell(result, 0, 1)); ok {
+			detailCount, detailCountValid = count, true
+		}
+		return result, nil
 	}, true, func() {
 		// 检查结果复制到值面板的独立来源，避免后续扫描覆盖主结果。
 		browser.detailResult = w.result
-		browser.detailFormatted = false
+		browser.detailCount, browser.detailCountValid = detailCount, detailCountValid
+		browser.detailView = redisViewJSON
+		browser.detailJSONRevision++
 		browser.detailKey, browser.detailSet = key, true
 		// 键表与侧栏同步高亮选中的键。
 		for index, row := range browser.rows {
@@ -528,6 +544,43 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 			w.openResultEditor()
 		}
 	})
+}
+
+// redisCountStatement is the element-count command of a collection key; other
+// kinds have none and report their size by byte length instead.
+func redisCountStatement(kind, key string) string {
+	argument := quoteRedisArgument(key)
+	switch strings.ToLower(kind) {
+	case "hash":
+		return "HLEN " + argument
+	case "list":
+		return "LLEN " + argument
+	case "set":
+		return "SCARD " + argument
+	case "zset":
+		return "ZCARD " + argument
+	case "stream":
+		return "XLEN " + argument
+	}
+	return ""
+}
+
+// runRedisKeyElementCount runs a collection key's count command and parses the
+// reply; ok is false for non-collection keys and failed counts.
+func runRedisKeyElementCount(ctx context.Context, client databaseClient, key, kind string) (int64, bool) {
+	statement := redisCountStatement(kind, key)
+	if statement == "" {
+		return 0, false
+	}
+	result, err := runDatabaseCommand(ctx, client, dbclient.Redis, statement, 1)
+	if err != nil {
+		return 0, false
+	}
+	count, err := strconv.ParseInt(strings.TrimSpace(databaseResultCell(result, 0, 0)), 10, 64)
+	if err != nil || count < 0 {
+		return 0, false
+	}
+	return count, true
 }
 
 func (w *databaseWindow) openRedisKeyForm(form string) {
@@ -673,13 +726,10 @@ func (w *databaseWindow) declareRedisActions(c ui.C) {
 		w.invalidate()
 	})
 	databaseActionGroupSeparator(c)
-	// 键组：作用在选中键上的入口。
+	// 键组：作用在选中键上的入口；复制键名/TTL/重命名 已迁到详情头部，对齐 ARDM。
 	databaseActionButton(c, m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
 	_, selected := w.selectedObjectName()
-	databaseActionButton(c, m.RedisCopyKey, lucideIcons[iconCopy], hitDatabaseWindowRedisCopy, !selected || w.running, func() { w.copyRedisKeyName() })
 	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
-	databaseActionButton(c, m.RedisTTL, gfx.Icon{}, hitDatabaseWindowRedisTTL, !selected || w.running, func() { w.openRedisKeyForm("ttl") })
-	databaseActionButton(c, m.RedisRename, gfx.Icon{}, hitDatabaseWindowRedisRename, !selected || w.running, func() { w.openRedisKeyForm("rename") })
 	// 删除单入口：多选显示批量并走批量路径，否则走单键删除，避免相邻按钮语义分叉。
 	batch := w.redisDeleteActionBatch()
 	deleteDisabled := w.running || (!batch && !w.canDeleteResult())
@@ -690,15 +740,24 @@ func (w *databaseWindow) declareRedisActions(c ui.C) {
 		}
 		w.deleteRedisKey()
 	})
-	databaseActionGroupSeparator(c)
-	// 过滤组：MATCH 输入与应用。
-	ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(150).Height(28)
-	databaseActionButton(c, m.Apply, gfx.Icon{}, hitDatabaseWindowRedisMatchApply, w.running, func() {
-		w.loadRedisKeyspace("0", true)
+}
+
+// declareRedisSearchBar is the MATCH row right above the key grid, where ARDM
+// puts filtering; the apply/reset behavior is the left column's old pair.
+func (w *databaseWindow) declareRedisSearchBar(c ui.C) {
+	browser := w.redisBrowser
+	m := w.owner.messages.Database
+	ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(280).Height(28)
+		if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.running).Clicked() {
+			c.After(func() { w.loadRedisKeyspace("0", true) })
+		}
+		if browser.pattern != "" {
+			if ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.running).Clicked() {
+				c.After(func() { w.resetRedisKeyspaceMatch() })
+			}
+		}
 	})
-	if browser.pattern != "" {
-		databaseActionButton(c, m.Reset, gfx.Icon{}, hitDatabaseWindowRedisMatchReset, w.running, func() { w.resetRedisKeyspaceMatch() })
-	}
 }
 
 func redisKeyColumns(m i18n.DatabaseMessages) []components.TableColumn {
@@ -774,12 +833,17 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 		}
 		// 复选框列挂在 TableState 的 Selection 上，与行点击查看值互不影响。
 		browser.table.Selection = &browser.keySelection
+		// MATCH 独立搜索栏：键表正上方一行，对齐 ARDM 布局。
+		w.declareRedisSearchBar(c)
+		// 类型列的彩色徽标是表格之上的覆盖绘制：几何来自上一次绘制的 CellRect 记录。
 		area := ui.Table(c, &browser.table, ui.TableSpec{
 			Rows: hitDatabaseWindowRedisKeys, Columns: redisKeyColumns(m),
 			Source: &browser.source, Scrollbar: hitDatabaseWindowRedisKeyScrollbar,
 			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
 			HorizontalScrollbar: hitDatabaseWindowRedisKeyHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 			Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
+		}).DrawOver(func(d *ui.DrawContext) {
+			paintRedisTypeBadges(d, browser.rows, &browser.table, 1, pal)
 		}).Grow(1).Shrink(1)
 		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
 			key := browser.rows[row][0]
@@ -828,109 +892,6 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 		ui.Splitter(c, &browser.detailSplit).Mins(160, 120).Label(m.Value)
 		w.declareRedisDetail(c)
 	})
-}
-
-// declareRedisDetail is the read-only value pane under the key grid. Clicking a
-// key previews its whole value as text, like the MySQL cell inspector; the
-// format toggle pretty-prints JSON values.
-func (w *databaseWindow) declareRedisDetail(c ui.C) {
-	browser := w.redisBrowser
-	if browser == nil {
-		return
-	}
-	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(0).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Row(c).Height(32).Shrink(0).Gap(10).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
-			title := m.RedisSelectKeyHint
-			if browser.detailSet {
-				title = browser.detailKey
-			}
-			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(1).Ellipsis()
-			if browser.detailSet {
-				meta := make([]string, 0, 2)
-				if kind := browser.types[browser.detailKey]; kind != "" {
-					meta = append(meta, kind)
-				}
-				if ttl, ok := browser.ttls[browser.detailKey]; ok {
-					meta = append(meta, redisTTLLabel(ttl, m.RedisNoExpiry))
-				}
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
-				formattable := w.redisDetailJSON() != ""
-				formatLabel := m.InspectorFormat
-				if browser.detailFormatted {
-					formatLabel = m.InspectorRaw
-				}
-				if ui.Button(c, formatLabel).Small().Ghost().
-					HitWith(hitDatabaseWindowRedisFormat, formatLabel, gfx.HitOptions{Role: gfx.RoleButton, Checked: browser.detailFormatted, Selected: browser.detailFormatted}).
-					Disabled(!formattable).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowRedisFormat) })
-				}
-				if ui.Button(c, m.RedisCopyValue).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopyValue, m.RedisCopyValue).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowRedisCopyValue) })
-				}
-				if ui.Button(c, m.Edit).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowEdit) })
-				}
-			} else {
-				ui.Spacer(c)
-			}
-		})
-		ui.Divider(c).Background(pal.line)
-		if !browser.detailSet {
-			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
-				ui.Icon(c, lucideIcons[iconHardDrive]).Size(30, 30).Color(pal.muted).Shrink(0)
-				ui.Paragraph(c, m.RedisSelectKeyHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).TextCenter().Pad(8)
-			})
-			return
-		}
-		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
-			value := w.redisDetailValue()
-			if browser.detailFormatted {
-				if pretty := w.redisDetailJSON(); pretty != "" {
-					value = pretty
-				}
-			}
-			ui.Wrap(c, value).Mono().FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(21).PadSides(10, 6, 8, 10).FillWidth()
-		})
-	})
-}
-
-// redisDetailValue is the inspected key's whole value column: the inspection
-// packs every element of a collection key into it, one line per member.
-func (w *databaseWindow) redisDetailValue() string {
-	browser := w.redisBrowser
-	if browser == nil || !browser.detailSet {
-		return ""
-	}
-	return databaseResultCell(browser.detailResult, 0, 3)
-}
-
-// redisDetailJSON indents the inspected value when it parses as JSON, so a long
-// JSON key reads like the MySQL inspector's formatted preview; other values
-// keep the raw text and stay unformattable.
-func (w *databaseWindow) redisDetailJSON() string {
-	value := w.redisDetailValue()
-	if value == "" || len(value) > databaseSQLFormatLimit {
-		return ""
-	}
-	var parsed any
-	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
-		return ""
-	}
-	pretty, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		return ""
-	}
-	return string(pretty)
-}
-
-func (w *databaseWindow) copyRedisKeyValue() {
-	value := w.redisDetailValue()
-	if value == "" {
-		return
-	}
-	m := w.owner.messages.Database
-	w.copyDatabaseText(value, m.CellCopied, m.CellCopyFailed)
 }
 
 func (w *databaseWindow) copyRedisKeyName() {

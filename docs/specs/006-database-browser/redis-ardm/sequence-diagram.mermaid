@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant U as 用户
+    participant DP as declareRedisDataPage
+    participant CT as declareRedisSearchBar(新)
+    participant IK as inspectRedisKey
+    participant EX as executeWith 闭包
+    participant DT as declareRedisDetail(新文件)
+    participant HL as redisJSONSpans/tokenizer
+
+    U->>DP: 点击键行
+    DP->>IK: inspectRedisKey(key)
+    IK->>EX: TYPE/TTL/GET(既有) + HLEN/LLEN/SCARD…(新增 count)
+    EX-->>IK: detailResult + detailCount
+    IK->>DP: invalidate
+    DP->>CT: 绘制独立搜索栏(MATCH 输入)
+    CT->>IK: loadRedisKeyspace("0", true)
+    U->>DT: 查看详情头部
+    DT->>DT: redisBreadcrumbSegments(key) 分段渲染
+    DT->>DT: 长度=string字节 / 元素=detailCount
+    U->>DT: 点 行/JSON/原文 三态按钮(hit ID 新增)
+    DT->>HL: JSON 视图: textview.Declare(Spec.Spans=redisJSONSpans)
+    HL-->>DT: 按行 token 着色(仅屏幕内行回调)
+    U->>DT: 点 设置TTL/复制/重命名(详情头)
+    DT->>DT: openRedisKeyForm("ttl"/"rename") / copyRedisKeyName
