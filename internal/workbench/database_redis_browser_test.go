@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -448,5 +449,83 @@ func TestDatabaseRedisReadOnlyRejectsKeyManagement(t *testing.T) {
 	w.submitRedisKeyForm()
 	if w.confirmQuery || w.pendingWrite != nil {
 		t.Fatal("read-only connection accepted Redis key management")
+	}
+}
+
+func TestDatabaseRedisDetailPanePreviewsValueWithFormatToggle(t *testing.T) {
+	options := testOptions(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	w := databaseTabFixture(t, state, 906, "Redis", "")
+	w.profile.Kind = dbclient.Redis
+	w.profile.Address = "127.0.0.1:6379"
+	w.client = &fakeDatabaseClient{kind: dbclient.Redis}
+	w.browserTab = databaseBrowserData
+	w.resetRedisBrowser()
+	w.redisMatchField.Bind(&w.redisBrowser.draftPattern)
+	w.redisJumpField.Bind(&w.redisBrowser.jump)
+	w.redisFormKeyField.Bind(&w.redisBrowser.formKey)
+	w.redisFormValueField.Bind(&w.redisBrowser.formValue)
+	w.redisFormTTLField.Bind(&w.redisBrowser.formTTL)
+	compact := `{"b":1,"a":[1,2]}`
+	w.result = dbclient.Result{
+		Columns: []string{"Key", "Type", "TTL", "Value"},
+		Rows:    [][]string{{"config", "string", "-1", compact}},
+	}
+	w.resultColumns = slices.Clone(w.result.Columns)
+	w.rows.rows = &w.result.Rows
+	w.rebuildResultColumns()
+	seedRedisSelection(t, w, "string")
+	state.activateDatabaseTab(w.id)
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	format, ok := hitByID(&canvas, hitDatabaseWindowRedisFormat)
+	if !ok {
+		t.Fatal("the format toggle was not painted")
+	}
+	if format.Disabled {
+		t.Fatal("a JSON value should enable the format toggle")
+	}
+	if _, ok := hitByID(&canvas, hitDatabaseWindowRedisCopyValue); !ok {
+		t.Fatal("the copy value button was not painted")
+	}
+	// 复制值取原始值。
+	var copied string
+	state.options.SetClipboardText = func(value string) error { copied = value; return nil }
+	w.act(hitDatabaseWindowRedisCopyValue)
+	if copied != compact {
+		t.Fatalf("copied %q, want %q", copied, compact)
+	}
+	// 切到格式化后显示缩进 JSON，再切回原文。
+	w.act(hitDatabaseWindowRedisFormat)
+	if !w.redisBrowser.detailFormatted {
+		t.Fatal("the format action did not switch formatting on")
+	}
+	want := "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"
+	if got := w.redisDetailJSON(); got != want {
+		t.Fatalf("formatted value = %q, want %q", got, want)
+	}
+	var pressed gfx.Canvas
+	state.Paint(&pressed, gfx.Size{Width: 1400, Height: 900})
+	if hit, ok := hitByID(&pressed, hitDatabaseWindowRedisFormat); !ok || !hit.Checked {
+		t.Fatalf("pressed format toggle ok=%v checked=%v", ok, hit.Checked)
+	}
+	w.act(hitDatabaseWindowRedisFormat)
+	if w.redisBrowser.detailFormatted {
+		t.Fatal("a second format action did not switch formatting off")
+	}
+	// 非 JSON 值不可格式化。
+	w.redisBrowser.detailResult.Rows[0][3] = "plain text"
+	if w.redisDetailJSON() != "" {
+		t.Fatal("a plain text value was accepted for formatting")
+	}
+	var plain gfx.Canvas
+	state.Paint(&plain, gfx.Size{Width: 1400, Height: 900})
+	if hit, ok := hitByID(&plain, hitDatabaseWindowRedisFormat); !ok || !hit.Disabled {
+		t.Fatalf("plain value format toggle ok=%v disabled=%v", ok, hit.Disabled)
+	}
+	// 复制值在值面板上仍然可用。
+	if _, ok := hitByID(&plain, hitDatabaseWindowRedisCopyValue); !ok {
+		t.Fatal("the copy value button disappeared for a plain value")
 	}
 }

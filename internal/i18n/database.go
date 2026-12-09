@@ -258,6 +258,7 @@ type DatabaseMessages struct {
 	RedisMonitorLinesFmt                                      string
 	RedisTerminal, RedisType, RedisTTLColumn                  string
 	RedisNoExpiry, RedisSelectKeyHint, RedisCopyKey           string
+	RedisCopyValue                                            string
 	RedisDeleteMessage, RedisSummaryUnavailable               string
 	RedisDeleteSelected, RedisDeleteSelectedMessage           string
 	RedisSwitchDatabaseFmt, Actions, BrowseStatsFmt           string
@@ -512,6 +513,7 @@ var englishDatabase = DatabaseMessages{
 	RedisMonitorLinesFmt: "%d lines",
 	RedisTerminal:        "Terminal", RedisType: "Type", RedisTTLColumn: "TTL",
 	RedisNoExpiry: "No expiry", RedisSelectKeyHint: "Click a key to view its value · double-click to edit", RedisCopyKey: "Copy key name",
+	RedisCopyValue:     "Copy value",
 	RedisDeleteMessage: "Delete key %s?", RedisSummaryUnavailable: "Type/TTL unavailable (EVAL disabled)",
 	RedisDeleteSelected: "Delete selected", RedisDeleteSelectedMessage: "Delete %d selected Redis keys?",
 	RedisSwitchDatabaseFmt: "Switched to db%d", Actions: "Actions",
@@ -763,6 +765,7 @@ var chineseDatabase = DatabaseMessages{
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "终端", RedisType: "类型", RedisTTLColumn: "TTL",
 	RedisNoExpiry: "无", RedisSelectKeyHint: "点击键名查看值 · 双击直接编辑", RedisCopyKey: "复制键名",
+	RedisCopyValue:     "复制值",
 	RedisDeleteMessage: "删除键 %s？", RedisSummaryUnavailable: "类型/TTL 不可用（服务器未启用 EVAL）",
 	RedisDeleteSelected: "删除选中", RedisDeleteSelectedMessage: "删除选中的 %d 个 Redis 键？",
 	RedisSwitchDatabaseFmt: "已切换到 db%d", Actions: "动作",
@@ -1014,6 +1017,7 @@ var traditionalDatabase = DatabaseMessages{
 	RedisMonitorLinesFmt: "%d 行",
 	RedisTerminal:        "終端", RedisType: "類型", RedisTTLColumn: "TTL",
 	RedisNoExpiry: "無", RedisSelectKeyHint: "點擊鍵名查看值 · 雙擊直接編輯", RedisCopyKey: "複製鍵名",
+	RedisCopyValue:     "複製值",
 	RedisDeleteMessage: "刪除鍵 %s？", RedisSummaryUnavailable: "類型/TTL 無法取得（伺服器未啟用 EVAL）",
 	RedisDeleteSelected: "刪除選取", RedisDeleteSelectedMessage: "刪除選取的 %d 個 Redis 鍵？",
 	RedisSwitchDatabaseFmt: "已切換至 db%d", Actions: "動作",

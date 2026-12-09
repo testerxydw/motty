@@ -842,8 +842,5 @@ func seedRedisSelection(t *testing.T, w *databaseWindow, kind string) {
 	w.redisBrowser.selected, w.redisBrowser.selectedSet = key, true
 	w.redisBrowser.detailKey, w.redisBrowser.detailSet = key, true
 	w.redisBrowser.detailResult = w.result
-	w.redisBrowser.detailRows = w.result.Rows
-	w.redisBrowser.detailSource.rows = &w.redisBrowser.detailRows
-	w.redisBrowser.detailColumns = slices.Clone(w.columns)
 	w.redisBrowser.types[key] = kind
 }
