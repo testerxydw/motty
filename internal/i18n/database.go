@@ -58,6 +58,12 @@ type DatabaseMessages struct {
 	Writable, ReadOnlyManageTitle                          string
 	ReadOnlyDisable, ReadOnlyRestore                       string
 	ReadOnlyDisableMessage, ReadOnlyDisableAck             string
+	SecurityPanelTitle, SecurityManage                     string
+	StateOn, StateOff                                      string
+	WritesLocked, WritesAllowed                            string
+	ProductionStateFmt, ReadOnlyStateFmt                   string
+	SecurityWriteStateHint                                 string
+	ReadOnlyCatalogOffMessage, ProductionCatalogOffMessage string
 	Save, Cancel                                           string
 
 	ErrorName, ErrorNameTaken         string
@@ -331,7 +337,14 @@ var englishDatabase = DatabaseMessages{
 	ReadOnlyDisable: "Turn off read-only", ReadOnlyRestore: "Restore read-only",
 	ReadOnlyDisableMessage: "Turning off read-only updates this connection's saved profile and immediately allows writes. If this is a production database, the production unlock is still required. Read-only does not replace database permissions.",
 	ReadOnlyDisableAck:     "I understand this changes the connection's default read-only setting",
-	Save:                   "Save", Cancel: "Cancel",
+	SecurityPanelTitle:     "Connection security", SecurityManage: "Security",
+	StateOn: "On", StateOff: "Off",
+	WritesLocked: "Writes locked", WritesAllowed: "Writes allowed",
+	ProductionStateFmt: "Production · %s", ReadOnlyStateFmt: "Read-only · %s",
+	SecurityWriteStateHint:      "Production protection is on and not temporarily unlocked; read-only gates every write.",
+	ReadOnlyCatalogOffMessage:   "Turning off read-only updates the saved profile of %s and immediately allows writes; the confirmation still applies to every write on a protected connection.",
+	ProductionCatalogOffMessage: "Turning off production protection removes the write confirmation gate of %s. Every write would then run without the extra confirmation.",
+	Save:                        "Save", Cancel: "Cancel",
 
 	ErrorName: "Enter a name.", ErrorNameTaken: "A database profile with this name already exists.",
 	ErrorAddress: "Enter host:port with a port from 1 to 65535.", ErrorLogin: "The username or password is too long.",
@@ -583,7 +596,14 @@ var chineseDatabase = DatabaseMessages{
 	ReadOnlyDisable: "关闭只读（持久）", ReadOnlyRestore: "恢复只读",
 	ReadOnlyDisableMessage: "关闭只读会更新当前连接的持久化配置，并立即允许写操作。若这是生产库，仍需临时解锁。只读模式不能替代数据库权限设置。",
 	ReadOnlyDisableAck:     "我知道这会改变该连接的默认只读状态",
-	Save:                   "保存", Cancel: "取消",
+	SecurityPanelTitle:     "连接安全", SecurityManage: "安全",
+	StateOn: "开", StateOff: "关",
+	WritesLocked: "写入已锁定", WritesAllowed: "可写入",
+	ProductionStateFmt: "生产保护 · %s", ReadOnlyStateFmt: "只读 · %s",
+	SecurityWriteStateHint:      "生产保护开启且未临时解锁；只读模式拦截全部写入。",
+	ReadOnlyCatalogOffMessage:   "关闭只读会更新连接 %s 的持久化配置并立即允许写操作；若该连接开启了生产保护，写入仍需确认。",
+	ProductionCatalogOffMessage: "关闭生产保护将移除连接 %s 的写入确认门禁，之后所有写入不再需要二次确认。",
+	Save:                        "保存", Cancel: "取消",
 
 	ErrorName: "请输入名称。", ErrorNameTaken: "已存在同名的数据库连接。",
 	ErrorAddress: "请输入主机：端口格式的地址，端口范围为 1 到 65535。", ErrorLogin: "用户名或密码过长。",
@@ -835,7 +855,14 @@ var traditionalDatabase = DatabaseMessages{
 	ReadOnlyDisable: "關閉唯讀（持久）", ReadOnlyRestore: "恢復唯讀",
 	ReadOnlyDisableMessage: "關閉唯讀會更新目前連線的持久化設定，並立即允許寫入操作。若這是正式環境，仍需暫時解鎖。唯讀模式不能取代資料庫權限設定。",
 	ReadOnlyDisableAck:     "我知道這會改變該連線的預設唯讀狀態",
-	Save:                   "儲存", Cancel: "取消",
+	SecurityPanelTitle:     "連線安全", SecurityManage: "安全",
+	StateOn: "開", StateOff: "關",
+	WritesLocked: "寫入已鎖定", WritesAllowed: "可寫入",
+	ProductionStateFmt: "生產保護 · %s", ReadOnlyStateFmt: "唯讀 · %s",
+	SecurityWriteStateHint:      "生產保護開啟且未暫時解鎖；唯讀模式攔截全部寫入。",
+	ReadOnlyCatalogOffMessage:   "關閉唯讀會更新連線 %s 的持久化設定並立即允許寫入操作；若該連線開啟了生產保護，寫入仍需確認。",
+	ProductionCatalogOffMessage: "關閉生產保護將移除連線 %s 的寫入確認門禁，之後所有寫入不再需要二次確認。",
+	Save:                        "儲存", Cancel: "取消",
 
 	ErrorName: "請輸入名稱。", ErrorNameTaken: "已存在同名的資料庫連線。",
 	ErrorAddress: "請輸入主機：連接埠格式的位址，連接埠範圍為 1 到 65535。", ErrorLogin: "使用者名稱或密碼過長。",

@@ -494,6 +494,19 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		}
 		return true
 	}
+	if state.modal == modalDatabaseSecurity {
+		switch id {
+		case hitDatabaseSecurityAccept:
+			pending := state.database.pendingCatalogToggle
+			state.applyCatalogSecurity(pending.profileID, pending.kind, false)
+			state.database.pendingCatalogToggle = databaseCatalogToggle{}
+			state.closeModal()
+		case hitDatabaseCancel, hitDatabaseClose:
+			state.database.pendingCatalogToggle = databaseCatalogToggle{}
+			state.closeModal()
+		}
+		return true
+	}
 	if state.activeSection != sectionDatabases || state.modal != modalNone {
 		return false
 	}
@@ -515,10 +528,87 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 		if ok && index >= 0 && index < len(state.database.profiles) {
 			state.askDeleteDatabaseProfile(state.database.profiles[index].ID)
 		}
+	case id.Scope() == hitDatabaseCatalogProduction, id.Scope() == hitDatabaseCatalogReadOnly:
+		state.toggleCatalogSecurity(id)
 	default:
 		return false
 	}
 	return true
+}
+
+// toggleCatalogSecurity applies a catalog-row switch flip. The safe direction
+// (turning a gate on) applies and saves at once; the dangerous direction
+// (turning a gate off) opens the pending confirmation so the intent survives
+// the dialog round trip.
+func (state *State) toggleCatalogSecurity(id gfx.ID) {
+	index, ok := id.In(id.Scope())
+	if !ok || index < 0 || index >= len(state.database.profiles) {
+		return
+	}
+	production := id.Scope() == hitDatabaseCatalogProduction
+	profile := &state.database.profiles[index]
+	if production {
+		if profile.ProductionProtection {
+			state.database.pendingCatalogToggle = databaseCatalogToggle{profileID: profile.ID, kind: "production", on: false}
+			state.openSecurityConfirmDialog("production")
+			return
+		}
+		state.applyCatalogSecurity(profile.ID, "production", true)
+		return
+	}
+	if profile.ReadOnly {
+		state.database.pendingCatalogToggle = databaseCatalogToggle{profileID: profile.ID, kind: "readonly", on: false}
+		state.openSecurityConfirmDialog("readonly")
+		return
+	}
+	state.applyCatalogSecurity(profile.ID, "readonly", true)
+}
+
+// databaseCatalogToggle holds the catalog-row gate-off intent while the
+// confirmation dialog is up: which profile and which gate to turn off.
+type databaseCatalogToggle struct {
+	profileID string
+	kind      string
+	on        bool
+}
+
+// openSecurityConfirmDialog raises the catalog toggle confirmation. kind is
+// "production" or "readonly": the gate the pending intent would turn off.
+func (state *State) openSecurityConfirmDialog(kind string) {
+	state.database.pendingCatalogToggle.kind = kind
+	state.database.catalogSecurityAck = false
+	state.modal = modalDatabaseSecurity
+	state.invalidateWindow()
+}
+func (state *State) applyCatalogSecurity(profileID, kind string, on bool) {
+	for index := range state.database.profiles {
+		if state.database.profiles[index].ID != profileID {
+			continue
+		}
+		if kind == "production" {
+			state.database.profiles[index].ProductionProtection = on
+		} else {
+			state.database.profiles[index].ReadOnly = on
+		}
+		break
+	}
+	for _, window := range state.database.windows {
+		if window.profile.ID != profileID {
+			continue
+		}
+		if kind == "production" {
+			window.profile.ProductionProtection = on
+			if !on {
+				window.lockProductionWrites()
+			}
+		} else {
+			window.applyReadOnly(on)
+		}
+		window.invalidate()
+	}
+	state.save()
+	state.hostsPanel.stale = true
+	state.invalidateWindow()
 }
 
 // databaseHasSavedPassword reports whether the vault actually holds this

@@ -114,6 +114,18 @@ func (w *databaseWindow) openSecurityDialog(kind string) {
 	w.invalidate()
 }
 
+// openSecurityPanel opens the combined panel with both switches mirroring the
+// profile's current state.
+func (w *databaseWindow) openSecurityPanel() {
+	if w.client == nil || w.running {
+		return
+	}
+	w.securityProductionSwitch = w.profile.ProductionProtection
+	w.securityReadOnlySwitch = w.profile.ReadOnly
+	w.securityDialog, w.securityAck = "panel", false
+	w.invalidate()
+}
+
 // unlockProductionWrites grants production writes for the fixed five-minute
 // window. It never changes the persistent read-only setting.
 func (w *databaseWindow) unlockProductionWrites() {
@@ -235,24 +247,157 @@ func (w *databaseWindow) declareUnlockButton(c ui.C) ui.Box {
 }
 
 // declareSecurityBadges paints the connection-level production and read-only
-// state beside the browser tabs, so it stays visible on every sub-page.
+// state beside the browser tabs, so it stays visible on every sub-page. Each
+// badge names its state in text and opens the shared security panel.
 func (w *databaseWindow) declareSecurityBadges(c ui.C) {
 	m := w.owner.messages.Database
 	ui.Row(c).Height(24).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
 		if w.profile.ProductionProtection {
-			if ui.Button(c, m.ProductionBadge).Small().Variant(components.ButtonDestructiveOutline).
+			productionLabel := fmt.Sprintf(m.ProductionStateFmt, m.StateOn)
+			if remaining := w.productionUnlockRemaining(time.Now()); remaining > 0 {
+				productionLabel = fmt.Sprintf(m.ProductionUnlockedFmt, int(remaining/time.Second))
+			}
+			if ui.Button(c, productionLabel).Small().Variant(components.ButtonDestructiveOutline).
 				Hit(hitDatabaseWindowProductionBadge, m.ProductionProtection).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowProductionBadge) })
+				c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 			}
 		}
-		label, variant := m.ReadOnly, components.ButtonSecondary
+		readOnlyLabel := fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOn)
+		variant := components.ButtonSecondary
 		if !w.profile.ReadOnly {
-			label, variant = m.Writable, components.ButtonGhost
+			readOnlyLabel, variant = fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOff), components.ButtonGhost
 		}
-		if ui.Button(c, label).Small().Variant(variant).Hit(hitDatabaseWindowReadOnlyBadge, m.ReadOnlyManageTitle).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowReadOnlyBadge) })
+		if ui.Button(c, readOnlyLabel).Small().Variant(variant).Hit(hitDatabaseWindowReadOnlyBadge, m.ReadOnlyManageTitle).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
+		}
+		// 面板入口用 IconOnly：页签行右侧空间有限，完整文案在安全面板里。
+		if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconShield]).IconOnly().Size(24, 24).
+			Hit(hitDatabaseWindowSecurityPanel, m.SecurityManage).Tooltip(m.SecurityManage).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 		}
 	})
+}
+
+// securityPanelWriteLabel reports the write gate's visible state: locked by
+// read-only, locked by production protection, or writable.
+func (w *databaseWindow) securityPanelWriteLabel() (string, bool) {
+	m := w.owner.messages.Database
+	if w.profile.ReadOnly && w.readOnlyUnlockRemaining(time.Now()) > 0 {
+		return fmt.Sprintf(m.WriteUnlockedFmt, int(w.readOnlyUnlockRemaining(time.Now())/time.Second)), true
+	}
+	if w.profile.ProductionProtection && w.productionUnlockRemaining(time.Now()) > 0 {
+		return fmt.Sprintf(m.ProductionUnlockedFmt, int(w.productionUnlockRemaining(time.Now())/time.Second)), true
+	}
+	if w.profile.ReadOnly || w.profile.ProductionProtection {
+		return m.WritesLocked, false
+	}
+	return m.WritesAllowed, true
+}
+
+// declareSecurityPanel is one panel for both switches: the persistent profile
+// state, the unlock countdowns and the resulting write gate stay on screen
+// together. Turning a switch on applies at once; turning it off opens the
+// existing confirmation dialog.
+func (w *databaseWindow) declareSecurityPanel(c ui.C) {
+	m, pal := w.owner.messages.Database, w.owner.pal
+	dialog := ui.Dialog(c, ui.DialogSpec{
+		Title: m.SecurityPanelTitle, Width: 520, Layer: dialogLayer, Scope: dialogScope,
+		CloseID: hitDatabaseWindowSecurityClose,
+	})
+	dialog.Body(func() {
+		productionUnlocked := w.productionUnlockRemaining(time.Now()) > 0
+		readOnlyUnlocked := w.readOnlyUnlockRemaining(time.Now()) > 0
+		writeLabel, writable := w.securityPanelWriteLabel()
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, w.profile.Name).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Grow(1).Shrink(1).Ellipsis()
+				productionPill, productionTint := fmt.Sprintf(m.ProductionStateFmt, m.StateOff), pal.muted
+				if w.profile.ProductionProtection {
+					productionPill, productionTint = fmt.Sprintf(m.ProductionStateFmt, m.StateOn), pal.danger
+				}
+				ui.Badge(c, productionPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(productionTint).Shrink(0)
+				readOnlyPill, readOnlyTint := fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOff), pal.muted
+				if w.profile.ReadOnly {
+					readOnlyPill, readOnlyTint = fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOn), pal.success
+				}
+				ui.Badge(c, readOnlyPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(readOnlyTint).Shrink(0)
+			})
+			ui.Column(c).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+						ui.Text(c, m.ProductionProtection).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
+						ui.Paragraph(c, m.ProductionLockedHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+					})
+					if productionUnlocked {
+						ui.Text(c, fmt.Sprintf(m.ProductionUnlockedFmt, int(w.productionUnlockRemaining(time.Now())/time.Second))).
+							FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Shrink(0)
+					}
+					if ui.Switch(c, &w.securityProductionSwitch, "").Label(m.ProductionProtection).
+						Hit(hitDatabaseWindowProductionToggle, m.ProductionProtection).Changed() {
+						c.After(func() { w.act(hitDatabaseWindowProductionToggle) })
+					}
+				})
+				ui.Divider(c).Background(pal.line)
+				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+						ui.Text(c, m.ReadOnly).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
+						ui.Paragraph(c, m.ReadOnlyWarning, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+					})
+					if readOnlyUnlocked {
+						ui.Text(c, fmt.Sprintf(m.WriteUnlockedFmt, int(w.readOnlyUnlockRemaining(time.Now())/time.Second))).
+							FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Shrink(0)
+					}
+					if ui.Switch(c, &w.securityReadOnlySwitch, "").Label(m.ReadOnly).
+						Hit(hitDatabaseWindowReadOnlyToggle, m.ReadOnly).Changed() {
+						c.After(func() { w.act(hitDatabaseWindowReadOnlyToggle) })
+					}
+				})
+			})
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, m.WritesLocked).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+				writePill, writeTint := m.WritesLocked, pal.danger
+				if writable {
+					writePill, writeTint = writeLabel, pal.success
+				} else if writeLabel != m.WritesLocked {
+					writePill, writeTint = writeLabel, pal.warning
+				}
+				ui.Badge(c, writePill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(writeTint).Shrink(0)
+				ui.Text(c, m.SecurityWriteStateHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
+			})
+		})
+	})
+	dialog.Footer(func() {
+		productionUnlocked := w.productionUnlockRemaining(time.Now()) > 0
+		readOnlyUnlocked := w.readOnlyUnlockRemaining(time.Now()) > 0
+		// 写入门禁的动作随状态切换：锁定中给临时解锁，解锁中给立即锁定。
+		if w.profile.ProductionProtection && !productionUnlocked {
+			if dialogButton(c, m.ProductionUnlockAction, components.ButtonDefault, false).
+				Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).Disabled(w.client == nil || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
+			}
+		}
+		if (w.profile.ProductionProtection && productionUnlocked) || (w.profile.ReadOnly && readOnlyUnlocked) {
+			if dialogButton(c, m.ProductionLockNow, components.ButtonSecondary, false).
+				Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+			}
+		}
+		if w.profile.ReadOnly {
+			if dialogButton(c, m.ReadOnlyRestore, components.ButtonSecondary, false).
+				Hit(hitDatabaseWindowReadOnlyRestore, m.ReadOnlyRestore).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowReadOnlyRestore) })
+			}
+		}
+		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowSecurityClose, m.Cancel).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowSecurityClose) })
+		}
+	})
+	if dialog.Dismissed() {
+		c.After(func() { w.act(hitDatabaseWindowSecurityClose) })
+	}
 }
 
 // declareProductionBanner is the persistent warning for production databases.
@@ -279,11 +424,64 @@ func (w *databaseWindow) declareProductionBanner(c ui.C) {
 }
 
 func (w *databaseWindow) declareSecurityDialog(c ui.C) {
+	if w.securityDialog == "panel" {
+		w.declareSecurityPanel(c)
+		return
+	}
 	if w.securityDialog == "production" {
 		w.declareProductionDialog(c)
 		return
 	}
 	w.declareReadOnlyDialog(c)
+}
+
+// toggleSecurityProduction applies a panel switch flip. Turning protection on
+// takes effect at once; turning it off keeps the confirmation dialog, because
+// removing a write gate is the dangerous direction.
+func (w *databaseWindow) toggleSecurityProduction() {
+	if w.running || w.client == nil {
+		return
+	}
+	if !w.securityProductionSwitch {
+		w.securityDialog, w.securityAck = "production", false
+		w.invalidate()
+		return
+	}
+	w.profile.ProductionProtection = true
+	if state := w.owner; state != nil {
+		for index := range state.database.profiles {
+			if state.database.profiles[index].ID == w.profile.ID {
+				state.database.profiles[index].ProductionProtection = true
+				break
+			}
+		}
+		for _, other := range state.database.windows {
+			if other == w || other.profile.ID != w.profile.ID {
+				continue
+			}
+			other.profile.ProductionProtection = true
+			other.invalidate()
+		}
+		state.save()
+	}
+	w.securityProductionSwitch = true
+	w.invalidate()
+}
+
+// toggleSecurityReadOnly mirrors the read-only switch. Enabling applies at
+// once and re-locks any unlock window; disabling keeps the existing ack flow.
+func (w *databaseWindow) toggleSecurityReadOnly() {
+	if w.running || w.client == nil {
+		return
+	}
+	if w.securityReadOnlySwitch {
+		w.applyReadOnly(true)
+		w.securityReadOnlySwitch = true
+		w.invalidate()
+		return
+	}
+	w.securityDialog, w.securityAck = "readonly", false
+	w.invalidate()
 }
 
 func (w *databaseWindow) declareProductionDialog(c ui.C) {

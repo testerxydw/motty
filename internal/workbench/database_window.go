@@ -53,6 +53,10 @@ var (
 	hitDatabaseWindowReadOnlyDisable              = tree.ID(databaseWindowHits, "readonly-disable")
 	hitDatabaseWindowReadOnlyRestore              = tree.ID(databaseWindowHits, "readonly-restore")
 	hitDatabaseWindowReadOnlyConfirm              = tree.ID(databaseWindowHits, "readonly-confirm")
+	hitDatabaseWindowSecurityPanel                = tree.ID(databaseWindowHits, "security-panel")
+	hitDatabaseWindowSecurityClose                = tree.ID(databaseWindowHits, "security-close")
+	hitDatabaseWindowProductionToggle             = tree.ID(databaseWindowHits, "production-toggle")
+	hitDatabaseWindowReadOnlyToggle               = tree.ID(databaseWindowHits, "readonly-toggle")
 	hitDatabaseWindowClose                        = tree.ID(databaseWindowHits, "close")
 	hitDatabaseWindowQuery                        = tree.ID(databaseWindowHits, "query")
 	hitDatabaseWindowSchema                       = tree.ID(databaseWindowHits, "schema")
@@ -294,6 +298,8 @@ type databaseWindow struct {
 	productionTimer          *time.Timer
 	securityDialog           string
 	securityAck              bool
+	securityProductionSwitch bool
+	securityReadOnlySwitch   bool
 	unlockDialog             bool
 	unlockChoice             string
 	query                    text.Editor
@@ -1171,9 +1177,15 @@ func (w *databaseWindow) act(id gfx.ID) {
 			w.lockProductionWrites()
 		case hitDatabaseWindowReadOnlyConfirm:
 			w.applyReadOnly(false)
+			w.securityReadOnlySwitch = false
 		case hitDatabaseWindowReadOnlyRestore:
 			w.applyReadOnly(true)
-		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
+			w.securityReadOnlySwitch = true
+		case hitDatabaseWindowProductionToggle:
+			w.toggleSecurityProduction()
+		case hitDatabaseWindowReadOnlyToggle:
+			w.toggleSecurityReadOnly()
+		case hitDatabaseWindowSecurityClose, hitDatabaseWindowCancel, hitDatabaseWindowClose:
 			w.securityDialog, w.securityAck = "", false
 			w.invalidate()
 		}
@@ -1312,12 +1324,12 @@ func (w *databaseWindow) act(id gfx.ID) {
 	case id == hitDatabaseWindowLock:
 		w.lockWrites()
 		w.invalidate()
-	case id == hitDatabaseWindowProductionBadge, id == hitDatabaseWindowProductionUnlock:
+	case id == hitDatabaseWindowProductionBadge, id == hitDatabaseWindowReadOnlyBadge, id == hitDatabaseWindowSecurityPanel:
+		w.openSecurityPanel()
+	case id == hitDatabaseWindowProductionUnlock:
 		w.openSecurityDialog("production")
 	case id == hitDatabaseWindowProductionLock:
 		w.lockProductionWrites()
-	case id == hitDatabaseWindowReadOnlyBadge:
-		w.openSecurityDialog("readonly")
 	case id == hitDatabaseWindowRun:
 		w.runEditorQuery()
 	case id == hitDatabaseWindowSQLFormat:

@@ -38,11 +38,15 @@ var (
 	hitDatabaseReadOnly       = tree.ID(databaseHits, "read-only")
 	hitDatabaseProduction     = tree.ID(databaseHits, "production-protection")
 	hitDatabaseDeleteAccept   = tree.ID(databaseHits, "delete-accept")
+	hitDatabaseSecurityAccept = tree.ID(databaseHits, "security-accept")
 	hitDatabaseTestConnection = tree.ID(databaseHits, "test-connection")
 	hitDatabaseRemovePassword = tree.ID(databaseHits, "remove-password")
 	hitDatabaseOpenAfterSave  = tree.ID(databaseHits, "open-after-save")
 	hitDatabaseColor          = tree.ID(databaseHits, "color")
 	hitDatabaseIconStyle      = tree.ID(databaseHits, "icon-style")
+	// 目录行内直接开关生产保护/只读：At(profileIndex) 定位连接。
+	hitDatabaseCatalogProduction = tree.Sub(databaseHits, tree.Name("catalog-production"))
+	hitDatabaseCatalogReadOnly   = tree.Sub(databaseHits, tree.Name("catalog-read-only"))
 )
 
 // Session-manager sidebar and "new connection" picker identities stay in the

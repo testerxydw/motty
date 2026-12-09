@@ -473,3 +473,123 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 		host.until(t, func() bool { return !w.databaseWritesAllowed(time.Now()) })
 	})
 }
+
+func TestDatabaseSecurityPanelPaintsStateAndToggles(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ID = "security_panel"
+	w.profile.ProductionProtection = true
+	w.profile.ReadOnly = true
+	state.database.profiles = []databaseProfile{w.profile}
+	state.activateDatabaseTab(w.id)
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	// 页签栏徽章与安全按钮都在，点任意一个打开统一面板。
+	if _, ok := hitByID(&canvas, hitDatabaseWindowProductionBadge); !ok {
+		t.Fatal("the production state badge was not painted")
+	}
+	if _, ok := hitByID(&canvas, hitDatabaseWindowSecurityPanel); !ok {
+		t.Fatal("the security panel button was not painted")
+	}
+	w.act(hitDatabaseWindowSecurityPanel)
+	if w.securityDialog != "panel" || !w.securityProductionSwitch || !w.securityReadOnlySwitch {
+		t.Fatalf("security panel = %q switches %v/%v", w.securityDialog, w.securityProductionSwitch, w.securityReadOnlySwitch)
+	}
+	var panel gfx.Canvas
+	state.Paint(&panel, gfx.Size{Width: 1400, Height: 900})
+	if _, ok := hitByID(&panel, hitDatabaseWindowProductionToggle); !ok {
+		t.Fatal("the panel production switch was not painted")
+	}
+	// 关生产保护不改 profile，而是弹出确认（危险方向走确认）。
+	w.securityProductionSwitch = false
+	w.act(hitDatabaseWindowProductionToggle)
+	if !w.profile.ProductionProtection {
+		t.Fatal("the confirmation step must not change the profile before accepting")
+	}
+	if w.securityDialog != "production" {
+		t.Fatalf("confirmation dialog = %q, want production", w.securityDialog)
+	}
+	// 确认弹窗里拒绝：profile 不变。
+	w.securityAck = false
+	w.act(hitDatabaseWindowCancel)
+	if !w.profile.ProductionProtection || w.securityDialog != "" {
+		t.Fatalf("cancel changed the profile or left a dialog: prod=%v dialog=%q", w.profile.ProductionProtection, w.securityDialog)
+	}
+	// 重新打开面板，再开生产保护：立即生效并持久化。
+	w.act(hitDatabaseWindowSecurityPanel)
+	w.securityProductionSwitch = false
+	w.act(hitDatabaseWindowProductionToggle)
+	w.securityProductionSwitch = true
+	w.act(hitDatabaseWindowProductionToggle)
+	if !w.profile.ProductionProtection {
+		t.Fatal("turning production protection on did not apply at once")
+	}
+	profile, ok := state.databaseProfileByID("security_panel")
+	if !ok || !profile.ProductionProtection {
+		t.Fatalf("persisted profile = %+v, %v", profile, ok)
+	}
+	// 关只读同样走确认；确认后所有门禁关闭。
+	w.securityReadOnlySwitch = false
+	w.act(hitDatabaseWindowReadOnlyToggle)
+	if w.securityDialog != "readonly" {
+		t.Fatalf("read-only confirmation dialog = %q", w.securityDialog)
+	}
+	w.act(hitDatabaseWindowReadOnlyConfirm)
+	if w.profile.ReadOnly {
+		t.Fatalf("read-only disable did not reach the window: window=%v", w.profile.ReadOnly)
+	}
+	if profile, ok := state.databaseProfileByID("security_panel"); ok && profile.ReadOnly {
+		t.Fatal("read-only disable was not persisted")
+	}
+	if w.securityDialog != "" {
+		t.Fatalf("dialog stayed open: %q", w.securityDialog)
+	}
+}
+
+func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ID = "catalog_toggle"
+	w.profile.ProductionProtection = true
+	w.profile.ReadOnly = true
+	state.database.profiles = []databaseProfile{w.profile}
+	state.database.windows = append(state.database.windows, w)
+	state.activeSection = sectionDatabases
+	// 只读开关关闭 → 确认弹窗；确认后 profile 与窗口同步关闭。
+	state.toggleCatalogSecurity(hitDatabaseCatalogReadOnly.At(0))
+	if state.modal != modalDatabaseSecurity {
+		t.Fatalf("modal = %v, want modalDatabaseSecurity", state.modal)
+	}
+	if state.database.pendingCatalogToggle.profileID != "catalog_toggle" || state.database.pendingCatalogToggle.kind != "readonly" {
+		t.Fatalf("pending toggle = %+v", state.database.pendingCatalogToggle)
+	}
+	if w.profile.ReadOnly != true {
+		t.Fatal("the confirmation dialog must not change the profile before accepting")
+	}
+	state.database.catalogSecurityAck = true
+	state.clickDatabaseLibrary(hitDatabaseSecurityAccept)
+	if w.profile.ReadOnly {
+		t.Fatal("accepting the dialog did not turn read-only off")
+	}
+	if profile, ok := state.databaseProfileByID("catalog_toggle"); ok && profile.ReadOnly {
+		t.Fatal("the read-only change was not persisted")
+	}
+	if state.modal != modalNone {
+		t.Fatalf("modal = %v after accept", state.modal)
+	}
+	// 开启方向即时生效，不需要确认。
+	state.toggleCatalogSecurity(hitDatabaseCatalogReadOnly.At(0))
+	if !w.profile.ReadOnly || state.modal != modalNone {
+		t.Fatalf("turning read-only on should apply at once: ro=%v modal=%v", w.profile.ReadOnly, state.modal)
+	}
+	// 生产保护关闭走同样的确认路径。
+	state.toggleCatalogSecurity(hitDatabaseCatalogProduction.At(0))
+	if state.database.pendingCatalogToggle.kind != "production" {
+		t.Fatalf("pending toggle = %+v", state.database.pendingCatalogToggle)
+	}
+	state.database.catalogSecurityAck = true
+	state.clickDatabaseLibrary(hitDatabaseSecurityAccept)
+	if w.profile.ProductionProtection {
+		t.Fatal("accepting the dialog did not turn production protection off")
+	}
+}

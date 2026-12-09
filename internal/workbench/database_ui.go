@@ -227,10 +227,10 @@ func (state *State) declareDatabaseRow(c ui.C, entry databaseCatalogEntry) {
 					ui.Text(c, profile.Name).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightSemibold).
 						Color(state.pal.text).Ellipsis().HitWith(hitDatabaseOpenList.At(index), profile.Name, gfx.HitOptions{Role: gfx.RoleButton})
 					if profile.ProductionProtection {
-						state.declareDatabaseBadge(c, "PROD", state.pal.warning)
+						state.declareDatabaseBadge(c, fmt.Sprintf(m.ProductionStateFmt, m.StateOn), state.pal.warning)
 					}
 					if profile.ReadOnly {
-						state.declareDatabaseBadge(c, m.ReadOnly, state.pal.muted)
+						state.declareDatabaseBadge(c, fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOn), state.pal.muted)
 					}
 				})
 				ui.Text(c, databaseCatalogDetail(profile)).FontSize(c.Theme().Metrics.FontSizeS).Color(state.pal.muted).Ellipsis()
@@ -243,6 +243,16 @@ func (state *State) declareDatabaseRow(c ui.C, entry databaseCatalogEntry) {
 				ui.Text(c, label).FontSize(c.Theme().Metrics.FontSizeS).Color(state.pal.muted).
 					Width(64).Shrink(0).TextEnd().Ellipsis()
 			}
+			// 目录行内的两个开关：生产（红）与只读，未打开连接也可查看与修改；
+			// 关闭方向（去保护）走确认弹窗，见 clickDatabaseLibrary 的 catalog 分支。
+			ui.Row(c).Width(96).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(c, m.ProductionBadge).FontSize(metrics.FontSizeS).Color(state.pal.muted).Shrink(0)
+				ui.Switch(c, &profile.ProductionProtection, "").Hit(hitDatabaseCatalogProduction.At(index), m.ProductionProtection)
+			})
+			ui.Row(c).Width(96).Shrink(0).Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(c, m.ReadOnly).FontSize(metrics.FontSizeS).Color(state.pal.muted).Shrink(0)
+				ui.Switch(c, &profile.ReadOnly, "").Hit(hitDatabaseCatalogReadOnly.At(index), m.ReadOnly)
+			})
 			ui.Button(c, m.Open).Small().Icon(lucideIcons[iconPlay]).Hit(hitDatabaseOpenList.At(index), m.Open)
 			ui.Button(c, m.Edit).Small().Ghost().Icon(lucideIcons[iconPencil]).IconOnly().
 				Hit(hitDatabaseEditList.At(index), m.Edit)
@@ -475,15 +485,26 @@ func (state *State) declareDatabaseProfileDialog(c ui.C) {
 				// while TLS is off, like the other inactive options.
 				form.serverField.Disabled = !form.tls
 				state.databaseProfileField(c, hitDatabaseServerName, &form.serverField, m.ServerName, m.ServerNamePlaceholder, false, form.tls)
-				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
+				ui.Row(c).Height(42).Gap(8).Items(ui.Center).Children(func() {
 					ui.Text(c, m.ReadOnly).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
+					// 开关旁的文字状态胶囊：不依赖颜色即可确认开/关。
+					stateLabel, stateTint := m.StateOff, state.pal.muted
+					if form.readOnly {
+						stateLabel, stateTint = m.StateOn, state.pal.success
+					}
+					state.declareDatabaseBadge(c, stateLabel, stateTint)
 					ui.Switch(c, &form.readOnly, "").Label(m.ReadOnly).Hit(hitDatabaseReadOnly, m.ReadOnly)
 				})
 				ui.Column(c).PadSides(0, 0, 6, 0).Children(func() {
 					ui.Wrap(c, m.ReadOnlyWarning).FontSize(metrics.FontSizeS).LineHeight(17).Color(state.pal.muted)
 				})
-				ui.Row(c).Height(42).Items(ui.Center).Children(func() {
+				ui.Row(c).Height(42).Gap(8).Items(ui.Center).Children(func() {
 					ui.Text(c, m.ProductionProtection).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).Grow(1)
+					stateLabel, stateTint := m.StateOff, state.pal.muted
+					if form.productionProtection {
+						stateLabel, stateTint = m.StateOn, state.pal.warning
+					}
+					state.declareDatabaseBadge(c, stateLabel, stateTint)
 					ui.Switch(c, &form.productionProtection, "").Label(m.ProductionProtection).Hit(hitDatabaseProduction, m.ProductionProtection)
 				})
 				ui.Column(c).PadSides(0, 0, 6, 0).Children(func() {
@@ -592,6 +613,43 @@ func (state *State) declareDatabaseDeleteDialog(c ui.C) {
 		}
 		if dialogButton(c, m.DeleteConfirm, components.ButtonDestructive, false).Disabled(!state.database.deleteAck).Clicked() {
 			c.After(func() { state.clickDatabaseLibrary(hitDatabaseDeleteAccept) })
+		}
+	})
+	if dialog.Dismissed() {
+		state.clickDatabaseLibrary(hitDatabaseClose)
+	}
+}
+
+// declareDatabaseSecurityDialog confirms turning a gate off from a catalog-row
+// switch: the pending intent names the profile and the gate; the ack checkbox
+// keeps the dangerous direction deliberate.
+func (state *State) declareDatabaseSecurityDialog(c ui.C) {
+	m := state.messages.Database
+	pending := state.database.pendingCatalogToggle
+	profile, ok := state.databaseProfileByID(pending.profileID)
+	if !ok {
+		state.closeModal()
+		return
+	}
+	title := m.ReadOnlyDisable
+	message := fmt.Sprintf(m.ReadOnlyCatalogOffMessage, profile.Name)
+	if pending.kind == "production" {
+		title = m.ProductionUnlockAction
+		message = fmt.Sprintf(m.ProductionCatalogOffMessage, profile.Name)
+	}
+	dialog := ui.Dialog(c, ui.DialogSpec{Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseClose})
+	dialog.Body(func() {
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Paragraph(c, message, 0).FontSize(metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
+			ui.Checkbox(c, &state.database.catalogSecurityAck, m.ReadOnlyDisableAck)
+		})
+	})
+	dialog.Footer(func() {
+		if dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false).Clicked() {
+			c.After(func() { state.clickDatabaseLibrary(hitDatabaseCancel) })
+		}
+		if dialogButton(c, title, components.ButtonDestructive, false).Disabled(!state.database.catalogSecurityAck).Clicked() {
+			c.After(func() { state.clickDatabaseLibrary(hitDatabaseSecurityAccept) })
 		}
 	})
 	if dialog.Dismissed() {

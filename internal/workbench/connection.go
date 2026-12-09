@@ -749,6 +749,7 @@ const (
 	modalRecordingPlayback
 	modalDatabaseProfile
 	modalDeleteDatabase
+	modalDatabaseSecurity
 	modalCopyCredentialConfirm
 )
 

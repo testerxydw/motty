@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Motty 数据库 · 生产库/只读 安全面板草图</title>
+<style>
+:root{
+  --bg:#080a0d;--bg2:#0b0e13;--panel:#10141a;--line:#202832;--line2:#2c3643;
+  --ink:#e6edf3;--muted:#8b98a9;--dim:#5b6777;
+  --green:#3fb950;--green2:#7ee787;--blue:#58a6ff;--amber:#d29922;--red:#f85149;
+  --sel:#122136;--mono:"JetBrains Mono",Menlo,Consolas,monospace;
+  --sans:"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6;background:
+ radial-gradient(1100px 520px at 18% -8%,rgba(88,166,255,.09),transparent 60%),
+ radial-gradient(900px 500px at 92% 0%,rgba(126,231,135,.05),transparent 55%),
+ linear-gradient(180deg,#090b0f,#080a0d);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.board{max-width:1560px;margin:0 auto;padding:28px 28px 70px}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--green2);display:flex;align-items:center;gap:9px}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--green2)}
+h1{font-size:clamp(23px,2vw,29px);line-height:1.25;margin:9px 0 7px;font-weight:650}
+h1 em{font-style:normal;color:var(--green2)}
+.lede{max-width:920px;color:var(--muted);font-size:13.5px;margin:0 0 6px}.lede b{color:var(--ink);font-weight:550}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:22px}
+.panel{border:1px solid var(--line2);border-radius:11px;background:var(--bg2);overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column}
+.panel>header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.panel>header .no{font-family:var(--mono);font-size:11px;color:var(--green2);border:1px solid rgba(126,231,135,.4);border-radius:999px;padding:2px 9px}
+.panel>header b{font-size:13.5px}
+.panel>header .where{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.appbody{flex:1;min-height:0;overflow:auto;padding:14px 16px;font-size:12px}
+.note{padding:10px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:11.5px;line-height:1.65}
+.note b{color:var(--ink)}
+.note .k{font-family:var(--mono);color:var(--green2)}
+/* 通用控件 */
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:5px;border:1px solid var(--line2);background:#141a22;font-size:11.5px;white-space:nowrap}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.default{background:#1f6feb;border-color:#2f81f7;color:#fff}
+.btn.danger{background:rgba(248,81,73,.12);border-color:rgba(248,81,73,.5);color:#ffa198}
+.btn.sm{height:22px;padding:0 8px;font-size:11px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 10px;border-radius:999px;font-family:var(--mono);font-size:10.5px;font-weight:600;border:1px solid}
+.pill .dot{width:7px;height:7px;border-radius:50%}
+.pill.on{background:rgba(63,185,80,.12);border-color:rgba(63,185,80,.45);color:var(--green2)}.pill.on .dot{background:var(--green)}
+.pill.off{background:transparent;border-color:var(--line2);color:var(--dim)}.pill.off .dot{background:var(--dim)}
+.pill.prod.on{background:rgba(248,81,73,.1);border-color:rgba(248,81,73,.45);color:#ffa198}.pill.prod.on .dot{background:var(--red)}
+.sw{width:34px;height:19px;border-radius:10px;background:#2c3643;position:relative;flex:0 0 auto;cursor:pointer;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#8b98a9;transition:left .15s,background .15s}
+.sw.on{background:rgba(63,185,80,.45)}.sw.on::after{left:17px;background:var(--green2)}
+.sw.prod.on{background:rgba(248,81,73,.4)}.sw.prod.on::after{background:#ffa198}
+.sw.lock{opacity:.55;cursor:not-allowed}
+.card{border:1px solid var(--line2);border-radius:8px;background:#0d1218;padding:13px 15px;margin-bottom:12px}
+.card h3{margin:0 0 3px;font-size:13px;display:flex;align-items:center;gap:9px}
+.card .sub{font-size:10.5px;color:var(--dim);font-family:var(--mono);margin-bottom:10px}
+.rowline{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.rowline:first-of-type{border-top:0}
+.rowline .grow{flex:1;min-width:0}
+.rowline .t{font-size:12.5px;font-weight:550}
+.rowline .d{font-size:10.5px;color:var(--muted);line-height:1.5;margin-top:2px}
+.sep{height:1px;background:var(--line);margin:10px 0}
+.mono{font-family:var(--mono)}
+/* 状态条 */
+.statusbar{height:30px;flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 14px;border-top:1px solid var(--line);background:#0b0f14;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.statusbar .right{margin-left:auto;display:flex;gap:10px}
+/* 徽章行（页签栏右侧） */
+.badgerow{display:flex;gap:6px;align-items:center;margin-left:auto}
+.bicon{width:20px;height:20px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:8.5px;font-weight:700;border:1px solid}
+.bicon.prod{background:rgba(248,81,73,.12);border-color:rgba(248,81,73,.5);color:#ffa198}
+.bicon.ro{background:rgba(139,152,169,.12);border-color:rgba(139,152,169,.45);color:var(--muted)}
+.bicon.ro.off{opacity:.45}
+.bicon.wr{background:rgba(63,185,80,.1);border-color:rgba(63,185,80,.35);color:var(--green2)}
+/* 计时器 */
+.timer{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;color:var(--amber)}
+.timer .bar{width:52px;height:4px;border-radius:2px;background:#222b35;overflow:hidden}
+.timer .bar i{display:block;height:100%;width:64%;background:var(--amber)}
+/* 目录卡片 */
+.catrow{border:1px solid var(--line2);border-radius:8px;background:#0d1218;padding:11px 13px;margin-bottom:9px;display:flex;gap:11px;align-items:center}
+.catrow .glyph{width:30px;height:30px;border-radius:6px;background:#131a22;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:10px;font-weight:700;color:var(--muted);flex:0 0 auto}
+.catrow .name{font-weight:600;font-size:12.5px}
+.catrow .meta{font-size:10.5px;color:var(--muted)}
+.secseg{display:inline-flex;border:1px solid rgba(63,185,80,.4);border-radius:999px;overflow:hidden;height:20px}
+.secseg span{padding:0 8px;font-family:var(--mono);font-size:9.5px;display:flex;align-items:center;gap:5px}
+.secseg span+span{border-left:1px solid var(--line2)}
+.secseg .onp{background:rgba(248,81,73,.12);color:#ffa198}
+.secseg .onr{background:rgba(63,185,80,.12);color:var(--green2)}
+.secseg .off{color:var(--dim)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.mini{font-size:10.5px;color:var(--dim);font-family:var(--mono)}
+.ok{color:var(--green2)}.warn{color:#e3b341}.bad{color:#ffa198}
+.ack{display:flex;gap:8px;align-items:flex-start;font-size:11px;color:var(--muted);line-height:1.5}
+.ack .box{width:13px;height:13px;border-radius:3px;border:1px solid var(--line2);flex:0 0 auto;margin-top:2px}
+.ack .box.on{background:rgba(88,166,255,.25);border-color:var(--blue)}
+.overlay{position:relative}
+.overlay .mask{position:absolute;inset:0;background:rgba(4,6,9,.62);display:flex;align-items:center;justify-content:center;border-radius:0 0 11px 11px}
+.dlg{width:400px;border:1px solid var(--line2);border-radius:9px;background:#10151c;box-shadow:0 18px 50px rgba(0,0,0,.6)}
+.dlg .dh{padding:11px 14px;border-bottom:1px solid var(--line);font-weight:600;font-size:12.5px;display:flex;gap:8px;align-items:center}
+.dlg .db{padding:12px 14px;font-size:11.5px;color:var(--muted);line-height:1.6}
+.dlg .df{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+.statline{display:flex;gap:8px;align-items:center;padding:7px 10px;border-radius:6px;font-size:11px;margin-bottom:10px}
+.statline.lock{background:rgba(248,81,73,.07);border:1px solid rgba(248,81,73,.28);color:#ffa198}
+.statline.open{background:rgba(210,153,34,.07);border:1px solid rgba(210,153,34,.32);color:#e3b341}
+.statline.rw{background:rgba(63,185,80,.07);border:1px solid rgba(63,185,80,.28);color:var(--green2)}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="eyebrow">006-database-browser / security-panel</div>
+  <h1>生产库与只读：一处面板看状态、切开关 <em>· 草图</em></h1>
+  <p class="lede">现状：两个开关只在<b>连接编辑弹窗</b>里能改；窗口内只有两个小徽章按钮，点开是两个独立弹窗，看不到整体状态。本草图把生产保护与只读收敛为<b>一个「安全」面板</b>：状态胶囊常驻页签栏，面板里开关 + 状态 + 解锁倒计时同屏可见。</p>
+
+  <div class="panels">
+    <!-- ============ 面板 1：连接窗口安全面板 ============ -->
+    <div class="panel">
+      <header><span class="no">视图 1</span><b>连接窗口 · 安全面板（点页签栏「生产/只读」胶囊打开）</b><span class="where">数据库窗口内</span></header>
+      <div class="appbody" style="padding:0;display:flex;flex-direction:column">
+        <!-- 顶部页签栏示意 -->
+        <div style="padding:10px 14px 8px;border-bottom:1px solid var(--line)">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="mono" style="font-size:11px;color:var(--dim)">113.46 — MySQL</span>
+            <span style="font-size:10px;color:var(--dim)">数据 · 结构 · 会话 …</span>
+            <div class="badgerow">
+              <button class="bicon prod" title="生产保护 · 已开启">PROD</button>
+              <button class="bicon ro" title="只读 · 已开启">只读</button>
+              <button class="btn sm ghost">⚙ 安全</button>
+            </div>
+          </div>
+        </div>
+        <!-- 面板主体 -->
+        <div style="padding:14px 16px">
+          <div class="card">
+            <h3>连接安全 <span class="pill prod on"><span class="dot"></span>生产保护 · 开</span> <span class="pill on"><span class="dot"></span>只读 · 开</span></h3>
+            <div class="sub">tgfsom · 192.168.113.46:3306 · 修改立即生效并写入连接配置</div>
+
+            <div class="rowline">
+              <div class="grow">
+                <div class="t">生产保护</div>
+                <div class="d">开启后所有写入需二次确认；临时解锁仅 5 分钟，到期 / 重连 / 关标签自动锁定。</div>
+              </div>
+              <span class="timer" title="已临时解锁剩余时间"><span class="bar"><i></i></span>解锁中 3:12</span>
+              <div class="sw prod on"></div>
+            </div>
+            <div class="rowline">
+              <div class="grow">
+                <div class="t">只读模式</div>
+                <div class="d">拦截界面内的全部写入。不替代数据库账号权限；关闭需勾选确认。</div>
+              </div>
+              <div class="sw on"></div>
+            </div>
+            <div class="rowline">
+              <div class="grow">
+                <div class="t">当前写入状态</div>
+                <div class="d">生产保护开启且未临时解锁；只读模式生效。</div>
+              </div>
+              <span class="pill off"><span class="dot"></span>写入已锁定</span>
+            </div>
+          </div>
+
+          <div class="statline lock">⛔ 生产写入已锁定 · 点击「临时解锁 5 分钟」后放行，且每次写入仍需确认</div>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="btn">临时解锁 5 分钟</button>
+            <button class="btn ghost">重新锁定</button>
+            <button class="btn default">关闭</button>
+          </div>
+        </div>
+      </div>
+      <div class="note">
+        <b>交互：</b>① 页签栏 <span class="k">PROD / 只读</span> 徽章与「⚙ 安全」都打开本面板；② 开关直接反映持久化配置状态，<b>开=绿/红胶囊，关=灰胶囊</b>；③ 生产解锁中显示 <span class="k">倒计时进度条</span>，开关旁状态实时可见；④ 面板底部一键「临时解锁 / 重新锁定」。
+      </div>
+    </div>
+
+    <!-- ============ 面板 2：确认弹窗（关生产 / 关只读） ============ -->
+    <div class="panel overlay">
+      <header><span class="no">视图 2</span><b>关闭保护的危险操作仍走确认弹窗</b><span class="where">二次确认</span></header>
+      <div class="appbody" style="padding:0;display:flex;flex-direction:column;min-height:470px">
+        <div style="padding:14px 16px;filter:saturate(.6) brightness(.8)">
+          <div class="card">
+            <h3>连接安全</h3>
+            <div class="sub">只读模式</div>
+            <div class="rowline">
+              <div class="grow"><div class="t">只读模式</div><div class="d">拦截界面内的全部写入。</div></div>
+              <div class="sw lock"></div>
+            </div>
+          </div>
+        </div>
+        <div class="mask">
+          <div class="dlg">
+            <div class="dh">⚠ 关闭只读（持久）</div>
+            <div class="db">
+              关闭只读会更新当前连接的持久化配置，并立即允许写操作。若这是生产库，仍需临时解锁。只读模式不能替代数据库权限设置。
+              <div style="height:10px"></div>
+              <div class="ack"><span class="box on"></span>我知道这会改变该连接的默认只读状态</div>
+            </div>
+            <div class="df">
+              <button class="btn">取消</button>
+              <button class="btn danger">关闭只读</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="note">
+        <b>保留现有安全语义：</b>「开」一键即生效（低风险方向）；「关」必须勾选确认（高风险方向）。生产保护的关闭/临时解锁继续走 <span class="k">ProductionUnlockAck</span> 确认，与现状一致。
+      </div>
+    </div>
+  </div>
+
+  <div class="panels">
+    <!-- ============ 面板 3：目录页卡片 ============ -->
+    <div class="panel">
+      <header><span class="no">视图 3</span><b>连接目录 · 行内安全状态与快捷开关</b><span class="where">目录页（未打开连接）</span></header>
+      <div class="appbody">
+        <div class="catrow">
+          <div class="glyph">M</div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;gap:7px;align-items:center">
+              <span class="name">tgfsom</span>
+              <span class="secseg"><span class="onp">● 生产</span><span class="onr">● 只读</span></span>
+            </div>
+            <div class="meta">192.168.113.46:3306 · tgfsom · 3 个标签页打开</div>
+          </div>
+          <div class="sw prod on" title="生产保护：开"></div>
+          <div class="sw on" title="只读：开"></div>
+          <button class="btn sm">打开</button>
+          <button class="btn sm ghost">✎</button>
+        </div>
+        <div class="catrow">
+          <div class="glyph">R</div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;gap:7px;align-items:center">
+              <span class="name">cache-redis</span>
+              <span class="secseg"><span class="off">○ 生产</span><span class="off">○ 只读</span></span>
+            </div>
+            <div class="meta">192.168.113.47:6379 · db0 · 未打开</div>
+          </div>
+          <div class="sw prod" title="生产保护：关"></div>
+          <div class="sw" title="只读：关"></div>
+          <button class="btn sm">打开</button>
+          <button class="btn sm ghost">✎</button>
+        </div>
+        <div class="catrow" style="border-style:dashed;opacity:.75">
+          <div class="glyph">M</div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;gap:7px;align-items:center">
+              <span class="name">analytics</span>
+              <span class="secseg"><span class="onp">● 生产</span><span class="off">○ 只读</span></span>
+            </div>
+            <div class="meta">10.0.0.9:3306 · report · 1 个标签页打开</div>
+          </div>
+          <div class="sw prod on" title="生产保护：开"></div>
+          <div class="sw" title="只读：关"></div>
+          <button class="btn sm">打开</button>
+          <button class="btn sm ghost">✎</button>
+        </div>
+        <div class="mini" style="margin-top:8px">说明：目录行直接放两个小开关（生产=红、只读=灰绿），无需打开连接即可查看/修改；<span class="bad">红色=开启</span>，<span>灰色=关闭</span>。状态段胶囊（●生产/○只读）同步显示文本状态。</div>
+      </div>
+      <div class="note">
+        <b>交互：</b>开关拨动 → 即时写入 profile 并同步所有已打开标签页（复用 <span class="k">applyReadOnly</span> 语义）；关闭方向的确认弹窗与本视图相同。
+      </div>
+    </div>
+
+    <!-- ============ 面板 4：编辑弹窗 + 状态对照 ============ -->
+    <div class="panel">
+      <header><span class="no">视图 4</span><b>连接编辑弹窗 · 开关升级为「带状态胶囊」</b><span class="where">编辑弹窗（保留）</span></header>
+      <div class="appbody">
+        <div class="card">
+          <h3>TLS 与安全</h3>
+          <div class="sub">编辑连接 · 新建连接同款</div>
+          <div class="rowline">
+            <div class="grow"><div class="t">TLS</div></div>
+            <div class="sw"></div>
+          </div>
+          <div class="rowline">
+            <div class="grow">
+              <div class="t">只读模式 <span class="pill off" style="height:18px;padding:0 8px"><span class="dot"></span>关</span></div>
+              <div class="d">只读模式不能替代数据库权限设置，仅对此连接的界面与执行门禁生效。</div>
+            </div>
+            <div class="sw"></div>
+          </div>
+          <div class="rowline">
+            <div class="grow">
+              <div class="t">生产保护 <span class="pill prod on" style="height:18px;padding:0 8px"><span class="dot"></span>开</span></div>
+              <div class="d">生产库写入默认拦截；临时解锁仅 5 分钟，到期 / 重连 / 关闭标签页自动锁定。</div>
+            </div>
+            <div class="sw prod on"></div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="card" style="margin:0">
+            <h3><span class="ok">●</span> 开启态对照</h3>
+            <div class="sub">开关拨到右侧</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <span class="pill prod on"><span class="dot"></span>生产保护 · 开</span>
+              <span class="pill on"><span class="dot"></span>只读 · 开</span>
+              <span class="pill on"><span class="dot"></span>写入已锁定</span>
+              <span class="timer"><span class="bar"><i></i></span>3:12</span>
+            </div>
+          </div>
+          <div class="card" style="margin:0">
+            <h3><span style="color:var(--dim)">○</span> 关闭态对照</h3>
+            <div class="sub">开关拨到左侧</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <span class="pill off"><span class="dot"></span>生产保护 · 关</span>
+              <span class="pill off"><span class="dot"></span>只读 · 关</span>
+              <span class="pill off"><span class="dot"></span>可写</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="note">
+        <b>原则：</b>每个开关右侧都有<b>文字状态胶囊</b>（开/关），不依赖颜色判断；窗口页签栏徽章、安全面板、目录行、编辑弹窗 <b>四处状态一致</b>，数据源都是 profile 的两个字段。
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

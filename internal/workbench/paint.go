@@ -3750,6 +3750,8 @@ func (state *State) declareDialogs(c ui.C) {
 		state.declareDatabaseProfileDialog(c)
 	case modalDeleteDatabase:
 		state.declareDatabaseDeleteDialog(c)
+	case modalDatabaseSecurity:
+		state.declareDatabaseSecurityDialog(c)
 	case modalNewHost:
 		state.declareHostDialog(c)
 	case modalTerminalInput:
