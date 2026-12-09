@@ -285,12 +285,15 @@ type Messages struct {
 	SettingsAppearanceDark                 string
 	SettingsAppearanceLight                string
 	SettingsAppearanceFollowTerminal       string
+	SettingsAnimationsOff                  string
 	SettingsTerminalScrollbarSize          string
 	SettingsTerminalScrollbarThin          string
 	SettingsTerminalScrollbarMedium        string
 	SettingsTerminalScrollbarWide          string
 	SettingsTransparency                   string
 	SettingsTransparencyDescription        string
+	SettingsTerminalBlur                   string
+	SettingsTerminalBlurDescription        string
 	SettingsD3D11Memory                    string
 	SettingsD3D11MemoryDescription         string
 	SettingsCorners                        string

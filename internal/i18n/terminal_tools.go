@@ -52,6 +52,7 @@ type ToolsMessages struct {
 	HighlightTurnOnFmt           string
 	HighlightTurnOffFmt          string
 	HighlightHandleFmt           string
+	HighlightPresetPrompt        string
 	HighlightPresetURL           string
 	HighlightPresetError         string
 	HighlightPresetWarning       string
@@ -533,6 +534,8 @@ type ToolsMessages struct {
 	ErrSerialDevice        string
 	TelnetPlaintext        string
 	SerialOpenedFmt        string
+
+	ADBPreparing string
 
 	ADBDevice            string
 	ADBDevicePlaceholder string

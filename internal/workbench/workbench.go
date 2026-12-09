@@ -236,6 +236,7 @@ var (
 // Settings: its explicit choices.
 var (
 	hitTerminalTransparency             = tree.ID(settingsHits, "terminal-transparency")
+	hitTerminalBlur                     = tree.ID(settingsHits, "terminal-blur")
 	hitD3D11LowMemoryUploads            = tree.ID(settingsHits, "d3d11-low-memory-uploads")
 	hitTerminalLineHeight               = tree.ID(settingsHits, "terminal-line-height")
 	hitSettingsTextSizeDown             = tree.ID(settingsHits, "settings-text-size-down")
@@ -253,6 +254,7 @@ var (
 	hitSettingsScrollbackPlus           = tree.ID(settingsHits, "settings-scrollback-plus")
 	hitSettingsCursorToggle             = tree.ID(settingsHits, "settings-cursor-blink")
 	hitSettingsAppearanceFollowTerminal = tree.ID(settingsHits, "appearance-follow-terminal")
+	hitSettingsAnimationsOff            = tree.ID(settingsHits, "animations-off")
 	hitSettingsCursorProgram            = tree.ID(settingsHits, "settings-cursor-program")
 	hitSettingsCopyOnSelect             = tree.ID(settingsHits, "settings-copy-on-select")
 	hitSettingsWordSeparators           = tree.ID(settingsHits, "settings-word-separators")
@@ -864,6 +866,9 @@ type State struct {
 	applicationThemeUI   applicationThemeControls
 	cornerStyle          cornerStyle
 	terminalTransparency ui.SliderState
+	// terminalBlur is the radius in points where the platform honors one, and
+	// an on/off value elsewhere: zero leaves the window unblurred.
+	terminalBlur ui.SliderState
 	// Viva reads the upload preference when it creates each window's renderer.
 	d3d11LowMemoryUploads bool
 	// playback is the recording being played, while its dialog is open.
@@ -1139,6 +1144,7 @@ type State struct {
 	uiPal                    palette
 	theme                    gfx.Theme
 	appearanceFollowTerminal bool
+	animationsOff            bool
 	terminalScrollbarSize    scrollbarSize
 	// termPal is the terminal's own look: pal with the chosen color scheme and
 	// the highlight rules applied. termEpoch counts its rebuilds.
@@ -1195,6 +1201,7 @@ type State struct {
 	proxyForm    outboundProxyForm
 	agentSetting agentDescriptionCache
 	form         formDialog
+	hostBatch    hostBatchEditState
 	formSerial   uint32
 	// syncEpoch changes whenever the cloud service is replaced or cleared, so work
 	// that started against the old one can tell its result no longer belongs here.
@@ -1289,8 +1296,9 @@ type State struct {
 	// kept so a resize can work out how many rows and columns fit.
 	viewport gfx.Size
 	// pixelScale is the device pixels per logical pixel of the display, as the last
-	// paint saw it; zero before the first.
-	pixelScale float32
+	// paint saw it; zero before the first. snapScale is the explicit display scale
+	// Canvas.SnapScale reports (zero when no scale was set on the canvas).
+	pixelScale, snapScale float32
 	// titlebarLeading and titlebarTrailing are how much of the window bar the
 	// window buttons cover, as the last paint's canvas reported them: none in
 	// full screen.
@@ -1570,6 +1578,11 @@ func New(options Options) *State {
 			state.restoreWindowPlacement(applyWindowState(saved, window, state.windowID))
 		}
 		state.restoreWindowAppearance(saved)
+		// The system-wide show/hide hotkey is this device's own choice and is not
+		// what the lock protects: the window registers it as it opens, before the
+		// profile behind the lock can be read. Read it here with the placement
+		// and appearance so the OS holds the user's chord instead of the default.
+		state.restoreGlobalToggleShortcut(saved.GlobalToggleShortcut)
 		state.initAI()
 		state.stopAppearanceWatch = state.options.WatchSystemAppearance(state.systemAppearanceChanged)
 		state.validateInterfaceFont()
@@ -3545,6 +3558,9 @@ func (state *State) pointer(event gfx.PointerEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.sftpColumnPointer(event); handled {
+		return result
+	}
+	if result, handled := state.sftpHistoryPointer(event); handled {
 		return result
 	}
 	if result, handled := state.sftpRowPointer(event); handled {

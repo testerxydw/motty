@@ -366,12 +366,15 @@ var TraditionalMessages = Messages{
 	SettingsAppearanceDark:                 "深色",
 	SettingsAppearanceLight:                "淺色",
 	SettingsAppearanceFollowTerminal:       "外觀跟隨終端機配色",
+	SettingsAnimationsOff:                  "關閉介面動畫",
 	SettingsTerminalScrollbarSize:          "終端機捲軸寬度",
 	SettingsTerminalScrollbarThin:          "細",
 	SettingsTerminalScrollbarMedium:        "適中",
 	SettingsTerminalScrollbarWide:          "寬",
 	SettingsTransparency:                   "終端機背景透明度",
 	SettingsTransparencyDescription:        "透過終端機背景檢視桌面。調回 0% 即可恢復原有底色或背景圖片。",
+	SettingsTerminalBlur:                   "終端機背景模糊",
+	SettingsTerminalBlurDescription:        "需要支援背景模糊的桌面合成器（KDE Plasma）。",
 	SettingsD3D11Memory:                    "顯示卡記憶體最佳化",
 	SettingsD3D11MemoryDescription:         "部分顯示卡驅動下可減少記憶體佔用。重新啟動 Motty 後套用此設定。",
 	SettingsCorners:                        "邊角",
@@ -402,7 +405,7 @@ var TraditionalMessages = Messages{
 	SettingsTabsVertical:                   "垂直",
 	SettingsTabNumbers:                     "顯示標籤編號",
 	HideAppNavigation:                      "隱藏應用程式導覽列",
-	HideAppNavigationDescription:           "用視窗右上角的按鈕開啟導覽。工作階段中以選單顯示，不占用工作區空間。",
+	HideAppNavigationDescription:           "隱藏側邊欄時，視窗工具列會顯示「開啟應用程式導覽」按鈕。",
 	ShowAppNavigation:                      "開啟應用程式導覽",
 	SettingsTabNumberKeys:                  "編號快速鍵",
 	SettingsTabNumberKeysDescription:       "按住後再按 1–9 開啟對應序號的標籤，無需先顯示編號。",
@@ -567,9 +570,9 @@ var TraditionalMessages = Messages{
 	SettingsLocalStartHome:                 "始終主目錄",
 	SessionRestoreNeedsYou:                 "此主機需要你輸入密碼、金鑰密碼或確認主機金鑰，因此沒有自動連線。",
 	TipSFTPClose:                           "關閉檔案面板",
-	TipFiles:                               "檔案：透過 SFTP 瀏覽和傳輸",
+	TipFiles:                               "檔案：瀏覽遠端檔案",
 	TipFilesLocal:                          "檔案：瀏覽本機檔案",
-	TipFilesDevice:                         "檔案：瀏覽和傳輸裝置檔案",
+	TipFilesDevice:                         "檔案：瀏覽裝置檔案",
 	SFTPInsertPath:                         "把路徑輸入終端機",
 	MenuCut:                                "剪下",
 	MenuCopy:                               "複製",
@@ -2120,6 +2123,7 @@ var traditionalTools = ToolsMessages{
 	HighlightTurnOnFmt:           "開啟：%s",
 	HighlightTurnOffFmt:          "關閉：%s",
 	HighlightHandleFmt:           "拖曳以排序：%s",
+	HighlightPresetPrompt:        "提示字元",
 	HighlightPresetURL:           "網址",
 	HighlightPresetError:         "錯誤",
 	HighlightPresetWarning:       "警告",
@@ -2555,6 +2559,8 @@ var traditionalTools = ToolsMessages{
 	ErrSerialDevice:        "裝置名含有串列連接埠不可能有的字元。",
 	TelnetPlaintext:        "Telnet 不加密：你輸入的內容（包括密碼）會以明文經過網路。",
 	SerialOpenedFmt:        "已用 %[2]s 開啟 %[1]s。",
+
+	ADBPreparing: "正在準備 Android 終端…",
 
 	ADBDevice:            "ADB 裝置",
 	ADBDevicePlaceholder: "序列號或 host:port",
@@ -3745,11 +3751,11 @@ var traditionalToolbars = ToolbarMessages{
 	Description: "自訂圖示入口的顯示、位置和順序。", Customize: "自訂", Hint: "拖曳手柄或用方向鍵排序。修改即時生效。", EnabledFmt: "已開啟 %d / %d 項",
 	EnableAll: "全部開啟", DisableAll: "全部關閉", Reset: "恢復預設", Close: "完成",
 	DragFmt: "調整 %s 的順序", LocalRemote: "切換本機 / 伺服器", PanelSide: "切換面板左右位置",
-	MoveTop: "移到頂部", MoveSideTop: "移到右側上組", MoveSideBottom: "移到右側下組",
+	MoveTopLeft: "移到頂部左組", TopLeft: "頂部左組", MoveTop: "移到頂部右組", MoveSideTop: "移到右側上組", MoveSideBottom: "移到右側下組",
 	MoveBottom: "移到底部左組", Bottom: "底部左組",
 	MoveBottomRight: "移到底部右組", BottomRight: "底部右組",
 	MoveLeftTop: "移到左側上組", MoveLeftBottom: "移到左側下組", LeftTop: "左側上組", LeftBottom: "左側下組",
-	Top: "頂部", SideTop: "右側上組", SideBottom: "右側下組", Hide: "隱藏圖示", More: "更多工具", ResetLayout: "恢復工具列預設版面",
+	Top: "頂部右組", SideTop: "右側上組", SideBottom: "右側下組", Hide: "隱藏圖示", More: "更多工具", ResetLayout: "恢復工具列預設版面",
 }
 
 var traditionalCompletion = CompletionMessages{
@@ -3851,9 +3857,7 @@ var traditionalHostsPanel = HostsPanelMessages{
 	ConnectSelected:  "開啟工作區",
 	OpenSelectedTabs: "在分頁開啟選取的主機", SelectDescendants: "選取此群組下的所有主機",
 	EditSelected: "編輯選取的主機", BatchResultFmt: "成功 %d 台，失敗 %d 台", UnsupportedField: "此協定不支援這個設定",
-	SavedPasswordName: "已儲存密碼的名稱", SavedKeyName: "已儲存金鑰的名稱或指紋",
-	ChooseOneAuthentication: "請選取已儲存的密碼或金鑰之一", ChooseFields: "至少選取一個要更新的欄位",
-	UnknownCredential: "請輸入現有憑證或金鑰的唯一名稱",
+	ChooseKey: "請選擇金鑰", ChooseOneAuthentication: "請選取已儲存的密碼或金鑰之一", ChooseFields: "至少選取一個要更新的欄位",
 }
 
 var traditionalLocalProxy = LocalProxyMessages{
