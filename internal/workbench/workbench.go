@@ -258,7 +258,7 @@ var (
 	hitSettingsCursorProgram            = tree.ID(settingsHits, "settings-cursor-program")
 	hitSettingsCopyOnSelect             = tree.ID(settingsHits, "settings-copy-on-select")
 	hitSettingsWordSeparators           = tree.ID(settingsHits, "settings-word-separators")
-	hitSettingsContainerBash            = tree.ID(settingsHits, "container-prefer-bash")
+	hitSettingsContainerShellCommand    = tree.ID(settingsHits, "settings-container-shell-command")
 	hitSettingsRightClickPaste          = tree.ID(settingsHits, "settings-right-click-paste")
 	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
 	hitSettingsLigatures                = tree.ID(settingsHits, "settings-ligatures")
@@ -589,6 +589,7 @@ type State struct {
 	horizontalTabWidth     int
 	tabDoubleClick         tabDoubleClickAction
 	tabNumbers             bool // each tab shows its place number next to the name
+	numberDuplicateTabs    bool
 	// hiddenNav is the set of page rows the sidebar leaves out. Hiding is the
 	// entry only: the page keeps its section, shortcuts and command entry.
 	hiddenNav navHidden
@@ -1019,6 +1020,9 @@ type State struct {
 
 	sftpClearCompleted      bool
 	sftpTransferAutoOpenOff bool
+	// directCopies are the queued server-run copies that can still fall back
+	// to a streamed one, by the destination view and worker transfer id.
+	directCopies map[directCopyKey]func()
 	// filePreviewMB bounds what a document window loads, in megabytes. The Files
 	// settings choose it with a stepper that has no upper bound.
 	filePreviewMB   int
@@ -1039,7 +1043,8 @@ type State struct {
 	sftpFilesSettings       sftpFilesSettingsCache
 	sftpDownloadDirectory   string
 	sftpDownloadByHostDate  bool
-	terminalReceiveQuiet    bool           // terminal receives skip the offer dialog; needs a default download folder
+	terminalReceiveQuiet    bool // terminal receives skip the offer dialog; needs a default download folder
+	szOverwrite             bool
 	defaultEditor           ExternalEditor // hands remote folders to this computer's editor
 	customEditorPath        string
 	monitorRect             gfx.Rect
@@ -1176,17 +1181,20 @@ type State struct {
 	terminalPad   terminalPad
 	// terminalGutter is the per-line number/time strip; wallClock overrides the
 	// time source it stamps lines with.
-	terminalGutter terminalGutter
-	wallClock      func() int64
-	notifyOff      bool
+	terminalGutter     terminalGutter
+	wallClock          func() int64
+	outputLogTimestamp outputLogTimeFormat
+	notifyOff          bool
 	// pasteImageOff keeps a pasted clipboard image from being sent to a server.
 	pasteImageOff bool
 	// pasteConfirmOff skips the multi-line paste confirmation; see
 	// paste_review.go.
-	pasteConfirmOff     bool
-	pasteLineDelayMS    int
-	pasteLineDelayEdit  numberStepperEdit
-	containerPreferBash bool
+	pasteConfirmOff       bool
+	pasteLineDelayMS      int
+	pasteLineDelayEdit    numberStepperEdit
+	containerShellMode    containerShellMode
+	containerShellCommand string
+	containerShellField   ui.Field
 	// passwordHintOff disables the saved password picker at account prompts.
 	passwordHintOff bool
 	// closeConfirmOff skips the question before closing a session that still runs.
@@ -1211,7 +1219,17 @@ type State struct {
 	// trayIconOff hides the application's status-area icon, a choice of this
 	// computer's General settings. Unset keeps the icon up.
 	trayIconOff bool
-	sync        syncState
+	// jmsHandlerQueried records that the system's jms:// handler was read;
+	// jmsHandlerFailed that the platform could not answer, so no switch is shown;
+	// jmsHandlerThisApp and jmsHandlerTarget are what it answered.
+	jmsHandlerQueried bool
+	jmsHandlerFailed  bool
+	jmsHandlerThisApp bool
+	jmsHandlerTarget  string
+	// jmsHandlerPrevious is the handler jms:// used before Motty claimed it, so
+	// turning the General setting off can put it back. It is this computer's own.
+	jmsHandlerPrevious string
+	sync               syncState
 	// syncScope is what this computer lets cloud sync exchange. It belongs to
 	// this device, so two computers may sync different sets of content.
 	syncScope syncScope
@@ -2061,6 +2079,12 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.history.search
 		}
 	case modalWorkspaceDraft:
+		if index, ok := hit.In(hitWorkspaceDraftPaneField); ok && index < len(state.workspaceDraft.order) {
+			key := state.workspaceDraft.order[index]
+			if _, copy := state.workspaceDraft.copyHosts[key]; copy {
+				return state.workspaceDraft.commandEditor(key)
+			}
+		}
 		if index, ok := hit.In(hitWorkspaceCommandField); ok {
 			for _, host := range state.workspaceHosts() {
 				if int(host.ID) == index && workspaceCommandHost(host) && state.workspaceDraft.selected[host.CatalogID] {
@@ -4191,7 +4215,7 @@ func (state *State) createHostSession(host Host, address string) *Session {
 }
 
 func (state *State) createHostSessionWithConnection(host Host, address string, conn Connection, command string, relay *notifyRelay) *Session {
-	title := cleanSessionTitle(host.Label)
+	title := state.autoSessionTitle(host.Label)
 	workspaceID := state.pendingWorkspace
 	paneID := state.pendingPane
 	state.pendingWorkspace, state.pendingPane = 0, 0
@@ -4243,7 +4267,7 @@ func (state *State) createHostSessionWithConnection(host Host, address string, c
 // without dialing. Batch startup installs every structure first, then starts
 // the independent connections.
 func (state *State) bindWorkspaceSession(workspaceID layoutcore.WorkspaceID, paneID layoutcore.PaneID, host Host, address string) *Session {
-	title := cleanSessionTitle(host.Label)
+	title := state.autoSessionTitle(host.Label)
 	session := state.bindSessionToPane(workspaceID, paneID, host, address, title, nil, "", nil)
 	if session == nil {
 		return nil
