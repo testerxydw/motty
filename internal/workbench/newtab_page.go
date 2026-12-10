@@ -86,7 +86,7 @@ func (state *State) declareNewTabPage(c ui.C, bounds gfx.Rect) {
 			state.openNewConnectionPicker()
 		}
 		if canvas.Clicked(hitNewTabDatabaseNew) {
-			state.openDatabaseProfileDialog("")
+			state.databaseHostAddClick()
 		}
 		if canvas.Clicked(hitPaneChooseHost) {
 			state.chooseHostSection()

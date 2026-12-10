@@ -73,13 +73,18 @@ var (
 	// hitHostDatabaseEdit is the pencil of a hosts-page database row, by the
 	// row's item: it opens the profile's edit dialog instead of connecting.
 	hitHostDatabaseEdit = tree.Sub(databaseHits, tree.Name("host-database-edit"))
+	// hitHostDatabaseAdd is the "+" of the hosts page's database group row: it
+	// opens the same new-connection picker the new-tab page uses, with the new
+	// profile entry selected, so a database starts from one entry everywhere.
+	hitHostDatabaseAdd = tree.ID(databaseHits, "host-database-add")
 
 	// The new-tab page's database rows, by the row's item.
 	hitNewTabDatabaseList = tree.Sub(databaseHits, tree.Name("new-tab-database"))
 	// hitNewTabDatabaseEdit is the pencil of a new-tab database row: it opens
 	// the profile's edit dialog instead of connecting.
 	hitNewTabDatabaseEdit = tree.Sub(databaseHits, tree.Name("new-tab-database-edit"))
-	// hitNewTabDatabaseNew adds a database profile from the new-tab page.
+	// hitNewTabDatabaseNew opens the shared new-connection picker from the
+	// new-tab page, focused on the new-profile entry.
 	hitNewTabDatabaseNew = tree.ID(databaseHits, "new-tab-database-new")
 )
 

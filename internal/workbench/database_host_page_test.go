@@ -66,7 +66,8 @@ func TestHostPageDatabaseEditPencilOpensTheProfileForm(t *testing.T) {
 
 // TestNewTabDatabaseRowsOfferEditAndNew drives the empty pane's database rows:
 // the pencil opens the edit dialog, the row opens the profile, and the footer's
-// database button opens a new profile.
+// database button opens the shared new-connection picker, focused on the entry
+// that starts a profile - the same entry every other protocol creates from.
 func TestNewTabDatabaseRowsOfferEditAndNew(t *testing.T) {
 	state := newTabState(t)
 	state.database.profiles = append(state.database.profiles,
@@ -91,8 +92,34 @@ func TestNewTabDatabaseRowsOfferEditAndNew(t *testing.T) {
 	}
 	state.modal = modalNone
 	newTabClick(t, state, hitNewTabDatabaseNew)
-	if state.modal != modalDatabaseProfile || state.database.form.editing != "" {
-		t.Fatalf("modal %d editing %q: the database button must open a new profile form", state.modal, state.database.form.editing)
+	if state.modal != modalNewConnection {
+		t.Fatalf("modal %d: the database button must open the new-connection picker", state.modal)
+	}
+	choices := state.newConnectionChoices()
+	if state.newConnection.selected != len(choices)-1 {
+		t.Fatalf("picker selected %d of %d: the database button must focus the new-profile entry", state.newConnection.selected, len(choices))
+	}
+}
+
+// TestHostPageDatabaseGroupOffersTheCreateEntry checks the database group row of
+// the hosts page carries the same "+" create entry as the new-tab page, and that
+// it opens the one shared picker with the new-profile entry selected.
+func TestHostPageDatabaseGroupOffersTheCreateEntry(t *testing.T) {
+	state := hostPageState(t, 1)
+	var canvas gfx.Canvas
+	canvas.BeginEventPass(hitHostDatabaseAdd, gfx.ClickInfo{})
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	canvas.EndEventPass()
+	if _, ok := hitByID(&canvas, hitHostDatabaseAdd); !ok {
+		t.Fatal("the database group row has no add button")
+	}
+	state.click(hitHostDatabaseAdd, true)
+	if state.modal != modalNewConnection {
+		t.Fatalf("modal %d: the group row's + must open the new-connection picker", state.modal)
+	}
+	choices := state.newConnectionChoices()
+	if state.newConnection.selected != len(choices)-1 {
+		t.Fatalf("picker selected %d of %d: the + must focus the new-profile entry", state.newConnection.selected, len(choices))
 	}
 }
 

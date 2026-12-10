@@ -180,6 +180,8 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 			ui.Icon(c, folder).Size(16, 16).Shrink(0)
 			ui.Text(c, m.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
 			ui.Text(c, strconv.Itoa(count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
+			ui.Spacer(c)
+			state.declareDatabaseHostPageAdd(c)
 		})
 		return
 	}
@@ -217,6 +219,33 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 		})
 		d.light = ui.Slot(c).Size(hostConnectionLight, hostConnectionLight).MarginSides(0, 8, 0, 0)
 	})
+}
+
+// declareDatabaseHostPageAdd declares the "+" at the group row's end: it is the
+// hosts page's create entry for a database, matching the pencil the profile rows
+// carry and the new-connection picker every other protocol starts from.
+func (state *State) declareDatabaseHostPageAdd(c ui.C) {
+	m, pal := state.messages.Database, state.pal
+	add := hitHostDatabaseAdd
+	var wash gfx.Color
+	if canvas := c.Canvas(); canvas != nil && (canvas.Hovered() == add || canvas.FocusVisible() == add) {
+		wash = pal.line
+	}
+	ui.Stack(c).Size(28, 28).Shrink(0).HitWith(add, m.Add, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Add}).Children(func() {
+		ui.Row(c).Fill().Radius(radius.control).Background(wash)
+		ui.Row(c).Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(c, lucideIcons[iconPlus]).Size(14, 14).Color(pal.muted).Shrink(0)
+		})
+	})
+}
+
+// databaseHostAddClick opens the shared new-connection picker focused on the
+// entry that starts a new database profile. The new-tab page's database button
+// and the hosts page's group row both come through here, so a database is created
+// from one dialog whatever the entry point.
+func (state *State) databaseHostAddClick() {
+	state.openNewConnectionPicker()
+	state.newConnection.selected = len(state.newConnectionChoices()) - 1
 }
 
 // paintDatabaseHostPageRow paints a database row's MY/RE glyph and status light
