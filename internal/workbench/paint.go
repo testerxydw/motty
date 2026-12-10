@@ -190,6 +190,7 @@ func (state *State) beginInterfacePaint(canvas *gfx.Canvas) bool {
 // Paint renders the application from state using stable hit identities.
 func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	defer state.syncShortcutCapture()
+	defer state.recordDatabasePencilBounds(canvas)
 	defer canvas.SetReduceMotion(state.beginInterfacePaint(canvas))
 	if state.setMenuBar != nil && canvas.WindowActive() {
 		state.setMenuBarTerminalInput(state.terminalTakesShortcuts(canvas.Focused()))
@@ -2843,7 +2844,7 @@ func (state *State) declareHostListRowContent(c ui.C, d *hostRowDrawer) {
 	contentWidth := max(state.hostList.rowWidth-left-8, 0)
 	switch entry.Kind {
 	case hostTreeDatabase:
-		state.declareDatabaseHostPageRow(c, d, d.index, int(entry.Depth), state.hostList.rowWidth)
+		state.declareDatabaseHostPageRow(c, d, d.index, int(float32(entry.Depth)*hostTreeIndent), state.hostList.rowWidth)
 	case hostTreeGroup:
 		state.declareHostGroupTreeRow(c, d, max(contentWidth-38, 0))
 	case hostTreeHost:

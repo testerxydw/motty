@@ -356,7 +356,6 @@ func (state *State) submitDatabaseProfile() {
 	if form.saving || form.testing {
 		return
 	}
-	state.hostsPanel.stale = true
 	draft, problem := state.databaseDraftFromForm(true)
 	if problem != "" {
 		form.dialogError = problem
@@ -378,6 +377,9 @@ func (state *State) submitDatabaseProfile() {
 		return
 	}
 	form.password, form.removePassword = text.Editor{}, false
+	// The saved profile is new or edited: rebuild the hosts page's list so its
+	// database group shows it at once, rather than after the next reload.
+	state.rebuildHostTreeRows()
 	state.closeModal()
 }
 
@@ -434,7 +436,6 @@ func (state *State) deleteDatabaseProfile(id string) {
 	if index < 0 {
 		return
 	}
-	state.hostsPanel.stale = true
 	if state.database.library.selected == id {
 		state.database.library.selected = ""
 	}
@@ -450,6 +451,8 @@ func (state *State) deleteDatabaseProfile(id string) {
 	state.database.columnViews = slices.DeleteFunc(state.database.columnViews, func(entry savedDatabaseColumnView) bool { return entry.ProfileID == id })
 	state.closeDatabaseWindowsForProfile(id)
 	state.database.pendingDelete = ""
+	// The hosts page's database group loses the row now, not on the next reload.
+	state.rebuildHostTreeRows()
 	state.closeModal()
 	state.save()
 }
@@ -607,7 +610,8 @@ func (state *State) applyCatalogSecurity(profileID, kind string, on bool) {
 		window.invalidate()
 	}
 	state.save()
-	state.hostsPanel.stale = true
+	// The read-only and production badges in the hosts page's row follow at once.
+	state.rebuildHostTreeRows()
 	state.invalidateWindow()
 }
 

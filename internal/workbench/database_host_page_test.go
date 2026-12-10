@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
 )
 
@@ -25,6 +26,66 @@ func hostPageState(t *testing.T, profiles int) *State {
 	state.setActiveSection(sectionHosts)
 	state.rebuildHostTreeRows()
 	return state
+}
+
+// TestHostPageDatabasePencilTakesTheClick checks the row's pencil answers a
+// press on its own rectangle. A Tree row's hit covers the pencil drawn inside
+// it, so the page matches the press against the rectangle it painted.
+func TestHostPageDatabasePencilTakesTheClick(t *testing.T) {
+	state := hostPageState(t, 2)
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	rect, ok := state.database.hostPage.pencil[0]
+	if !ok {
+		t.Fatal("the first profile row recorded no pencil rectangle")
+	}
+	pencil, ok := hitByID(&canvas, hitHostDatabaseEdit.At(0))
+	if !ok {
+		t.Fatal("the database row has no pencil")
+	}
+	if d := pencil.Bounds.X - rect.X; d > 4 || d < -4 {
+		t.Fatalf("the pencil is painted at x=%v but the page placed it at %v", pencil.Bounds.X, rect.X)
+	}
+	if d := pencil.Bounds.Y - rect.Y; d > 4 || d < -4 {
+		t.Fatalf("the pencil is painted at y=%v but the page placed it at %v", pencil.Bounds.Y, rect.Y)
+	}
+	row, ok := state.databaseHostPageRowAt(state.database.hostPage.first + 1)
+	if !ok {
+		t.Fatal("the hosts list has no first profile row")
+	}
+	event := gfx.PointerEvent{
+		Kind:   gfx.PointerDown,
+		Button: gfx.PointerButtonPrimary,
+		X:      rect.X + rect.Width/2,
+		Y:      rect.Y + rect.Height/2,
+	}
+	if _, handled := state.databaseHostListPointer(event, row); !handled {
+		t.Fatal("a press on the pencil was not handled")
+	}
+	if state.modal != modalDatabaseProfile || state.database.form.editing != state.database.profiles[0].ID {
+		t.Fatalf("modal %d editing %q: the press must open profile %q", state.modal, state.database.form.editing, state.database.profiles[0].ID)
+	}
+}
+
+// TestSavingADatabaseProfileRebuildsTheHostsList checks a saved profile joins
+// the hosts page's list at once, without waiting for a reload.
+func TestSavingADatabaseProfileRebuildsTheHostsList(t *testing.T) {
+	state := hostPageState(t, 0)
+	state.openDatabaseProfileDialog("")
+	state.database.form.name.ReplaceRange(text.Range{Start: 0, End: state.database.form.name.RuneCount()}, "Fresh")
+	state.submitDatabaseProfile()
+	if state.database.form.dialogError != "" {
+		t.Fatalf("saving reported %q", state.database.form.dialogError)
+	}
+	profiles := 0
+	for _, row := range state.database.hostPage.rows {
+		if row.profile >= 0 {
+			profiles++
+		}
+	}
+	if profiles != 1 {
+		t.Fatalf("the hosts page lists %d database profiles after saving, want 1", profiles)
+	}
 }
 
 // TestHostPageListsTheDatabaseGroupAfterTheHosts checks the hosts page's list

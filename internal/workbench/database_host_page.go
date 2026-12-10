@@ -18,6 +18,10 @@ type databaseHostPage struct {
 	expanded bool
 	first    int
 	rows     []databaseSidebarRow
+	// pencil holds each profile row's edit button rectangle from the last paint.
+	// A Tree row's own hit covers the pencil drawn inside it, so the pointer
+	// reads this rectangle instead of a hit the row would swallow.
+	pencil map[int]gfx.Rect
 }
 
 func (state *State) databaseHostPageInit() {
@@ -192,34 +196,49 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 		})
 		return
 	}
-	d.avatar = ui.Slot(c).Size(hostsPanelBadge, hostsPanelBadge).Shrink(0).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
-	nameWidth := max(rowWidth-float32(left)-databaseHostRowLead-44, 80)
-	ui.Column(c).Width(nameWidth).Shrink(0).Children(func() {
-		ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
-		detail := databaseCatalogDetail(profile)
-		if profile.ProductionProtection {
-			detail += " · " + m.ProductionBadge
-		}
-		if profile.ReadOnly {
-			detail += " · " + m.ReadOnly
-		}
-		ui.Text(c, detail).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
-	})
-	ui.Row(c).Grow(1).Justify(ui.End).Items(ui.Center).Children(func() {
-		edit := hitHostDatabaseEdit.At(row.profile)
-		var wash gfx.Color
-		if canvas := c.Canvas(); canvas != nil && (canvas.Hovered() == edit || canvas.FocusVisible() == edit) {
-			wash = pal.line
-		}
-		ui.Stack(c).Size(28, 28).Shrink(0).HitWith(edit, m.Edit, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Edit}).Children(func() {
-			ui.Row(c).Fill().Radius(radius.control).Background(wash)
-			ui.Row(c).Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Icon(c, lucideIcons[iconPencil]).Size(14, 14).Color(pal.muted).Shrink(0)
+	// The row is its own Stack and Row, as a host row is. Declaring the columns
+	// straight into the row's slot let a full-width name column overflow and wrap
+	// the buttons under it, drawing the pencil in the next row where that row's
+	// hit took the press.
+	ui.Stack(c).Fill().Height(hostRowHeight).Children(func() {
+		ui.Row(c).Fill().Items(ui.Center).Children(func() {
+			d.avatar = ui.Slot(c).Size(hostsPanelBadge, hostsPanelBadge).Shrink(0).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
+			// The name takes the room the buttons leave, and the buttons keep their
+			// own width, so neither is squeezed or pushed to the next row.
+			ui.Column(c).Grow(1).Shrink(1).Children(func() {
+				ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
+				detail := databaseCatalogDetail(profile)
+				if profile.ProductionProtection {
+					detail += " · " + m.ProductionBadge
+				}
+				if profile.ReadOnly {
+					detail += " · " + m.ReadOnly
+				}
+				ui.Text(c, detail).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
+			})
+			ui.Row(c).Shrink(0).Items(ui.Center).Children(func() {
+				edit := hitHostDatabaseEdit.At(row.profile)
+				var wash gfx.Color
+				if canvas := c.Canvas(); canvas != nil && (canvas.Hovered() == edit || canvas.FocusVisible() == edit) {
+					wash = pal.line
+				}
+				ui.Stack(c).Size(28, 28).Shrink(0).HitWith(edit, m.Edit, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Edit}).Children(func() {
+					ui.Row(c).Fill().Radius(radius.control).Background(wash)
+					ui.Row(c).Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Icon(c, lucideIcons[iconPencil]).Size(14, 14).Color(pal.muted).Shrink(0)
+					})
+				})
+				d.light = ui.Slot(c).Size(hostConnectionLight, hostConnectionLight).MarginSides(0, 8, 0, 0)
 			})
 		})
-		d.light = ui.Slot(c).Size(hostConnectionLight, hostConnectionLight).MarginSides(0, 8, 0, 0)
 	})
 }
+
+// hostRowTrail is the room a database row's status light and edit pencil take
+// after its name: the pencil, the light, and the air between and after them. A
+// row's columns stop short of it, so a long name ellipsizes before the buttons
+// rather than under them.
+const hostRowTrail = 28 + 8 + hostConnectionLight + 8
 
 // declareDatabaseHostPageAdd declares the "+" at the group row's end: it is the
 // hosts page's create entry for a database, matching the pencil the profile rows
@@ -246,6 +265,35 @@ func (state *State) declareDatabaseHostPageAdd(c ui.C) {
 func (state *State) databaseHostAddClick() {
 	state.openNewConnectionPicker()
 	state.newConnection.selected = len(state.newConnectionChoices()) - 1
+}
+
+// recordDatabasePencilBounds reads each database row's pencil rectangle from
+// the hits the paint just declared. The pencil's own hit names the row, so it
+// carries the rectangle the pencil was drawn in; a Tree row's hit is declared
+// after it and covers it, which is why the press is matched here instead.
+func (state *State) recordDatabasePencilBounds(canvas *gfx.Canvas) {
+	page := &state.database.hostPage
+	if len(page.rows) == 0 {
+		return
+	}
+	if page.pencil == nil {
+		page.pencil = map[int]gfx.Rect{}
+	}
+	clear(page.pencil)
+	hits := canvas.Hits()
+	for _, row := range page.rows {
+		if row.profile < 0 {
+			continue
+		}
+		id := hitHostDatabaseEdit.At(row.profile)
+		for index := len(hits) - 1; index >= 0; index-- {
+			if hits[index].ID != id || hits[index].IsLabel || hits[index].Bounds.Width <= 0 {
+				continue
+			}
+			page.pencil[row.profile] = hits[index].Bounds
+			break
+		}
+	}
 }
 
 // paintDatabaseHostPageRow paints a database row's MY/RE glyph and status light
@@ -342,6 +390,12 @@ func (state *State) databaseHostListPointer(event gfx.PointerEvent, row database
 	profile, ok := state.databaseSidebarProfile(row.profile)
 	if !ok {
 		return gfx.EventResult{}, false
+	}
+	if event.Button == gfx.PointerButtonPrimary && event.Kind == gfx.PointerDown {
+		if rect, ok := state.database.hostPage.pencil[row.profile]; ok && pointInRect(event.X, event.Y, rect) {
+			state.databaseHostEditClick(hitHostDatabaseEdit.At(row.profile))
+			return gfx.EventResult{Handled: true, Repaint: true}, true
+		}
 	}
 	switch {
 	case event.Button == gfx.PointerButtonPrimary && event.DoubleClick():
