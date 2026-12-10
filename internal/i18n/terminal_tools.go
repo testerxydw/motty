@@ -1149,6 +1149,12 @@ type ToolsMessages struct {
 	RemoteColStatus                   string
 	RemoteColID                       string
 	RemoteColContainerMemory          string
+	RemoteColNetwork                  string
+	RemoteColHealth                   string
+	RemoteHealthHealthy               string
+	RemoteHealthUnhealthy             string
+	RemoteHealthStarting              string
+	RemoteHealthNone                  string
 	RemoteRefresh                     string
 	RemoteAutoRefresh                 string
 	RemoteAutoStart                   string
@@ -1311,6 +1317,7 @@ type ToolsMessages struct {
 	ExtEditConflictTitle              string
 	ExtEditConflictDescriptionFmt     string
 	ExtEditReplace                    string
+	ExtEditReplaceBusy                string
 	HostViewList                      string
 	HostViewGrid                      string
 	HostViewTree                      string

@@ -127,6 +127,7 @@ type savedState struct {
 	TerminalCursorThickness   string       `json:"terminal_cursor_thickness,omitempty"`
 	TerminalCopyOnSelect      bool         `json:"terminal_copy_on_select,omitempty"`
 	TerminalShortcutPriority  bool         `json:"terminal_shortcut_priority,omitempty"`
+	DesktopCommandCtrlOff     bool         `json:"desktop_command_ctrl_off,omitempty"`
 	TerminalWordSeparators    string       `json:"terminal_word_separators,omitempty"`
 	TerminalRightClickPaste   bool         `json:"terminal_right_click_paste,omitempty"`
 	TabTitleMode              tabTitleMode `json:"tab_title_mode,omitempty"`
@@ -230,6 +231,8 @@ type savedState struct {
 	CommandSuggestOff    bool                `json:"command_suggest_off,omitempty"`
 	CommandAcceptHintOff bool                `json:"command_accept_hint_off,omitempty"`
 	CommandTabCycle      bool                `json:"command_tab_cycle,omitempty"`
+	// A shared profile can only use the command reviewed on this device.
+	ProxyCommandApprovals map[string]string `json:"proxy_command_approvals,omitempty"`
 	// CommandCompletionMode is the completion mode as one value: "off", "list"
 	// (automatic) or "inline". It is absent in a file written before the modes
 	// were named; the two booleans are then read instead.
@@ -710,7 +713,7 @@ func (state *State) snapshot() savedState {
 		ConnectionKeepAliveSeconds: int(state.connectionKeepAlive / time.Second),
 		ConnectionKeepAliveOff:     state.connectionKeepAlive == 0,
 		ConnectionReconnect:        state.connectionReconnect.String(),
-		CloseOnEnd:                 state.closeOnEnd.String(),
+		CloseOnEnd:                 state.closeOnEnd.saved(),
 		RestoreConnect:             state.restoreConnect.String(),
 		ShareConnections:           state.shareConnections.String(),
 		StartupLocal:               state.startupLocal,
@@ -723,6 +726,7 @@ func (state *State) snapshot() savedState {
 		TerminalCursorThickness:    state.terminalCursorThickness.String(),
 		TerminalCopyOnSelect:       state.terminalCopyOnSelect,
 		TerminalShortcutPriority:   state.terminalShortcutPriority,
+		DesktopCommandCtrlOff:      state.desktopCommandCtrlOff,
 		TerminalWordSeparators:     state.terminalWordSeparators,
 		TerminalRightClickPaste:    state.terminalRightClickPaste,
 		TabTitleMode:               state.tabTitleMode,
@@ -824,7 +828,7 @@ func (state *State) snapshot() savedState {
 	saved.Autofill = state.savedAutofillRules()
 	saved.Credentials = state.savedCredentials()
 	state.snapshotDatabase(&saved)
-	saved.ProxyProfiles = state.savedProxyProfiles()
+	state.saveProxyProfiles(&saved)
 	saved.NoteView = state.savedNotesView()
 	saved.NoteSidebars = state.savedNoteSidebars()
 	saved.Notes = append([]savedNote(nil), state.notes.list...)
@@ -1467,6 +1471,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.terminalCursorThickness = cursorThicknessFromString(saved.TerminalCursorThickness)
 	state.terminalCopyOnSelect = saved.TerminalCopyOnSelect
 	state.terminalShortcutPriority = saved.TerminalShortcutPriority
+	state.desktopCommandCtrlOff = saved.DesktopCommandCtrlOff
 	state.terminalWordSeparators = saved.TerminalWordSeparators
 	state.terminalWordEditor = *text.NewEditor(saved.TerminalWordSeparators)
 	state.terminalRightClickPaste = saved.TerminalRightClickPaste

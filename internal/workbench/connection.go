@@ -1008,6 +1008,7 @@ func (state *State) connectionEnv(notify func()) connectEnv {
 		Notify:                  notify,
 		ProxyLocked:             errors.New(state.messages.Tools.ProxyPasswordLocked),
 		ProxyCommandUnconfirmed: errors.New(state.messages.Tools.ProxyCommandUnconfirmed),
+		ProxyProfileUnconfirmed: errors.New(state.messages.ProxyProfiles.CommandUnconfirmed),
 	}
 	if state.secrets.vault != nil {
 		env.Passwords = state.secrets.vault
@@ -1409,6 +1410,9 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		} else {
 			state.openShell(session)
 		}
+		if previousPhase != sshconn.PhaseConnected {
+			state.muxConnected(session)
+		}
 	}
 	state.describe(session)
 
@@ -1656,7 +1660,7 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	if session.reconnectPending {
 		t.say(sgrMuted, fmt.Sprintf(m.ConnReconnectWaitingFmt, session.reconnectAttempt, clockText(int64(reconnectDelay(session.reconnectAttempt)/time.Second))))
 	} else {
-		t.say(sgrMuted, state.reconnectHint())
+		t.say(sgrMuted, state.endedHint(session))
 	}
 }
 

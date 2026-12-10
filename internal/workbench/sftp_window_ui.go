@@ -652,9 +652,9 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 				icon(hitSFTPWindowUpload, iconSFTPUpload, m.SFTPWindow.Upload, !w.canTransfer(true), iconButtonQuiet)
 				icon(hitSFTPWindowDownload, iconDownload, m.SFTPWindow.Download, !w.canTransfer(false), iconButtonQuiet)
 			}
-			if bounds.Width >= 340 {
-				icon(sftpWindowUp[sideIndex(local)], iconSFTPUp, m.SFTPUp, folder.path == "" || !local && (w.view.busy || !w.connected()), iconButtonQuiet)
-				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, !local && (w.view.busy || (!w.connected() && !w.canReconnectOwned())), iconButtonQuiet)
+			if bounds.Width >= sftpPaneNavigationWidth {
+				icon(sftpWindowUp[sideIndex(local)], iconSFTPUp, m.SFTPUp, w.upDisabled(local), iconButtonQuiet)
+				icon(sftpWindowRefresh[sideIndex(local)], iconRefresh, m.SFTPRefresh, w.refreshDisabled(local), iconButtonQuiet)
 			}
 			hiddenStyle := iconButtonQuiet
 			if folder.showHidden {
@@ -822,6 +822,9 @@ func (w *sftpWindow) declarePane(c ui.C, s *sftpWindowScratch) {
 						deleteWaits = !local && w.view.deletingRemote()
 					}
 					blocked := w.view.archiveBlocksAction(sftpWindowActionIDs[action.index], protected)
+					if !local && sftpWindowActionIDs[action.index] == hitSFTPEditExternal {
+						blocked = blocked || !w.owner.externalEditReady()
+					}
 					icon(sftpWindowActions[sideIndex(local)].At(action.index), action.glyph, action.label, w.browse.pending != nil || w.view.busy && !local || local && w.view.localBusy || !local && !w.connected() || deleteWaits || blocked, style)
 				}
 			})
@@ -961,6 +964,9 @@ func (w *sftpWindow) windowMenuRows() menuRows {
 				item.Disabled = item.Disabled || w.browse.pending != nil || w.pendingLocal != "" || w.activeLocal && w.view.localBusy || w.owner.revealBusy
 			} else if action != hitSFTPProperties {
 				item.Disabled = w.view.archiveBlocksAction(action, protected) || w.browse.pending != nil || w.pendingLocal != "" || w.activeLocal && w.view.localBusy || !w.activeLocal && (!w.connected() || w.view.busy)
+				if action == hitSFTPEditExternal && !w.activeLocal {
+					item.Disabled = item.Disabled || !w.owner.externalEditReady()
+				}
 			}
 		}
 	}

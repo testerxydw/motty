@@ -156,6 +156,9 @@ var (
 	hitStateNoticeReveal       = tree.ID(shellHits, "state-notice-reveal")
 )
 
+// hitShortcutDesktopCtrl is the Settings switch of desktopCommandAsCtrl.
+var hitShortcutDesktopCtrl = tree.ID(settingsHits, "shortcut-desktop-command-ctrl")
+
 // Lists whose items are numbered by a database or session number: a host row, a
 // tab, a tab's close button and the session's terminal.
 var (
@@ -414,9 +417,10 @@ var (
 )
 
 var (
-	hitPaneDividerList  = tree.Sub(shellHits, tree.Name("pane-divider"))
-	hitPaneActivateList = tree.Sub(shellHits, tree.Name("pane-activate"))
-	hitPaneBarCloseList = tree.Sub(shellHits, tree.Name("pane-bar-close"))
+	hitPaneDividerList       = tree.Sub(shellHits, tree.Name("pane-divider"))
+	hitPaneActivateList      = tree.Sub(shellHits, tree.Name("pane-activate"))
+	hitPaneBarCloseList      = tree.Sub(shellHits, tree.Name("pane-bar-close"))
+	hitEmptyPaneBarCloseList = tree.Sub(shellHits, tree.Name("empty-pane-bar-close"))
 )
 
 const ()
@@ -1028,6 +1032,7 @@ type State struct {
 	filePreviewMB   int
 	filePreviewEdit numberStepperEdit
 	sftpColumns     sftpColumnPreferences
+	sftpHeaderTexts [sftpColumnCount]sftpHeaderText
 	// sftpTypeIcons is the system icon of each file extension, shared by every
 	// row and every listing. A nil map means none has been asked for yet.
 	sftpTypeIcons map[string]*fileIconSlot
@@ -1082,6 +1087,10 @@ type State struct {
 	// Settings, and customHostTags the tags added there, which are suggested
 	// whether or not a host has them; see host_tag_settings.go.
 	hiddenHostTags, customHostTags []string
+	// desktopCommandCtrlOff turns off sending Command+C/X/V/A/Z/F to a remote
+	// desktop as Ctrl+<letter>. Saved as the negative so that it is on by
+	// default; it only applies on macOS (see desktopCommandAsCtrl).
+	desktopCommandCtrlOff bool
 	// tabTitleMode selects the dynamic label without changing the stored name.
 	tabTitleMode           tabTitleMode
 	backgroundOutputAlerts bool
@@ -2594,6 +2603,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case id == hitShortcutReset:
 		state.shortcuts = defaultShortcuts()
 		state.terminalShortcutPriority = false
+		state.desktopCommandCtrlOff = false
 		state.resetGlobalToggleShortcut()
 		state.dropSnippetChordsTaken()
 		state.save()
@@ -2601,6 +2611,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.openGlobalShortcutCapture()
 	case id == hitShortcutPriority:
 		state.terminalShortcutPriority = !state.terminalShortcutPriority
+		state.save()
+	case id == hitShortcutDesktopCtrl:
+		state.desktopCommandCtrlOff = !state.desktopCommandCtrlOff
 		state.save()
 	case id == hitConnect:
 		state.connectTyped()
@@ -2672,6 +2685,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		// it first, so closing the pane the user is not in leaves the keyboard
 		// where it was.
 		state.requestCloseSession(uint32(item(id)))
+	case id.Scope() == hitEmptyPaneBarCloseList:
+		state.closeEmptyPane(layoutcore.PaneID(item(id)))
 	case id.Scope() == hitPaneActivateList:
 		index := item(id)
 		state.refreshWorkspaceViews()
@@ -2881,11 +2896,39 @@ func (state *State) closeActivePane() {
 		state.requestCloseSession(uint32(pane.SessionID))
 		return
 	}
-	_, _ = state.deck.ClosePane(workspaceID, paneID)
+	state.closeEmptyPane(paneID)
+}
+
+// closeEmptyPane closes an empty split pane directly without moving focus away
+// when another pane holds the keyboard.
+func (state *State) closeEmptyPane(paneID layoutcore.PaneID) {
+	if !state.terminalPage() {
+		return
+	}
+	workspaceID := state.deck.ActiveWorkspace()
+	pane, ok := state.deck.Pane(workspaceID, paneID)
+	if !ok || pane.SessionID != 0 {
+		return
+	}
+	activeBefore := state.deck.ActivePane(workspaceID)
+	if _, err := state.deck.ClosePane(workspaceID, paneID); err != nil {
+		return
+	}
+	remaining := len(state.deck.Panes(workspaceID, nil))
+	if remaining < 2 {
+		state.setTabBroadcast(workspaceID, false)
+	}
+	if activeBefore != 0 && activeBefore != paneID {
+		_ = state.deck.ActivatePane(workspaceID, activeBefore)
+	}
 	state.syncActiveSession()
 	state.refreshWorkspaceViews()
 	state.fitWorkspaceTerminals(workspaceID)
 	state.fitSFTP(state.viewport)
+	state.rebuildTabOptions()
+	if activeBefore == paneID && remaining > 0 {
+		state.workspaceHeaderFocusPending = state.activePaneContentFocus()
+	}
 	state.save()
 }
 
@@ -3172,6 +3215,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		Protocol: parsed.protocol, ViaSSH: parsed.viaSSH, linkPassword: parsed.password,
 		InteractiveOnly: parsed.interactiveOnly,
 	}
+	adhoc.applyNewHostDefaults()
 	adhoc.finish()
 	adhoc.Label = adhoc.target
 	if parsed.label != "" {
@@ -4038,7 +4082,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 	if state.modal == modalProxyProfile && event.Key == gfx.KeyEnter && !event.Repeat &&
 		(event.Target == hitProxyProfileName || event.Target == hitProxyProfileAddress || event.Target == hitProxyProfileUser ||
 			event.Target == hitProxyProfilePassword || event.Target == hitProxyProfileTarget) {
-		state.submitProxyProfile()
+		state.submitProxyProfile(false)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if state.databaseProfileSubmitsOn(event) {

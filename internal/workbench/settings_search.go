@@ -203,7 +203,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	if state.options.SetTrayIcon != nil {
 		row(settingsGeneral, tools.GeneralTrayIcon, tools.GeneralTrayIconDescription)
 	}
-	if state.options.DefaultSchemeRoute != nil {
+	if state.jmsHandlerOffered() {
 		rowSearch(settingsGeneral, tools.GeneralJMSHandler, "", "jumpserver jms protocol scheme link handler")
 	}
 	if state.closeActionVisible() {
@@ -434,6 +434,9 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		rowSearch(settingsShortcuts, m.ShortcutGlobalToggle, m.ShortcutGlobalToggleDescription, "global hotkey summon toggle show hide quake 全局 热键 呼出 隐藏 唤出")
 	}
 	row(settingsShortcuts, m.ShortcutsTerminalPriority, m.ShortcutsTerminalPriorityDescription)
+	if primaryModifier == gfx.ModifierMeta {
+		rowSearch(settingsShortcuts, m.ShortcutsDesktopCommandCtrl, m.ShortcutsDesktopCommandCtrlDesc, "remote desktop rdp command cmd ctrl windows copy paste control 远程桌面 复制 粘贴")
+	}
 	for action := shortcutAction(1); action < shortcutActionCount; action++ {
 		row(settingsShortcuts, state.shortcutActionLabel(action), state.shortcuts.labels[action])
 	}

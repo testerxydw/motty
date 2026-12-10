@@ -684,6 +684,7 @@ func (state *State) configureTerminal(session *Session) {
 					t.sftpRefreshPending = true
 				}
 			}
+			t.recorder.Reset()
 			t.inputGuard.start()
 			t.promptVersion++
 			t.folderIntegrationSeen = true
@@ -740,6 +741,7 @@ func (state *State) configureTerminal(session *Session) {
 	session.term.screen.SetCommandFinished(func(code int) {
 		if current, ok := state.sessionByIDPointer(sessionID); ok {
 			if current.term != nil {
+				current.term.recorder.Reset()
 				current.term.execCommandEnded = true
 				if current.term.commandActive {
 					current.term.commandActive = false
@@ -782,6 +784,7 @@ func (state *State) configureTerminal(session *Session) {
 			t.execClearPrompt = ""
 			t.promptReturned = false
 			t.execInputSawText = false
+			t.recorder.Reset()
 			t.inputGuard.start()
 			t.promptReady, t.promptStarted = false, false
 			t.inputLine = false
@@ -804,6 +807,7 @@ func (t *terminal) resetFolderSync() {
 	t.adbPromptID = ""
 	t.login = loginCommand{}
 	t.injection = terminalInjection{}
+	t.recorder.Reset()
 	t.inputGuard = terminalInputGuard{}
 	t.suggestionPending = nil
 	t.pasteQueue = terminalPasteQueue{}
@@ -1077,7 +1081,8 @@ func (t *terminal) sendLogicalInput(p, logical []byte, drain, typing, unknown bo
 		feed = t.completionFeed()
 	}
 	if feed {
-		t.recorder.SetPromptOwned(t.inputGuard.active)
+		promptOwned := t.inputGuard.active || (t.promptStarted && t.inputLine && !t.commandActive && !t.screen.Modes().AltScreen)
+		t.recorder.SetPromptOwned(promptOwned)
 	}
 	if feed && unknown {
 		t.recorder.UnknownInput(cmdhistory.TermScreen{Term: t.screen}, t.recordingNow())
@@ -1867,9 +1872,13 @@ func (state *State) applyOutput(session *Session, data []byte, wasExec bool) {
 	t.lastShellOutput = state.now()
 	state.recordShellOutput(session, data)
 	state.appendTerminalOutputLog(t, data)
+	wasAlt := t.screen.Modes().AltScreen
 	beforeID, beforeVer := t.screen.LiveCursorStamp()
 	t.execPromptReadyChunk = false
 	t.writeRemote(data, state.now())
+	if t.screen.Modes().AltScreen != wasAlt {
+		t.recorder.Reset()
+	}
 	// Unrelated output (such as a window-title OSC or BEL) must never clear
 	// execInputPending or execPendingText while user input may still be
 	// unechoed. Only an observed line-content change (LiveCursorStamp) or a
@@ -1907,6 +1916,21 @@ func (state *State) reconnectHint() string {
 		return state.messages.SessionReconnectHint
 	}
 	return fmt.Sprintf(state.messages.SessionReconnectHintFmt, label)
+}
+
+// endedHint is the line under a session that has ended. A command tab runs one
+// command on a borrowed connection and never dials again (canReconnect), so
+// offering Enter there would leave the key doing nothing: it says what the tab
+// can still be used for instead.
+func (state *State) endedHint(session *Session) string {
+	if session.containerCommand == "" {
+		return state.reconnectHint()
+	}
+	label := state.shortcuts.chords.Chord(shortcutCloseTab).Label()
+	if label == "" {
+		return state.messages.SessionCommandEndedHint
+	}
+	return fmt.Sprintf(state.messages.SessionCommandEndedHintFmt, label)
 }
 
 // shellEnded tells the screen the session is over and lets the connection go.
@@ -1970,7 +1994,7 @@ func (state *State) shellEnded(session *Session) {
 			line = fmt.Sprintf(m.SessionEndedStatusFmt, shellExit)
 		}
 		t.say(sgrMuted, line)
-		t.say(sgrMuted, state.reconnectHint())
+		t.say(sgrMuted, state.endedHint(session))
 	}
 	session.tone = toneBusy
 	session.busy = false
@@ -2592,10 +2616,10 @@ func (t *terminal) scrollPage(key gfx.Key) gfx.EventResult {
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
-// noteAcceptedKey remembers a press the terminal consumed when the program will
-// also be sent its release.
+// noteAcceptedKey remembers a press consumed by the application. Its repeat
+// and, for protocols that encode releases, release still belong to that press.
 func (t *terminal) noteAcceptedKey(event gfx.KeyEvent) {
-	if t.keyReleases() && !event.Release && !event.Repeat {
+	if !event.Release && !event.Repeat {
 		if t.acceptedKeys == nil {
 			t.acceptedKeys = make(map[acceptedKey]struct{})
 		}
@@ -2625,6 +2649,16 @@ func (t *terminal) consumeAcceptedKey(event gfx.KeyEvent) bool {
 // line edits: Control chords for a shell, Home and End for a full-screen program.
 func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventResult {
 	t := session.term
+	// The find bar closes from the terminal grid too, not only from its own
+	// field: Escape there dismissed the search instead of being typed into the
+	// shell, so a user who clicked back into the terminal still leaves it with
+	// one key, as a search bar does elsewhere. noteAcceptedKey keeps the find
+	// bar's Escape out of a program that asked for key releases: its repeat and
+	// release arrive after the bar closes, and consumeAcceptedKey drops them.
+	if t.find.open && event.Key == gfx.KeyEscape && event.Modifiers == 0 && !event.Release {
+		t.noteAcceptedKey(event)
+		return state.closeTerminalFind(session)
+	}
 	handled := gfx.EventResult{Handled: true}
 	if event.Key == gfx.KeyCapsLock {
 		// Caps Lock is the platform's lock state, not typing: the program gets

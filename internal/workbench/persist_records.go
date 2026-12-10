@@ -92,14 +92,17 @@ import (
 // Version 29 was assigned independently to database profile records and to
 // named, reorderable highlight rules. Neither format-29 writer can preserve the
 // other's array records, so the merged build uses 30.
-// Version 30 preserves database profile records and highlight names, switches
-// and ordering; older writers would drop fields or reorder those arrays.
+// Version 30 permits command proxy profiles (upstream) and preserves database
+// profile records with highlight names, switches and ordering (local fork);
+// older writers would drop proxy references or reorder database arrays.
 // Version 31 preserves the database profile's split host and port, its jump
 // host reference and its organization arrays: database profiles are array
 // records, so an older writer would drop the fields when it edits one.
+// Version 32 merges both extension tracks: the combined build must bump past
+// each side's independent epoch so older writers (format 30 or 31) refuse.
 // Toolbar preferences use optional setting records. Older clients preserve
 // unknown setting IDs, so promoting them from local state needs no new epoch.
-const configFormat = 31
+const configFormat = 32
 
 const (
 	kindSetting             = "setting"
@@ -275,6 +278,10 @@ var syncedSettings = map[string]bool{
 	"terminal_cursor_thickness":    true,
 	"terminal_copy_on_select":      true,
 	"terminal_shortcut_priority":   true,
+	// How the editing chords reach a remote desktop is a preference about the
+	// keys, not about this computer: a second Mac wants the same choice. Where
+	// Command is not the primary modifier the field is never read.
+	"desktop_command_ctrl_off":     true,
 	"terminal_word_separators":     true,
 	"terminal_right_click_paste":   true,
 	"terminal_tab_title":           true, // read legacy shared preference
@@ -302,34 +309,41 @@ var syncedSettings = map[string]bool{
 	"terminal_notifications":       true,
 	"terminal_paste_image":         true,
 	"container_prefer_bash":        true,
-	"terminal_password_hint":       true,
-	"terminal_close_confirm":       true,
-	"close_window_confirm":         true,
-	"sftp_parallel":                true,
-	"file_preview_mb":              true,
-	"sftp_keep_times":              true,
-	"sftp_follow":                  true,
-	"sftp_terminal_follow":         true,
-	"sftp_path_input":              true,
-	"sftp_panel_auto_open":         true,
-	"sftp_clear_uploads":           true,
-	"sftp_download_by_host_date":   true,
-	"sftp_transfer_auto_open_off":  true,
-	"sftp_panel_side":              true,
-	"sftp_default_sort":            true,
-	"sftp_window_order":            true,
-	"sftp_open_mode":               true,
-	"sftp_directory_tree":          true,
-	"sftp_rename_on_click":         true,
-	"sftp_hidden_off":              true,
-	"sftp_local_show_hidden":       true,
-	"sftp_columns":                 true,
-	"command_history":              true,
-	"command_completion_mode":      true,
-	"command_suggest_off":          true,
-	"command_inline_suggest_off":   true,
-	"command_accept_hint_off":      true,
-	"command_tab_cycle":            true,
+	// The container shell replaces container_prefer_bash, which every device
+	// shares: the choice it migrates from keeps travelling with the user.
+	"container_shell_mode":    true,
+	"container_shell_command": true,
+	// The host list's hidden columns are chosen like the file browser's
+	// (sftp_columns) and the host tags it hides (hidden_host_tags).
+	"hidden_host_fields":          true,
+	"terminal_password_hint":      true,
+	"terminal_close_confirm":      true,
+	"close_window_confirm":        true,
+	"sftp_parallel":               true,
+	"file_preview_mb":             true,
+	"sftp_keep_times":             true,
+	"sftp_follow":                 true,
+	"sftp_terminal_follow":        true,
+	"sftp_path_input":             true,
+	"sftp_panel_auto_open":        true,
+	"sftp_clear_uploads":          true,
+	"sftp_download_by_host_date":  true,
+	"sftp_transfer_auto_open_off": true,
+	"sftp_panel_side":             true,
+	"sftp_default_sort":           true,
+	"sftp_window_order":           true,
+	"sftp_open_mode":              true,
+	"sftp_directory_tree":         true,
+	"sftp_rename_on_click":        true,
+	"sftp_hidden_off":             true,
+	"sftp_local_show_hidden":      true,
+	"sftp_columns":                true,
+	"command_history":             true,
+	"command_completion_mode":     true,
+	"command_suggest_off":         true,
+	"command_inline_suggest_off":  true,
+	"command_accept_hint_off":     true,
+	"command_tab_cycle":           true,
 }
 
 // stateVersionFields are written back as this build's own on every load.
