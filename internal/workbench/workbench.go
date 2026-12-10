@@ -2687,6 +2687,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 			state.selectedHostID = hostID
 			state.status = messages.StatusSelected + state.hostLabel(hostID)
 		}
+	case tree.Within(id.Scope(), hitHostDatabaseEdit):
+		state.databaseHostEditClick(id)
 	case tree.Within(id.Scope(), knownHostsHits):
 		state.clickKnownHosts(id)
 	case id.Scope() == hitShortcutRowList:

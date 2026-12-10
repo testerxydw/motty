@@ -148,12 +148,12 @@ func TestExplicitHostGroupsRemainUsableWithoutHosts(t *testing.T) {
 		t.Fatal("empty groups have no actions after the last host is removed")
 	}
 	typeSearch(state, "Empty")
-	if len(state.hostTreeRows) != 2 {
+	if len(state.hostTreeRows) != 4 {
 		t.Fatal("search omitted the empty group and its ancestor")
 	}
 	state.search = text.Editor{}
 	typeSearch(state, "TEAM  EMPTY")
-	if len(state.hostTreeRows) != 2 {
+	if len(state.hostTreeRows) != 4 {
 		t.Fatal("multi-word search omitted the empty group and its ancestor")
 	}
 }
@@ -244,9 +244,10 @@ func TestNestedHostGroupsSynthesizeAncestorsAndCountSubtrees(t *testing.T) {
 	}
 	var rows []string
 	for _, row := range state.hostTreeRows {
-		if row.Kind == hostTreeGroup {
+		switch row.Kind {
+		case hostTreeGroup:
 			rows = append(rows, state.hostGroups[row.GroupIndex].Name)
-		} else {
+		case hostTreeHost:
 			rows = append(rows, state.hosts[row.HostIndex].Label)
 		}
 	}
@@ -263,11 +264,11 @@ func TestNestedHostGroupCollapseSearchAndParentFilter(t *testing.T) {
 		t.Fatal("missing implicit parent")
 	}
 	state.toggleHostGroup(parent)
-	if got := len(state.hostTreeRows); got != 3 {
+	if got := len(state.hostTreeRows); got != 7 {
 		t.Fatalf("collapsed parent leaves %d rows, want parent and unrelated group/host", got)
 	}
 	typeSearch(state, state.hosts[0].Label)
-	if got := len(state.hostTreeRows); got != 4 {
+	if got := len(state.hostTreeRows); got != 8 {
 		t.Fatalf("search should reveal all ancestors and the match, got %d rows", got)
 	}
 	if state.hostGroups[parent].Expanded {
@@ -277,7 +278,7 @@ func TestNestedHostGroupCollapseSearchAndParentFilter(t *testing.T) {
 	state.syncVisible()
 	state.setHostFilter(true, "Team")
 	state.syncVisible()
-	if len(state.hostTreeRows) != 5 || !state.inHostFilter(state.hosts[0]) || state.inHostFilter(state.hosts[2]) {
+	if len(state.hostTreeRows) != 9 || !state.inHostFilter(state.hosts[0]) || state.inHostFilter(state.hosts[2]) {
 		t.Fatalf("parent filter visible=%v rows=%+v, leaked sibling prefix or omitted descendant", state.visible, state.hostTreeRows)
 	}
 }
@@ -340,6 +341,12 @@ func TestHostGroupListsSubgroupsBeforeItsOwnHosts(t *testing.T) {
 	team2 := state.hostGroupIndex("Team2")
 	checkRows := func(want []hostTreeRow) {
 		t.Helper()
+		// The hosts page appends the database group and its empty row after the
+		// host rows; every list view row list carries them.
+		want = append(want,
+			hostTreeRow{Kind: hostTreeDatabase, GroupIndex: -1, HostIndex: -1, Depth: 0},
+			hostTreeRow{Kind: hostTreeDatabase, GroupIndex: -1, HostIndex: -1, Depth: 1},
+		)
 		if !reflect.DeepEqual(state.hostTreeRows, want) {
 			t.Fatalf("rows = %+v, want %+v", state.hostTreeRows, want)
 		}

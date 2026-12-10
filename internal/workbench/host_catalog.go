@@ -528,6 +528,7 @@ func (state *State) inHostFilter(host Host) bool {
 
 func (state *State) rebuildHostTreeRows() {
 	state.hostTreeRows = state.appendHostTreeRows(state.hostTreeRows[:0], state.visible, &state.hostSearchGroups, state.hostsFlat(), state.hostFilterOn, state.hostFilter, state.hostSearchGroups.expanded)
+	state.hostTreeRows = state.appendDatabaseHostPageRows(state.hostTreeRows)
 	state.rebuildHostSideRows()
 	state.hostsPanel.stale = true
 }

@@ -122,6 +122,9 @@ func (state *State) hostListFns() *hostCatalogList {
 // kept to its low 30 bits.
 func (state *State) hostListKey(i int) int {
 	entry := state.hostTreeRows[i]
+	if entry.Kind == hostTreeDatabase {
+		return state.databaseHostPageKey(i)
+	}
 	if entry.Kind == hostTreeGroup {
 		return 2*entry.GroupIndex + 1
 	}
@@ -137,6 +140,12 @@ const hostListKeyMask = 1<<30 - 1
 // and reports the result through RowHeightAt.
 func (state *State) hostListNode(i int) ui.TreeNode {
 	entry := state.hostTreeRows[i]
+	if entry.Kind == hostTreeDatabase {
+		if node, ok := state.databaseHostPageNode(i); ok {
+			return node
+		}
+		return ui.TreeNode{Depth: 1, Height: hostRowHeight}
+	}
 	if entry.Kind == hostTreeGroup {
 		group := state.hostGroups[entry.GroupIndex]
 		return ui.TreeNode{
@@ -151,6 +160,9 @@ func (state *State) hostListNode(i int) ui.TreeNode {
 // hostListLabel names row i for assistive technology and for typing ahead.
 func (state *State) hostListLabel(i int) string {
 	entry := state.hostTreeRows[i]
+	if entry.Kind == hostTreeDatabase {
+		return state.databaseHostPageLabel(i)
+	}
 	if entry.Kind == hostTreeGroup {
 		return state.hostGroupLabel(state.hostGroups[entry.GroupIndex])
 	}
@@ -285,6 +297,9 @@ func (state *State) hostListRowFromHit(id gfx.ID) (hostTreeRow, bool) {
 	if !ok {
 		return hostTreeRow{}, false
 	}
+	if key >= databaseHostPageKeyBase {
+		return hostTreeRow{Kind: hostTreeDatabase, GroupIndex: -1, HostIndex: -1, Depth: 1}, true
+	}
 	if key&1 == 1 {
 		index := (key - 1) / 2
 		if index >= 0 && index < len(state.hostGroups) {
@@ -366,6 +381,13 @@ func (state *State) hostListPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 	if event.Kind != gfx.PointerDown {
 		return gfx.EventResult{}, false
 	}
+	at := gfx.Point{X: event.X, Y: event.Y}
+	entry, entryOK := state.hostListRowFromHit(event.Target)
+	if entryOK && entry.Kind == hostTreeDatabase {
+		if row, ok := state.databaseHostPageRowFromHit(event.Target); ok {
+			return state.databaseHostListPointer(event, row)
+		}
+	}
 	if event.Button == gfx.PointerButtonPrimary && event.ClickCount >= 2 {
 		if host, ok := state.hostForRow(event.Target); ok {
 			state.selectedHostID = host.ID
@@ -377,8 +399,7 @@ func (state *State) hostListPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 	if event.Button != gfx.PointerButtonSecondary {
 		return gfx.EventResult{}, false
 	}
-	entry, ok := state.hostListRowFromHit(event.Target)
-	if !ok {
+	if !entryOK {
 		// The cards and the other pages name their rows with hitHostList; the
 		// workbench maps those to the host as it always did.
 		host, hostOK := state.hostForRow(event.Target)
@@ -386,24 +407,24 @@ func (state *State) hostListPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 			// A press on the list's own ground starts a catalog at the top level;
 			// an open menu's backdrop has its own target and is left to it.
 			if event.Target.IsZero() && pointInRect(event.X, event.Y, state.chrome.hostList) {
-				state.openHostBlankMenu(gfx.Point{X: event.X, Y: event.Y})
+				state.openHostBlankMenu(at)
 				return gfx.EventResult{Handled: true, Repaint: true}, true
 			}
 			return gfx.EventResult{}, false
 		}
 		state.selectedHostID = host.ID
 		state.hostBlankMenu.open = false
-		state.hostMenu = hostMenu{open: true, host: host.ID, checked: state.hostSelected(host.ID), at: gfx.Point{X: event.X, Y: event.Y}}
+		state.hostMenu = hostMenu{open: true, host: host.ID, checked: state.hostSelected(host.ID), at: at}
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	switch entry.Kind {
 	case hostTreeGroup:
-		state.openHostGroupActions(state.hostGroups[entry.GroupIndex].Name, gfx.Point{X: event.X, Y: event.Y})
+		state.openHostGroupActions(state.hostGroups[entry.GroupIndex].Name, at)
 	case hostTreeHost:
 		host := state.hosts[entry.HostIndex]
 		state.selectedHostID = host.ID
 		state.hostBlankMenu.open = false
-		state.hostMenu = hostMenu{open: true, host: host.ID, checked: state.hostSelected(host.ID), at: gfx.Point{X: event.X, Y: event.Y}}
+		state.hostMenu = hostMenu{open: true, host: host.ID, checked: state.hostSelected(host.ID), at: at}
 	}
 	return gfx.EventResult{Handled: true, Repaint: true}, true
 }
@@ -437,19 +458,23 @@ func (state *State) declareHostsWorkspace(c ui.C) {
 		state.declareHostsSplit(c, layout)
 	}
 	state.declareHostsRightHeader(c, layout, state.chrome.headerPlan)
-	if len(state.hostTreeRows) == 0 {
+	if len(state.hostTreeRows) == 0 || !state.databaseHostListHasRows() {
 		// The page owns the empty state too: the window paints only its icon and
-		// action after the page has laid them out.
-		m := state.messages
-		switch {
-		case len(state.hosts) == 0:
-			state.declareEmptyPageRegion(c, layout.list, m.HostsEmpty, m.HostsEmptySub, m.NewHost, state.pal.muted, hitAddHostEmpty, iconHosts, true)
-		case len(state.visible) == 0:
-			state.declareEmptyPageRegion(c, layout.list, m.NoMatches, m.NoMatchesSub, "", state.pal.muted, gfx.ID{}, 0, false)
+		// action after the page has laid them out. The database group hides the
+		// empty state only when there is a profile to show; with none, the page
+		// paints the hosts' own empty state as before.
+		if !state.databaseHostListHasRows() {
+			m := state.messages
+			switch {
+			case len(state.hosts) == 0:
+				state.declareEmptyPageRegion(c, layout.list, m.HostsEmpty, m.HostsEmptySub, m.NewHost, state.pal.muted, hitAddHostEmpty, iconHosts, true)
+			case len(state.visible) == 0:
+				state.declareEmptyPageRegion(c, layout.list, m.NoMatches, m.NoMatchesSub, "", state.pal.muted, gfx.ID{}, 0, false)
+			}
+			// The toolbar is declared after the rows so Tab walks them first, as it did
+			// when the window painted the toolbar by hand after the page.
+			state.declareHostsToolbar(c, width, state.chrome.headerPlan)
 		}
-		// The toolbar is declared after the rows so Tab walks them first, as it did
-		// when the window painted the toolbar by hand after the page.
-		state.declareHostsToolbar(c, width, state.chrome.headerPlan)
 	}
 	if state.hostView == hostViewGrid && len(state.hostTreeRows) > 0 {
 		state.declareHostGrid(c, layout.list)
@@ -597,13 +622,20 @@ func (state *State) applyHostListScroll(canvas *gfx.Canvas, content float32) {
 // changes that rearrange the rows run after the paint that declared them.
 func (state *State) hostListChanges(c ui.C, list *hostCatalogList) {
 	rows := state.hostTreeRows
-	if i, ok := list.tree.Toggled(); ok && i >= 0 && i < len(rows) && rows[i].Kind == hostTreeGroup {
-		group := rows[i].GroupIndex
-		c.After(func() { state.toggleHostGroup(group) })
+	if i, ok := list.tree.Toggled(); ok && i >= 0 && i < len(rows) {
+		switch rows[i].Kind {
+		case hostTreeDatabase:
+			state.databaseHostPageToggled(c)
+		case hostTreeGroup:
+			group := rows[i].GroupIndex
+			c.After(func() { state.toggleHostGroup(group) })
+		}
 	}
 	if i, ok := list.tree.Chosen(); ok && i >= 0 && i < len(rows) {
 		entry := rows[i]
-		if entry.Kind == hostTreeGroup {
+		if entry.Kind == hostTreeDatabase {
+			state.databaseHostPageChosen(c, i)
+		} else if entry.Kind == hostTreeGroup {
 			group := entry.GroupIndex
 			c.After(func() { state.toggleHostGroup(group) })
 		} else {

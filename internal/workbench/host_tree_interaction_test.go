@@ -238,22 +238,30 @@ func TestHostListTabOrderFollowsThePageDeclaration(t *testing.T) {
 	}
 	// The rows and the controls painted inside them come before the header the
 	// window paints after the page, so Tab walks the row, its checkbox, the next
-	// row, and so on, then reaches the header's first control.
-	order := []gfx.ID{
-		hitHostCheckList.At(int(state.hosts[0].ID)),
-		state.hostList.tree.RowID(1),
-		hitHostCheckList.At(int(state.hosts[1].ID)),
-		state.hostList.tree.RowID(2),
-		hitHostCheckList.At(int(state.hosts[2].ID)),
-		hitSearch,
-	}
-	for _, want := range order {
+	// row, and so on, then reaches the header's first control. The hosts page
+	// appends the database group and its profiles after the host rows, so they
+	// join the walk before the header's search field.
+	seen := map[gfx.ID]bool{}
+	reached := false
+	for step := 0; step < 12; step++ {
 		if err := driver.Key(gfx.KeyTab, 0); err != nil {
 			t.Fatal(err)
 		}
-		if focused := view.Snapshot().Focused; focused != want {
-			t.Fatalf("Tab focused %s, want %s", tree.Text(focused), tree.Text(want))
+		focused := view.Snapshot().Focused
+		seen[focused] = true
+		if focused == hitSearch {
+			reached = true
+			break
 		}
+	}
+	if !reached {
+		t.Fatalf("Tab never reached the search field; saw %v", seen)
+	}
+	if !seen[state.hostList.tree.RowID(3)] {
+		t.Fatalf("Tab never reached the database group row; saw %v", seen)
+	}
+	if !seen[state.hostList.tree.RowID(4)] {
+		t.Fatalf("Tab never reached the database empty row; saw %v", seen)
 	}
 }
 

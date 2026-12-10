@@ -24,7 +24,7 @@ func TestHostGroupToolbarExpandCollapseAllPersistsNestedGroups(t *testing.T) {
 					t.Fatalf("collapse all left %q expanded", group.Name)
 				}
 			}
-			if len(state.hostTreeRows) != 2 {
+			if len(state.hostTreeRows) != 4 {
 				t.Fatalf("collapsed tree has %d rows, want two roots", len(state.hostTreeRows))
 			}
 			restored := newTestState(t, state.options)
@@ -39,11 +39,11 @@ func TestHostGroupToolbarExpandCollapseAllPersistsNestedGroups(t *testing.T) {
 					t.Fatalf("expand all left %q collapsed", group.Name)
 				}
 			}
-			if len(state.hostTreeRows) != 8 {
+			if len(state.hostTreeRows) != 10 {
 				t.Fatalf("expanded tree has %d rows, want five groups and three hosts", len(state.hostTreeRows))
 			}
 			state.Click(groupToolbarHit("expand-all"))
-			if len(state.hostTreeRows) != 8 {
+			if len(state.hostTreeRows) != 10 {
 				t.Fatal("repeated expand changed the tree")
 			}
 		})
@@ -54,12 +54,12 @@ func TestHostGroupToolbarSearchAndAvailability(t *testing.T) {
 	state := nestedHostGroupState(t)
 	typeSearch(state, state.hosts[0].Label)
 	state.Click(groupToolbarHit("collapse-all"))
-	if len(state.hostTreeRows) != 4 {
+	if len(state.hostTreeRows) != 6 {
 		t.Fatal("bulk collapse hid the search match or its ancestors")
 	}
 	state.search = text.Editor{}
 	state.syncVisible()
-	if len(state.hostTreeRows) != 2 {
+	if len(state.hostTreeRows) != 4 {
 		t.Fatal("clearing search did not restore bulk-collapsed state")
 	}
 	state.setHostFilter(true, "Team")
@@ -160,7 +160,7 @@ func TestHostGroupToolbarBulkControlsReachTheProtocolFilteredTree(t *testing.T) 
 				t.Fatalf("the filtered tree has %d rows, want the groups open", opened)
 			}
 			state.Click(groupToolbarHit("collapse-all"))
-			if got := len(state.hostTreeRows); got != 2 {
+			if got := len(state.hostTreeRows); got != 4 {
 				t.Fatalf("collapse all left %d rows in the filtered tree, want two roots", got)
 			}
 			for _, group := range state.hostGroups {

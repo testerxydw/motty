@@ -259,7 +259,9 @@ func hostGridColumns(width float32) int {
 func (state *State) hostGridWidestRun() int {
 	widest, run, runGroup := 1, 0, -1
 	for _, entry := range state.hostTreeRows {
-		if entry.Kind == hostTreeGroup {
+		if entry.Kind != hostTreeHost {
+			// A group or the database group ends a run; the grid shows host cards
+			// only, so the database rows of the list view are not cards.
 			widest, run, runGroup = max(widest, run), 0, -1
 			continue
 		}
@@ -290,10 +292,14 @@ func (state *State) hostGridMeasure(width float32, targetHostID uint32) (float32
 		}
 	}
 	for _, entry := range state.hostTreeRows {
-		if entry.Kind == hostTreeGroup {
+		if entry.Kind != hostTreeHost {
+			// The grid shows host cards only; the database rows of the list view
+			// are skipped here, as their group row is.
 			flush()
-			height += hostGridHeader
-			lastHeaderGroup, runGroup = entry.GroupIndex, -1
+			if entry.Kind == hostTreeGroup {
+				height += hostGridHeader
+				lastHeaderGroup, runGroup = entry.GroupIndex, -1
+			}
 			continue
 		}
 		if entry.GroupIndex != runGroup {
@@ -390,6 +396,12 @@ func (state *State) drawHostGrid(d *ui.DrawContext) {
 	bottom := viewport.Y + viewport.Height
 	lastHeaderGroup := -1
 	for index := 0; index < len(rows) && y < bottom; {
+		if rows[index].Kind == hostTreeDatabase {
+			// The grid shows host cards only; the database rows of the list view
+			// are not cards, so they are skipped here.
+			index++
+			continue
+		}
 		if rows[index].Kind == hostTreeGroup {
 			// Its text sits on the same line as a group row's in the list view.
 			groupIndex := rows[index].GroupIndex

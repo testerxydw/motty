@@ -66,6 +66,21 @@ var (
 	// The new-tab picker's database rows sit in the database feature, past the
 	// host rows' item numbers, so the two lists cannot hand out the same row.
 	hitConnectPickDatabase = tree.Sub(databaseHits, tree.Name("connect-pick-database"))
+
+	// The hosts page's database group: the group row and the profile rows under
+	// it share the host list's Tree, but live in the database feature so they
+	// never land in the shell's hit sets.
+	// hitHostDatabaseEdit is the pencil of a hosts-page database row, by the
+	// row's item: it opens the profile's edit dialog instead of connecting.
+	hitHostDatabaseEdit = tree.Sub(databaseHits, tree.Name("host-database-edit"))
+
+	// The new-tab page's database rows, by the row's item.
+	hitNewTabDatabaseList = tree.Sub(databaseHits, tree.Name("new-tab-database"))
+	// hitNewTabDatabaseEdit is the pencil of a new-tab database row: it opens
+	// the profile's edit dialog instead of connecting.
+	hitNewTabDatabaseEdit = tree.Sub(databaseHits, tree.Name("new-tab-database-edit"))
+	// hitNewTabDatabaseNew adds a database profile from the new-tab page.
+	hitNewTabDatabaseNew = tree.ID(databaseHits, "new-tab-database-new")
 )
 
 func connectPickDatabaseID(index int) gfx.ID {

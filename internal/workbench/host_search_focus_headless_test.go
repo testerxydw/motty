@@ -82,8 +82,8 @@ func TestClearingTheHostSearchKeepsTheDeclaredRows(t *testing.T) {
 	if err := view.Rest(); err != nil {
 		t.Fatal(err)
 	}
-	if len(state.hostTreeRows) != 2 || state.hostTreeRows[1].Kind != hostTreeGroup {
-		t.Fatalf("the filtered tree is %v, want the two groups' rows", state.hostTreeRows)
+	if len(state.hostTreeRows) != 4 || state.hostTreeRows[1].Kind != hostTreeGroup {
+		t.Fatalf("the filtered tree is %v, want the two groups' rows plus the database group and its empty row", state.hostTreeRows)
 	}
 	if err := view.ClickLabel(state.messages.SearchClear); err != nil {
 		t.Fatal(err)

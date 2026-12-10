@@ -1735,10 +1735,11 @@ type chromeLayout struct {
 	hostCancelButton    ui.Box
 	hostSubmitButton    ui.Box
 	hostTestMessageDraw func(*ui.DrawContext)
-	// newTabAdd and newTabAll are the empty tab's footer buttons.
-	newTabAdd   ui.Box
-	newTabAll   ui.Box
-	newTabShown bool
+	// newTabAdd, newTabDatabase and newTabAll are the empty tab's footer buttons.
+	newTabAdd      ui.Box
+	newTabDatabase ui.Box
+	newTabAll      ui.Box
+	newTabShown    bool
 	// chips are the slots of the group chips of the hosts page, in the order
 	// they are painted: All, the groups that fit, then More. The slice is kept
 	// so a repaint does not allocate.
@@ -2841,6 +2842,8 @@ func (state *State) declareHostListRowContent(c ui.C, d *hostRowDrawer) {
 	}
 	contentWidth := max(state.hostList.rowWidth-left-8, 0)
 	switch entry.Kind {
+	case hostTreeDatabase:
+		state.declareDatabaseHostPageRow(c, d, d.index, int(entry.Depth), state.hostList.rowWidth)
 	case hostTreeGroup:
 		state.declareHostGroupTreeRow(c, d, max(contentWidth-38, 0))
 	case hostTreeHost:
@@ -3279,6 +3282,8 @@ func (state *State) paintHostListRow(ctx *ui.DrawContext, d *hostRowDrawer) {
 	content := ctx.Rect
 	row := gfx.Rect{X: content.X - left, Y: content.Y, Width: content.Width + left + 8, Height: content.Height}
 	switch entry.Kind {
+	case hostTreeDatabase:
+		state.paintDatabaseHostPageRow(ctx, i)
 	case hostTreeGroup:
 		state.paintHostGroupTreeRow(canvas, row, content, entry.GroupIndex, d)
 	case hostTreeHost:
@@ -3332,10 +3337,17 @@ func (state *State) hostListHeight(width float32) float32 {
 		return state.hostGridHeight(width)
 	}
 	var height float32
-	for _, entry := range state.hostTreeRows {
-		if entry.Kind == hostTreeGroup {
+	for index, entry := range state.hostTreeRows {
+		switch entry.Kind {
+		case hostTreeGroup:
 			height += hostGroupRowHeight
-		} else {
+		case hostTreeDatabase:
+			if node, ok := state.databaseHostPageNode(index); ok {
+				height += node.Height
+			} else {
+				height += hostRowHeight
+			}
+		default:
 			height += hostRowHeight
 		}
 	}

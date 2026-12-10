@@ -69,12 +69,12 @@ func TestHostGroupToolbarNativeSelectionAndExpansion(t *testing.T) {
 					}
 					shot("expanded")
 					click(hitHostGroupsCollapseAll)
-					if len(state.hostTreeRows) != 2 || hit(hitHostGroupsExpandAll).Disabled || !hit(hitHostGroupsCollapseAll).Disabled {
+					if len(state.hostTreeRows) != 4 || hit(hitHostGroupsExpandAll).Disabled || !hit(hitHostGroupsCollapseAll).Disabled {
 						t.Fatal("native collapse did not hide complete subtrees")
 					}
 					shot("collapsed")
 					click(hitHostGroupsExpandAll)
-					if len(state.hostTreeRows) != 8 {
+					if len(state.hostTreeRows) != 10 {
 						t.Fatal("native expand did not restore nested hosts")
 					}
 					listTop := state.chrome.hostList.Y

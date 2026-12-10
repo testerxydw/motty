@@ -40,7 +40,7 @@ func TestHostFieldsMenuHidesColumnsAndPersists(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)
 	state.hosts[0].Notes = "Owner: Alice"
-	state.hosts[0].Tags = "database"
+	state.hosts[0].Tags = "db-tag"
 	state.syncVisible()
 	size := gfx.Size{Width: 1400, Height: 900}
 	paint := func() []string {
@@ -97,7 +97,7 @@ func TestHostFieldsMenuHidesColumnsAndPersists(t *testing.T) {
 		t.Fatal("the protocol column is still painted after it was turned off")
 	}
 	toggle(state.messages.Tools.HostFieldTags)
-	if texts := paint(); contains(texts, "database") {
+	if texts := paint(); contains(texts, "db-tag") {
 		t.Fatal("the tag column is still painted after it was turned off")
 	}
 	toggle(state.messages.Tools.HostFieldNotes)

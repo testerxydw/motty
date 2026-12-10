@@ -236,6 +236,7 @@ func (state *State) restoreDatabaseProfiles(saved savedState) {
 		}
 	}
 	state.database.profiles = profiles
+	state.databaseHostPageInit()
 	state.restoreDatabaseColumnViews(saved.DatabaseColumnViews)
 	state.database.library.selected = ""
 }
