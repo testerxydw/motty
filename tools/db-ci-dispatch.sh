@@ -77,7 +77,7 @@ for _ in $(seq 1 120); do
 	sleep 10
 done
 
-out="$here/artifacts/ci-download"
+out="$(dirname "$here")/ci-download"
 rm -rf "$out"
 mkdir -p "$out"
 
