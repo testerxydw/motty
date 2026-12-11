@@ -19,6 +19,9 @@ DEST="$REPO_DIR/build/test-debs"
 
 cd "$REPO_DIR"
 
+# 本地 Go 命令必须走缓存隔离入口，防止持久分区上的 go-build / pkg/mod 继续膨胀。
+GO_GUARD="$REPO_DIR/tools/go-guard.sh"
+
 echo "== 1/7 工作树现状 =="
 git status --short
 echo "-- 分支：$(git branch --show-current)  HEAD：$(git rev-parse --short HEAD)"
@@ -30,8 +33,8 @@ grep -n 'DatabaseIndex\|hostTreeDatabase' internal/workbench/host_catalog.go || 
 echo "== 3/7 静态检查与定向测试（本地放行层级） =="
 test -z "$(gofmt -l internal/workbench internal/i18n)" || { gofmt -l internal/workbench internal/i18n; exit 1; }
 git diff --check
-go vet ./internal/workbench
-go test ./internal/workbench -run 'TestDatabase|TestHostsPanel|TestNewConnection' -count=1
+"$GO_GUARD" go vet ./internal/workbench
+"$GO_GUARD" go test ./internal/workbench -run 'TestDatabase|TestHostsPanel|TestNewConnection' -count=1
 
 echo "== 4/7 提交并推送 =="
 git add -A internal docs AGENTS.md .github
