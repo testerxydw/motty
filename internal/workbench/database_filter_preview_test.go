@@ -3,6 +3,7 @@
 package workbench
 
 import (
+	"image"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/headless"
 	"motty/internal/dbclient"
+	"motty/internal/highlight"
 )
 
 // 筛选面板和单元格检查器抢表格下面同一块地方。面板开着时点数据单元格，预览
@@ -93,5 +95,115 @@ func TestFilteredResultCellClickSwapsPanelForInspector(t *testing.T) {
 	}
 	if window.dataPanel != databasePanelConditions {
 		t.Fatalf("clicking the row-number column dropped the filter panel: panel=%d", window.dataPanel)
+	}
+}
+
+// 数据库高亮是内置且收起的规则：编辑器和结果表共用同一套 SQL 词表，
+// 用固定颜色确认两条绘制路径都不依赖终端高亮规则。
+func TestDatabaseBuiltInHighlightPaintsQueryAndResult(t *testing.T) {
+	for _, scenario := range []struct {
+		name, query, cell string
+	}{
+		{name: "SQL editor", query: "SELECT plain", cell: "plain result"},
+		{name: "result cell", query: "plain", cell: "select value"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			_, session := databaseHighlightSession(t, scenario.name, scenario.query, scenario.cell)
+			defer session.Close()
+			img, err := session.Image()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pixels := databaseBuiltInTintPixels(img); pixels < 8 {
+				t.Fatalf("found %d highlighted pixels, want the built-in word list to paint in %s", pixels, scenario.name)
+			}
+		})
+	}
+}
+
+func TestDatabaseHighlightIgnoresTerminalRules(t *testing.T) {
+	window, session := databaseHighlightSession(t, "terminal rules", "TERMINALMARK", "TERMINALMARK")
+	defer session.Close()
+	window.owner.highlights = highlight.Compile([]highlight.Rule{{
+		Pattern: "TERMINALMARK", Color: highlight.RGB(255, 0, 255),
+	}})
+	window.invalidate()
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(120 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	img, err := session.Image()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixels := databaseColorPixels(img, highlight.RGB(255, 0, 255)); pixels != 0 {
+		t.Fatalf("terminal highlight painted %d pixels in the database panel", pixels)
+	}
+}
+
+func databaseHighlightSession(t *testing.T, title, query, cell string) (*databaseWindow, *headless.Session) {
+	t.Helper()
+	window, _ := sessionFixture(t, dbclient.MySQL, &fakeDatabaseClient{kind: dbclient.MySQL})
+	window.result = dbclient.Result{Columns: []string{"name"}, Rows: [][]string{{cell}}}
+	window.resultColumns = []string{"name"}
+	window.rebuildResultColumns()
+	window.queryField.Bind(&window.query)
+	window.setQuery(query)
+	window.browserTab = databaseBrowserSQL
+	window.owner.activateDatabaseTab(window.id)
+	session, err := headless.Open(app.Config{
+		Title: title, Width: 1200, Height: 800,
+		Paint: window.owner.Paint, OnPointer: window.owner.Pointer, OnKey: window.owner.Key,
+		OnShortcut: window.owner.Shortcut, OnResize: window.owner.Resize,
+	}, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(120 * time.Millisecond); err != nil {
+		session.Close()
+		t.Fatal(err)
+	}
+	return window, session
+}
+
+// databaseBuiltInTintPixels counts pixels tinted with the built-in purple
+// background, accounting for the tint's alpha over either theme.
+func databaseBuiltInTintPixels(img *image.RGBA) int {
+	count := 0
+	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+		for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+			pixel := img.RGBAAt(x, y)
+			if pixel.A > 128 && pixel.R > pixel.G+24 && pixel.B > pixel.G+48 && pixel.B > 100 {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func databaseColorPixels(img *image.RGBA, color highlight.Color) int {
+	red, green, blue := color.Channels()
+	near := func(value, want uint8) bool {
+		delta := int(value) - int(want)
+		return delta >= -16 && delta <= 16
+	}
+	count := 0
+	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+		for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+			pixel := img.RGBAAt(x, y)
+			if pixel.A > 128 && near(pixel.R, red) && near(pixel.G, green) && near(pixel.B, blue) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestDatabaseGraphemeColorUsesLastMarkInGlyph(t *testing.T) {
+	marks := []highlight.Color{highlight.Red, highlight.None, highlight.Green, highlight.None, highlight.None}
+	if color := databaseGraphemeColor("a你", marks, 1, 4); color != highlight.Green {
+		t.Fatalf("glyph color = %v, want green", color)
 	}
 }

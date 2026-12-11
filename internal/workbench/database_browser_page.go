@@ -492,7 +492,7 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 					Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
 					HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 					ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
-				}).Grow(1).Shrink(1)
+				}).DrawOver(w.paintResultHighlights).Grow(1).Shrink(1)
 				if _, ok := area.RowClicked(); ok {
 					// 只有点击行/单元格才展开检查器：勾选框与键盘选择不动它。
 					// previewRow/previewColumn 已由 pointer() 按命中单元格定位，这里不覆盖列。

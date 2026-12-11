@@ -6,10 +6,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/base"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/dbclient"
+	"motty/internal/highlight"
+)
+
+// 数据库高亮是 fork 出来的独立功能：规则内置且收起，编辑器和结果表共用，
+// 不读取终端/远程日志的关键词规则。
+var (
+	databaseHighlightColor = highlight.RGB(0x8A, 0x2B, 0xE2)
+	databaseHighlights     = highlight.Compile([]highlight.Rule{{
+		Pattern: `\b(?:` + strings.Join(strings.Fields(sqlKeywords), "|") + `)\b`,
+		Regex:   true,
+		Color:   databaseHighlightColor,
+	}})
 )
 
 func (w *databaseWindow) resultNotice() string {
@@ -143,6 +157,7 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 		})
 		w.queryField.Disabled = w.client == nil || w.running
 		queryBox := ui.TextArea(c, &w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Grow(1).Shrink(1).FillWidth()
+		w.declareQueryHighlight(queryBox)
 		w.declareSQLCompletion(c, queryBox)
 		if w.profile.Kind == dbclient.Redis {
 			w.declareRedisConsoleHistory(c)
@@ -162,6 +177,164 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 			ui.Text(c, w.sqlAssistNotice).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Ellipsis()
 		}
 	})
+}
+
+// declareQueryHighlight puts the database module's built-in word list on the
+// SQL editor's own line painter. The field still owns editing, IME, selection
+// and scrolling; only the paint of each visible row is tinted.
+func (w *databaseWindow) declareQueryHighlight(box ui.Box) {
+	rules := databaseHighlights
+	if rules.Empty() {
+		return
+	}
+	frame := box.GetF()
+	if frame == nil {
+		return
+	}
+	index := box.GetI()
+	if index < 0 || int(index) >= len(frame.Nodes) {
+		return
+	}
+	aux := frame.Nodes[index].Aux
+	textareas := base.WidgetsOf(frame).GetTextareas()
+	if aux < 0 || int(aux) >= len(textareas) {
+		return
+	}
+	var marks []highlight.Color
+	textareas[aux].PaintLine = func(canvas *gfx.Canvas, line string, bounds gfx.Rect, style gfx.TextStyle) {
+		if len(line) == 0 {
+			canvas.Label(line, bounds, style)
+			return
+		}
+		marks = markBuffer(&marks, len(line))
+		if rules.Mark([]byte(line), marks) {
+			paintDatabaseHighlightRuns(canvas, line, marks, bounds, style)
+		}
+		canvas.Label(line, bounds, style)
+	}
+}
+
+// paintDatabaseHighlightRuns fills the matched byte runs behind text that the
+// editor or table paints once. A tint avoids a second text label and keeps the
+// accessibility/layout text intact. Runs end on grapheme boundaries, never
+// inside a multi-byte glyph.
+func paintDatabaseHighlightRuns(canvas *gfx.Canvas, value string, marks []highlight.Color, bounds gfx.Rect, style gfx.TextStyle) {
+	if len(value) == 0 || bounds.Width <= 0 {
+		return
+	}
+	var spans [8]gfx.TextSpan
+	for start := 0; start < len(value); {
+		end := text.NextGraphemeBoundary(value, start)
+		if end <= start {
+			end = start + 1
+		}
+		color := databaseGraphemeColor(value, marks, start, end)
+		runEnd := end
+		for runEnd < len(value) {
+			next := text.NextGraphemeBoundary(value, runEnd)
+			if next <= runEnd || databaseGraphemeColor(value, marks, runEnd, next) != color {
+				break
+			}
+			runEnd = next
+		}
+		if color != highlight.None {
+			tint := databaseRuleColor(color)
+			tint.Alpha = 0.42
+			for _, span := range canvas.TextSelectionStyle(spans[:0], value, style, start, runEnd) {
+				canvas.Fill(gfx.Rect{X: bounds.X + span.X, Y: bounds.Y, Width: span.Width, Height: bounds.Height}, tint)
+			}
+		}
+		start = runEnd
+	}
+}
+
+// databaseGraphemeColor gives one glyph the last rule color marked on its bytes.
+func databaseGraphemeColor(value string, marks []highlight.Color, start, end int) highlight.Color {
+	color := highlight.None
+	for index := start; index < end && index < len(marks); index++ {
+		if marks[index] != highlight.None {
+			color = marks[index]
+		}
+	}
+	return color
+}
+
+// databaseRuleColor resolves a built-in rule without reaching into the
+// terminal's scheme, so database colors stay fixed across terminal themes.
+func databaseRuleColor(color highlight.Color) gfx.Color {
+	red, green, blue := color.Channels()
+	return gfx.RGB(red, green, blue)
+}
+
+// paintResultHighlights tints the matched runs of the result cells Viva just
+// painted. It uses the cell rectangles the table recorded in that same paint,
+// so selection, horizontal scrolling and truncation stay the table's own.
+func (w *databaseWindow) paintResultHighlights(d *ui.DrawContext) {
+	if d == nil || d.Theme == nil {
+		return
+	}
+	rules := databaseHighlights
+	if rules.Empty() {
+		return
+	}
+	size, weight := d.Theme.Metrics.FontSizeM, gfx.WeightRegular
+	style := gfx.TextStyle{Size: size, Weight: weight}
+	var marks []highlight.Color
+	for row := 0; row < w.rows.Len(); row++ {
+		for column := 1; column < len(w.columns); column++ {
+			cell, ok := w.table.CellRect(row, column)
+			if !ok {
+				continue
+			}
+			value := w.rows.Cell(row, column)
+			if value == "" {
+				continue
+			}
+			marks = markBuffer(&marks, len(value))
+			if !rules.Mark([]byte(value), marks) {
+				continue
+			}
+			textBounds := databaseTableCellTextBounds(cell, w.columns[column], d.Theme.Metrics.GapItem)
+			fitted := d.Canvas.FitLine(value, size, weight, textBounds.Width)
+			visible := fitted
+			if fitted != value {
+				visible = strings.TrimSuffix(fitted, "…")
+			}
+			if visible == "" {
+				continue
+			}
+			origin := d.Canvas.LabelOrigin(fitted, textBounds, style, databaseTableAlignment(w.columns[column].Alignment))
+			d.Canvas.Clip(textBounds)
+			paintDatabaseHighlightRuns(d.Canvas, visible, marks[:len(visible)], gfx.Rect{
+				X: origin, Y: textBounds.Y,
+				Width: max(0, textBounds.X+textBounds.Width-origin), Height: textBounds.Height,
+			}, style)
+			d.Canvas.Unclip()
+		}
+	}
+}
+
+func databaseTableCellTextBounds(cell gfx.Rect, column components.TableColumn, pad float32) gfx.Rect {
+	inset, endInset := float32(0), float32(0)
+	if column.Alignment == components.TableAlignLeft {
+		inset = min(max(column.Inset, 0), max(cell.Width-pad*2, 0))
+		endInset = min(max(column.EndInset, 0), max(cell.Width-pad*2-inset, 0))
+	}
+	return gfx.Rect{
+		X: cell.X + pad + inset, Y: cell.Y,
+		Width: max(0, cell.Width-pad*2-inset-endInset), Height: cell.Height,
+	}
+}
+
+func databaseTableAlignment(alignment components.TableAlignment) gfx.Alignment {
+	switch alignment {
+	case components.TableAlignCenter:
+		return gfx.AlignCenter
+	case components.TableAlignRight:
+		return gfx.AlignRight
+	default:
+		return gfx.AlignStart
+	}
 }
 
 func (w *databaseWindow) declareResult(c ui.C) {
@@ -234,7 +407,7 @@ func (w *databaseWindow) declareResult(c ui.C) {
 				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
 				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
-			}).Grow(1).Shrink(1)
+			}).DrawOver(w.paintResultHighlights).Grow(1).Shrink(1)
 		})
 		if showInspector {
 			// Query results preview in the same panel the data tab uses: under
