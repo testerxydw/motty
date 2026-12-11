@@ -387,6 +387,7 @@ type databaseWindow struct {
 	resultSelection          ui.Selection
 	columns                  []components.TableColumn
 	rows                     databaseResultSource
+	columnResize             databaseColumnResize
 
 	browserTab             databaseBrowserTab
 	browserSidebar         ui.SplitterState
@@ -1768,6 +1769,9 @@ func (w *databaseWindow) refreshCurrentTab() bool {
 func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if w.closed {
 		return gfx.EventResult{Handled: true}
+	}
+	if result, ok := w.databaseColumnResizePointer(event); ok {
+		return result
 	}
 	if event.Kind == gfx.PointerDown && len(w.resultColumns) > 0 &&
 		w.profile.Kind != dbclient.Redis &&

@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,75 @@ func TestDatabaseHeaderClickCyclesSort(t *testing.T) {
 	}
 	if got := client.queries[len(client.queries)-1]; strings.Contains(got, "ORDER BY") {
 		t.Fatalf("reset query still ordered: %s", got)
+	}
+}
+
+// 表头分隔线应能被拖动，并把新宽度写回列视图（刷新后仍在）。
+func TestDatabaseHeaderColumnResizeDrag(t *testing.T) {
+	client := &fakeDatabaseClient{kind: dbclient.MySQL, onQuery: func(statement string) dbclient.Result {
+		return dbclient.Result{Columns: []string{"id", "name", "email"}, Rows: [][]string{{"1", "Alice", "a@example.test"}}}
+	}}
+	w, posted := sessionFixture(t, dbclient.MySQL, client)
+	w.browseDatabase, w.browseTable = "motty_acc", "users"
+	w.resultFromBrowser = true
+	w.result = dbclient.Result{Columns: []string{"id", "name", "email"}}
+	w.resultColumns = []string{"id", "name", "email"}
+	w.resultView = databaseColumnView{columns: []databaseViewColumn{
+		{name: "id", width: 200}, {name: "name", width: 200}, {name: "email", width: 200},
+	}}
+	w.rebuildResultColumns()
+	state := w.owner
+	state.activateDatabaseTab(w.id)
+
+	session, err := headless.Open(app.Config{
+		Title: "column resize", Width: 1400, Height: 900,
+		Paint: state.Paint, OnPointer: state.Pointer, OnKey: state.Key,
+		OnShortcut: state.Shortcut, OnResize: state.Resize,
+	}, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Wait(80 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+
+	divider, found := gfx.Hit{}, false
+	for _, hit := range session.Snapshot().Hits {
+		if hit.ID == hitDatabaseColumnResize.At(0) {
+			divider, found = hit, true
+			break
+		}
+	}
+	if !found || divider.Role != gfx.RoleSeparator {
+		t.Fatalf("first column divider not painted: found=%v hit=%+v", found, divider)
+	}
+
+	beforeID, beforeName := w.columns[1].Width, w.columns[2].Width
+	x, y := divider.Bounds.X+divider.Bounds.Width/2, divider.Bounds.Y+divider.Bounds.Height/2
+	if err := session.Press(x, y); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Move(x+40, y); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Release(x+40, y); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(80 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	drainDatabasePosts(t, posted, func() bool { return !w.running })
+
+	if w.columns[1].Width <= beforeID || w.columns[2].Width >= beforeName {
+		t.Fatalf("widths after dragging divider right: id=%v name=%v, want id>%v and name<%v", w.columns[1].Width, w.columns[2].Width, beforeID, beforeName)
+	}
+	idIndex := slices.IndexFunc(w.resultView.columns, func(column databaseViewColumn) bool { return column.name == "id" })
+	nameIndex := slices.IndexFunc(w.resultView.columns, func(column databaseViewColumn) bool { return column.name == "name" })
+	if idIndex < 0 || nameIndex < 0 ||
+		float32(w.resultView.columns[idIndex].width) <= beforeID ||
+		float32(w.resultView.columns[nameIndex].width) >= beforeName {
+		t.Fatalf("dragged widths not saved in column view: %+v", w.resultView.columns)
 	}
 }
 

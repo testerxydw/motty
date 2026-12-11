@@ -500,51 +500,55 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 			table.Grow(1).FillHeight()
 		}
 		table.Children(func() {
-			// 多选状态挂在 TableState 上，spec 只声明是否显示复选框列。
-			w.table.Selection = &w.resultSelection
-			area := ui.Table(c, &w.table, ui.TableSpec{
-				Rows: hitDatabaseWindowRows, Columns: w.columns,
-				Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
-				Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
-				HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
-				ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
-			}).Grow(1).Shrink(1)
-			if _, ok := area.RowClicked(); ok {
-				// 只有点击行/单元格才展开检查器：勾选框与键盘选择不动它。
-				// previewRow/previewColumn 已由 pointer() 按命中单元格定位，这里不覆盖列。
-				info, _ := c.Canvas().ClickInfo()
-				if info.Clicks >= 2 && w.canEditResult() {
-					c.After(func() { w.openResultEditor() })
+			// 分隔线覆盖在表头上：画在排序/筛选命中之后，拖分隔线不会触发表头点击。
+			ui.Stack(c).Grow(1).Shrink(1).Children(func() {
+				// 多选状态挂在 TableState 上，spec 只声明是否显示复选框列。
+				w.table.Selection = &w.resultSelection
+				area := ui.Table(c, &w.table, ui.TableSpec{
+					Rows: hitDatabaseWindowRows, Columns: w.columns,
+					Source: &w.rows, Scrollbar: hitDatabaseWindowScrollbar,
+					Checkboxes: true, SelectAllLabel: m.SelectAllRows, SelectRowLabel: m.SelectRow,
+					HorizontalScrollbar: hitDatabaseWindowHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
+					ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true, FrozenColumns: w.frozenDisplayColumns(),
+				}).Grow(1).Shrink(1)
+				if _, ok := area.RowClicked(); ok {
+					// 只有点击行/单元格才展开检查器：勾选框与键盘选择不动它。
+					// previewRow/previewColumn 已由 pointer() 按命中单元格定位，这里不覆盖列。
+					info, _ := c.Canvas().ClickInfo()
+					if info.Clicks >= 2 && w.canEditResult() {
+						c.After(func() { w.openResultEditor() })
+					}
 				}
-			}
-			// 右键行给出编辑、复制与删除；先选中指针下的行，菜单再按行号记录位置。
-			// 预览行列已由 pointer() 按命中单元格定位。
-			if row, event, ok := c.Canvas().PointerIn(hitDatabaseWindowRows); ok && event.Button == gfx.PointerButtonSecondary {
-				w.table.Select(row)
-				w.rowMenu, w.rowMenuAt = true, gfx.Point{X: event.X, Y: event.Y}
-			}
-			// 表头漏斗：点击列头打开条件面板并预填该列。
-			if column, ok := area.FilterClicked(); ok && column >= 1 && column-1 < len(w.displayColumns) {
-				name := w.displayColumns[column-1]
-				c.After(func() { w.openHeaderBrowserFilter(name) })
-			}
-			// 表头标题：点击在升序/降序/取消之间循环；漏斗嵌在标题里，先被上面消费。
-			// 第 0 列是行号，不参与排序；非浏览结果没有服务端 ORDER BY，也不改箭头。
-			if column, ok := area.HeaderClicked(); ok && w.resultFromBrowser && column >= 1 && column-1 < len(w.displayColumns) {
-				w.table.SortBy(column)
-			}
-			column, descending, sorted := w.table.Sort()
-			if sorted != w.headerSort.active || column != w.headerSort.column || descending != w.headerSort.descending {
-				wasActive := w.headerSort.active
-				w.headerSort = databaseGridSort{active: sorted, column: column, descending: descending}
-				// 第 0 列是行号，数据列整体后移一列。
-				if sorted && w.resultFromBrowser && column >= 1 && column-1 < len(w.displayColumns) {
+				// 右键行给出编辑、复制与删除；先选中指针下的行，菜单再按行号记录位置。
+				// 预览行列已由 pointer() 按命中单元格定位。
+				if row, event, ok := c.Canvas().PointerIn(hitDatabaseWindowRows); ok && event.Button == gfx.PointerButtonSecondary {
+					w.table.Select(row)
+					w.rowMenu, w.rowMenuAt = true, gfx.Point{X: event.X, Y: event.Y}
+				}
+				// 表头漏斗：点击列头打开条件面板并预填该列。
+				if column, ok := area.FilterClicked(); ok && column >= 1 && column-1 < len(w.displayColumns) {
 					name := w.displayColumns[column-1]
-					c.After(func() { w.applyHeaderSort(name, descending) })
-				} else if !sorted && (wasActive || len(w.appliedSorts) > 0) {
-					c.After(func() { w.resetBrowserSorts() })
+					c.After(func() { w.openHeaderBrowserFilter(name) })
 				}
-			}
+				// 表头标题：点击在升序/降序/取消之间循环；漏斗嵌在标题里，先被上面消费。
+				// 第 0 列是行号，不参与排序；非浏览结果没有服务端 ORDER BY，也不改箭头。
+				if column, ok := area.HeaderClicked(); ok && w.resultFromBrowser && column >= 1 && column-1 < len(w.displayColumns) {
+					w.table.SortBy(column)
+				}
+				column, descending, sorted := w.table.Sort()
+				if sorted != w.headerSort.active || column != w.headerSort.column || descending != w.headerSort.descending {
+					wasActive := w.headerSort.active
+					w.headerSort = databaseGridSort{active: sorted, column: column, descending: descending}
+					// 第 0 列是行号，数据列整体后移一列。
+					if sorted && w.resultFromBrowser && column >= 1 && column-1 < len(w.displayColumns) {
+						name := w.displayColumns[column-1]
+						c.After(func() { w.applyHeaderSort(name, descending) })
+					} else if !sorted && (wasActive || len(w.appliedSorts) > 0) {
+						c.After(func() { w.resetBrowserSorts() })
+					}
+				}
+				ui.Slot(c).Fill().Draw(w.paintDatabaseColumnResize)
+			})
 		})
 		if showInspector {
 			// The preview sits under the grid, full width, with its height kept by

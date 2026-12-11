@@ -17,6 +17,10 @@ var (
 // newly added database identities never land in an upstream-owned hit set.
 var hitDatabaseWindowEditCell = tree.ID(databaseWindowHits, "edit-cell")
 
+// Column dividers are their own scope: a press on one must not be mistaken for
+// a press on the header or a row, and each divider gets a stable index.
+var hitDatabaseColumnResize = tree.Sub(databaseWindowHits, tree.Name("column-resize"))
+
 var (
 	hitDatabaseAdd            = tree.ID(databaseHits, "add")
 	hitDatabaseSearch         = tree.ID(databaseHits, "search")
