@@ -382,7 +382,7 @@ func (state *State) declareDatabaseSidebarRow(c ui.C, i int) {
 		ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.text).Ellipsis().Shrink(1)
 		if panel.bounds.Width >= 260 {
 			if profile.ProductionProtection {
-				state.declareDatabaseBadge(c, "PROD", pal.warning)
+				state.declareDatabaseBadge(c, state.messages.Database.ProductionBadge, pal.warning)
 			}
 			if profile.ReadOnly {
 				state.declareDatabaseBadge(c, state.messages.Database.ReadOnly, pal.muted)
