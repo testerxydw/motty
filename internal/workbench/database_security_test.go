@@ -448,7 +448,7 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("security toolbar layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, driverHit(t, driver, state.messages.Database.UnlockWrites, gfx.RoleButton))
@@ -456,7 +456,7 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("unlock dialog layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, driverHit(t, driver, state.messages.Database.UnlockFiveMinutes, gfx.RoleRadio))
@@ -466,7 +466,7 @@ func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("unlocked toolbar layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, driverHit(t, driver, state.messages.Database.LockWrites, gfx.RoleButton))

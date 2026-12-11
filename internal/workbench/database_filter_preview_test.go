@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/headless"
@@ -103,26 +104,40 @@ func TestFilteredResultCellClickSwapsPanelForInspector(t *testing.T) {
 func TestDatabaseBuiltInHighlightPaintsQueryAndResult(t *testing.T) {
 	for _, scenario := range []struct {
 		name, query, cell string
+		data              bool
 	}{
 		{name: "SQL editor", query: "SELECT plain", cell: "plain result"},
-		{name: "result cell", query: "plain", cell: "select value"},
+		{name: "result cell", query: "plain", cell: "select value 42 127.0.0.1", data: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			_, session := databaseHighlightSession(t, scenario.name, scenario.query, scenario.cell)
+			window := databaseHighlightWindow(t, scenario.query, scenario.cell)
+			window.browserTab = databaseBrowserSQL
+			if scenario.data {
+				window.browserTab = databaseBrowserData
+			}
+			session := openDatabaseHighlightSession(t, scenario.name, window)
 			defer session.Close()
 			img, err := session.Image()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pixels := databaseBuiltInTintPixels(img); pixels < 8 {
-				t.Fatalf("found %d highlighted pixels, want the built-in word list to paint in %s", pixels, scenario.name)
+			count := databaseBuiltInInkPixels(img)
+			if count < 8 {
+				t.Fatalf("found %d highlighted pixels, want the built-in word list to paint in %s", count, scenario.name)
+			}
+			// 字符高亮不是背景高亮：一条铺满行高的背景色块要上千个像素，
+			// 只把字形笔画染色的量级远小于它。
+			if count > 400 {
+				t.Fatalf("%d pixels in the built-in highlight color, want glyph ink rather than a filled band", count)
 			}
 		})
 	}
 }
 
 func TestDatabaseHighlightIgnoresTerminalRules(t *testing.T) {
-	window, session := databaseHighlightSession(t, "terminal rules", "TERMINALMARK", "TERMINALMARK")
+	window := databaseHighlightWindow(t, "TERMINALMARK", "TERMINALMARK")
+	window.browserTab = databaseBrowserSQL
+	session := openDatabaseHighlightSession(t, "terminal rules", window)
 	defer session.Close()
 	window.owner.highlights = highlight.Compile([]highlight.Rule{{
 		Pattern: "TERMINALMARK", Color: highlight.RGB(255, 0, 255),
@@ -143,7 +158,7 @@ func TestDatabaseHighlightIgnoresTerminalRules(t *testing.T) {
 	}
 }
 
-func databaseHighlightSession(t *testing.T, title, query, cell string) (*databaseWindow, *headless.Session) {
+func databaseHighlightWindow(t *testing.T, query, cell string) *databaseWindow {
 	t.Helper()
 	window, _ := sessionFixture(t, dbclient.MySQL, &fakeDatabaseClient{kind: dbclient.MySQL})
 	window.result = dbclient.Result{Columns: []string{"name"}, Rows: [][]string{{cell}}}
@@ -151,7 +166,11 @@ func databaseHighlightSession(t *testing.T, title, query, cell string) (*databas
 	window.rebuildResultColumns()
 	window.queryField.Bind(&window.query)
 	window.setQuery(query)
-	window.browserTab = databaseBrowserSQL
+	return window
+}
+
+func openDatabaseHighlightSession(t *testing.T, title string, window *databaseWindow) *headless.Session {
+	t.Helper()
 	window.owner.activateDatabaseTab(window.id)
 	session, err := headless.Open(app.Config{
 		Title: title, Width: 1200, Height: 800,
@@ -165,12 +184,13 @@ func databaseHighlightSession(t *testing.T, title, query, cell string) (*databas
 		session.Close()
 		t.Fatal(err)
 	}
-	return window, session
+	return session
 }
 
-// databaseBuiltInTintPixels counts pixels tinted with the built-in purple
-// background, accounting for the tint's alpha over either theme.
-func databaseBuiltInTintPixels(img *image.RGBA) int {
+// databaseBuiltInInkPixels counts the pixels the built-in rules recolor. A word
+// drawn in its own ink covers the strokes of its glyphs only; a background tint
+// would fill the whole row instead.
+func databaseBuiltInInkPixels(img *image.RGBA) int {
 	count := 0
 	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
 		for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
@@ -231,5 +251,29 @@ func TestDatabaseBuiltInRulesMarkCommonValues(t *testing.T) {
 		if !slices.Contains(marks, item.color) {
 			t.Errorf("%q marks = %v, want a %v run", item.value, marks, item.color)
 		}
+	}
+}
+
+// 分段绘制要求 run 连续覆盖整行且不切断多字节字符，否则整行会被画成一段
+// 或丢字。
+func TestDatabaseHighlightRunsCoverWholeLine(t *testing.T) {
+	value := "名字 select 42 值"
+	marks := make([]highlight.Color, len(value))
+	if !databaseHighlights.Mark([]byte(value), marks) {
+		t.Fatalf("%q was not marked by the built-in rules", value)
+	}
+	at, rebuilt := 0, ""
+	for _, run := range databaseHighlightRuns(nil, value, marks) {
+		if run.from != at {
+			t.Fatalf("run at %d starts at %d, want %d", run.from, run.from, at)
+		}
+		if !utf8.ValidString(value[run.from:run.to]) {
+			t.Fatalf("run %q cuts a character", value[run.from:run.to])
+		}
+		rebuilt += value[run.from:run.to]
+		at = run.to
+	}
+	if rebuilt != value || at != len(value) {
+		t.Fatalf("runs cover %q, want %q", rebuilt, value)
 	}
 }

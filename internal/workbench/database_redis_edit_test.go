@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
 )
@@ -492,7 +491,7 @@ func TestDatabaseNativeWindowEditsRedisCompositeTypes(t *testing.T) {
 				if err := driver.Paint(); err != nil {
 					t.Fatal(err)
 				}
-				for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+				for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 					t.Errorf("Redis %s editor layout: %s %q %s at %+v", test.kind, problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 				}
 				if test.kind == "set" {
@@ -776,7 +775,7 @@ func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("Redis hash editor layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		w.redisEditor.table.Select(0)

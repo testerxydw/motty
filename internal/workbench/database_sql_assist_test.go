@@ -7,7 +7,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
 )
@@ -277,7 +276,7 @@ func TestDatabaseSQLAssistNativeControlsAndPopupAtWorkingSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("completion layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		chosen := -1

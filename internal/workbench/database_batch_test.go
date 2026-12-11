@@ -12,7 +12,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
@@ -305,7 +304,7 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("batch dialog layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		input := host.windows[0].config.TextInput(app.TextInputContext{ID: hitDatabaseWindowBatchValue})
@@ -319,7 +318,7 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("batch confirmation layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		for _, value := range []string{"Ada", "Grace"} {
@@ -344,7 +343,7 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("replace dialog layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		for _, id := range []gfx.ID{hitDatabaseWindowBatchFind, hitDatabaseWindowBatchReplace} {

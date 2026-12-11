@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"motty/internal/dbclient"
 )
@@ -362,7 +361,7 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("double-click editor layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowCancel))
@@ -421,7 +420,7 @@ func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("inspector layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 	})
@@ -465,7 +464,7 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 			t.Fatal(err)
 		}
 		hitOf(t, driver, hitDatabaseWindowImportColumn.At(0))
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("import mapping layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowCancel))
@@ -499,7 +498,7 @@ func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) 
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("import preview layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowImportNext))

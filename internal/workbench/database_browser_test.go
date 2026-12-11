@@ -15,7 +15,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
@@ -332,7 +331,7 @@ func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("structure layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		rows := hitDatabaseWindowStructureRows.At(0)
@@ -415,7 +414,7 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("database browser layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		snapshot := driver.Snapshot()
@@ -480,7 +479,7 @@ func TestDatabaseBrowserPageSizeChoiceReloadsTheTable(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("browser layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, driverHit(t, driver, m.RowsPerPage, gfx.RoleCombobox))
@@ -547,7 +546,7 @@ func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) 
 			if err := driver.Paint(); err != nil {
 				t.Fatal(err)
 			}
-			for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 				t.Errorf("data panel layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 			}
 			for _, id := range []gfx.ID{hitDatabaseWindowRows.At(0), hitDatabaseWindowPageJump} {

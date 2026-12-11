@@ -13,7 +13,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
@@ -408,7 +407,7 @@ func TestDatabaseRedisNativeMinimumWindowAndKeyForm(t *testing.T) {
 			if err := driver.Paint(); err != nil {
 				t.Fatal(err)
 			}
-			for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 				t.Errorf("%s layout: %s %q %s at %+v", step, problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 			}
 			switch step {

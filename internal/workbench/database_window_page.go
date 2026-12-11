@@ -17,12 +17,22 @@ import (
 
 // 数据库高亮是 fork 出来的独立功能：规则内置且收起，编辑器和结果表共用，
 // 不读取终端/远程日志的关键词规则。
+//
+// 上色方式照 Redis 详情面板的 JSON 高亮：改的是字符本身的颜色，不铺背景
+// 色块。深色主题用高亮档取色，浅色主题换成同色相深一档的字色，两种主题
+// 下都读得清。
 var (
-	databaseHighlightAlpha = float32(0.58)
-	databaseKeywordColor   = highlight.RGB(0x8A, 0x2B, 0xE2)
-	databaseLiteralColor   = highlight.RGB(0xE0, 0x91, 0x3D)
-	databaseValueColor     = highlight.RGB(0x2F, 0x81, 0xF7)
-	databaseHighlights     = highlight.Compile([]highlight.Rule{
+	databaseKeywordColor = highlight.RGB(0xC6, 0x78, 0xDD)
+	databaseLiteralColor = highlight.RGB(0x56, 0xB6, 0xC2)
+	databaseValueColor   = highlight.RGB(0xD1, 0x9A, 0x66)
+	// databaseLightInk 是浅色主题下同一批规则的字色：色相不变，明度压深，
+	// 免得固定在深色底上的亮色落在浅色底上看不清。
+	databaseLightInk = map[highlight.Color]gfx.Color{
+		databaseKeywordColor: gfx.RGB(0x7C, 0x3A, 0xED),
+		databaseLiteralColor: gfx.RGB(0x0E, 0x74, 0x90),
+		databaseValueColor:   gfx.RGB(0xB4, 0x53, 0x09),
+	}
+	databaseHighlights = highlight.Compile([]highlight.Rule{
 		{
 			Pattern: `https?://[^\s]+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w-]+\.[A-Za-z]{2,}\b|\b\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d+(?:\.\d+)?\b`,
 			Regex:   true,
@@ -196,7 +206,7 @@ func (w *databaseWindow) declareQuery(c ui.C) {
 
 // declareQueryHighlight puts the database module's built-in word list on the
 // SQL editor's own line painter. The field still owns editing, IME, selection
-// and scrolling; only the paint of each visible row is tinted.
+// and scrolling; only the ink of the matched words changes.
 func (w *databaseWindow) declareQueryHighlight(box ui.Box) {
 	rules := databaseHighlights
 	if rules.Empty() {
@@ -215,29 +225,41 @@ func (w *databaseWindow) declareQueryHighlight(box ui.Box) {
 	if aux < 0 || int(aux) >= len(textareas) {
 		return
 	}
+	dark := w.owner.pal.dark
 	var marks []highlight.Color
+	var runs []databaseHighlightRun
+	var rects []gfx.Rect
 	textareas[aux].PaintLine = func(canvas *gfx.Canvas, line string, bounds gfx.Rect, style gfx.TextStyle) {
 		if len(line) == 0 {
 			canvas.Label(line, bounds, style)
 			return
 		}
 		marks = markBuffer(&marks, len(line))
-		if rules.Mark([]byte(line), marks) {
-			paintDatabaseHighlightRuns(canvas, line, marks, bounds, style)
+		if !rules.Mark([]byte(line), marks) {
+			canvas.Label(line, bounds, style)
+			return
 		}
-		canvas.Label(line, bounds, style)
+		runs = databaseHighlightRuns(&runs, line, marks)
+		rects = lineRectBuffer(rects, len(runs))
+		paintDatabaseHighlightLine(canvas, line, runs, rects, bounds, style, dark)
 	}
 }
 
-// paintDatabaseHighlightRuns fills the matched byte runs behind text that the
-// editor or table paints once. A tint avoids a second text label and keeps the
-// accessibility/layout text intact. Runs end on grapheme boundaries, never
-// inside a multi-byte glyph.
-func paintDatabaseHighlightRuns(canvas *gfx.Canvas, value string, marks []highlight.Color, bounds gfx.Rect, style gfx.TextStyle) {
-	if len(value) == 0 || bounds.Width <= 0 {
-		return
+// databaseHighlightRun is one stretch of a line and the rule ink it takes;
+// highlight.None is the stretch no rule marks.
+type databaseHighlightRun struct {
+	from, to int
+	color    highlight.Color
+}
+
+// databaseHighlightRuns splits a line into runs at grapheme boundaries, never
+// inside a multi-byte glyph, so each run can be laid out and painted on its own.
+// It may take the runs from dst, whose storage it reuses.
+func databaseHighlightRuns(dst *[]databaseHighlightRun, value string, marks []highlight.Color) []databaseHighlightRun {
+	var runs []databaseHighlightRun
+	if dst != nil {
+		runs = (*dst)[:0]
 	}
-	var spans [8]gfx.TextSpan
 	for start := 0; start < len(value); {
 		end := text.NextGraphemeBoundary(value, start)
 		if end <= start {
@@ -252,14 +274,79 @@ func paintDatabaseHighlightRuns(canvas *gfx.Canvas, value string, marks []highli
 			}
 			runEnd = next
 		}
-		if color != highlight.None {
-			tint := databaseRuleColor(color)
-			tint.Alpha = databaseHighlightAlpha
-			for _, span := range canvas.TextSelectionStyle(spans[:0], value, style, start, runEnd) {
-				canvas.Fill(gfx.Rect{X: bounds.X + span.X, Y: bounds.Y, Width: span.Width, Height: bounds.Height}, tint)
-			}
-		}
+		runs = append(runs, databaseHighlightRun{from: start, to: runEnd, color: color})
 		start = runEnd
+	}
+	if dst != nil {
+		*dst = runs
+	}
+	return runs
+}
+
+// paintDatabaseHighlightLine paints a line once, run by run: the words a rule
+// marks take the rule's ink, the rest keeps the line's own, as the Redis detail
+// panel colors JSON tokens. Every glyph is painted once, in place. A line whose
+// runs do not all measure as one left-to-right stretch is left in the line's own
+// ink, because a run of it cannot be placed on its own.
+func paintDatabaseHighlightLine(canvas *gfx.Canvas, value string, runs []databaseHighlightRun, rects []gfx.Rect, bounds gfx.Rect, style gfx.TextStyle, dark bool) {
+	if len(value) == 0 {
+		canvas.Label(value, bounds, style)
+		return
+	}
+	var spans [8]gfx.TextSpan
+	for index, run := range runs {
+		measured := canvas.TextSelectionStyle(spans[:0], value, style, run.from, run.to)
+		if len(measured) != 1 || measured[0].Width <= 0 {
+			canvas.Label(value, bounds, style)
+			return
+		}
+		rects[index] = gfx.Rect{
+			X: bounds.X + measured[0].X, Y: bounds.Y,
+			Width: measured[0].Width, Height: bounds.Height,
+		}
+	}
+	for index, run := range runs {
+		ink := style
+		if run.color != highlight.None {
+			ink.Color = databaseRuleColor(run.color, dark)
+		}
+		canvas.Label(value[run.from:run.to], rects[index], ink)
+	}
+}
+
+// lineRectBuffer returns one rectangle per run, reusing buf when it has room.
+func lineRectBuffer(buf []gfx.Rect, n int) []gfx.Rect {
+	if cap(buf) < n {
+		return make([]gfx.Rect, n)
+	}
+	return buf[:n]
+}
+
+// paintDatabaseHighlightRuns recolors the matched runs of a value its owner has
+// already painted, as the result table paints every cell: each run is clipped
+// out of the cell's own line and the line is painted again in the rule's ink,
+// the same repaint Viva makes for the text of a selected cell. Only the
+// characters change color; the surface stays the cell's.
+func paintDatabaseHighlightRuns(canvas *gfx.Canvas, value string, marks []highlight.Color, bounds gfx.Rect, style gfx.TextStyle, dark bool) {
+	if len(value) == 0 || bounds.Width <= 0 {
+		return
+	}
+	var spans [8]gfx.TextSpan
+	var runs []databaseHighlightRun
+	for _, run := range databaseHighlightRuns(&runs, value, marks) {
+		if run.color == highlight.None {
+			continue
+		}
+		ink := style
+		ink.Color = databaseRuleColor(run.color, dark)
+		for _, span := range canvas.TextSelectionStyle(spans[:0], value, style, run.from, run.to) {
+			if span.Width <= 0 {
+				continue
+			}
+			canvas.Clip(gfx.Rect{X: bounds.X + span.X, Y: bounds.Y, Width: span.Width, Height: bounds.Height})
+			canvas.Label(value, bounds, ink)
+			canvas.Unclip()
+		}
 	}
 }
 
@@ -274,14 +361,20 @@ func databaseGraphemeColor(value string, marks []highlight.Color, start, end int
 	return color
 }
 
-// databaseRuleColor resolves a built-in rule without reaching into the
-// terminal's scheme, so database colors stay fixed across terminal themes.
-func databaseRuleColor(color highlight.Color) gfx.Color {
+// databaseRuleColor resolves a built-in rule to the ink it draws: a fixed pair
+// of theme inks rather than the terminal's scheme, so database colors do not
+// follow the terminal profile.
+func databaseRuleColor(color highlight.Color, dark bool) gfx.Color {
+	if !dark {
+		if ink, ok := databaseLightInk[color]; ok {
+			return ink
+		}
+	}
 	red, green, blue := color.Channels()
 	return gfx.RGB(red, green, blue)
 }
 
-// paintResultHighlights tints the matched runs of the result cells Viva just
+// paintResultHighlights recolors the matched runs of the result cells Viva just
 // painted. It uses the cell rectangles the table recorded in that same paint,
 // so selection, horizontal scrolling and truncation stay the table's own.
 func (w *databaseWindow) paintResultHighlights(d *ui.DrawContext) {
@@ -292,6 +385,7 @@ func (w *databaseWindow) paintResultHighlights(d *ui.DrawContext) {
 	if rules.Empty() {
 		return
 	}
+	dark := w.owner.pal.dark
 	size, weight := d.Theme.Metrics.FontSizeM, gfx.WeightRegular
 	style := gfx.TextStyle{Size: size, Weight: weight}
 	var marks []highlight.Color
@@ -323,7 +417,7 @@ func (w *databaseWindow) paintResultHighlights(d *ui.DrawContext) {
 			paintDatabaseHighlightRuns(d.Canvas, visible, marks[:len(visible)], gfx.Rect{
 				X: origin, Y: textBounds.Y,
 				Width: max(0, textBounds.X+textBounds.Width-origin), Height: textBounds.Height,
-			}, style)
+			}, style, dark)
 			d.Canvas.Unclip()
 		}
 	}

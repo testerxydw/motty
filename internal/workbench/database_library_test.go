@@ -19,7 +19,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
@@ -707,7 +706,7 @@ func TestDatabaseNativeWindowExportsSelectedFormatsAtWorkingSize(t *testing.T) {
 			if err := driver.Paint(); err != nil {
 				t.Fatal(err)
 			}
-			for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+			for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 				t.Errorf("%s export layout: %s %q %s at %+v", format, problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 			}
 			driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowExport))
@@ -888,7 +887,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("database window layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		w.confirmQuery = true
@@ -896,7 +895,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("long confirmation layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		w.act(hitDatabaseWindowCancel)
@@ -936,7 +935,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("saved query form layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowQueryFormSave))
@@ -946,7 +945,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("query library layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		for _, id := range []gfx.ID{hitDatabaseWindowLibrarySearch, hitDatabaseWindowLibrarySaved, hitDatabaseWindowLibraryHistory, hitDatabaseWindowLibraryScopeConnection, hitDatabaseWindowLibraryScopeGlobal, hitDatabaseWindowLibraryLoad, hitDatabaseWindowLibraryCopy, hitDatabaseWindowLibraryRename, hitDatabaseWindowLibraryDelete, hitDatabaseWindowFolderAdd} {
@@ -1032,7 +1031,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		for _, problem := range databaseLayoutProblems(driver.Snapshot()) {
 			t.Errorf("add row layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
 		w.act(hitDatabaseWindowCancel)
