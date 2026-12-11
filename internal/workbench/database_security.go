@@ -356,8 +356,8 @@ func (w *databaseWindow) declareSecurityPanel(c ui.C) {
 				})
 			})
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, m.WritesLocked).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
-				writePill, writeTint := m.WritesLocked, pal.danger
+				ui.Text(c, writeLabel).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+				writePill, writeTint := writeLabel, pal.danger
 				if writable {
 					writePill, writeTint = writeLabel, pal.success
 				} else if writeLabel != m.WritesLocked {

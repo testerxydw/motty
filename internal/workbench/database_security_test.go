@@ -546,6 +546,25 @@ func TestDatabaseSecurityPanelPaintsStateAndToggles(t *testing.T) {
 	}
 }
 
+func TestDatabaseSecurityPanelWriteSummaryMatchesBadge(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ReadOnly = false
+	w.profile.ProductionProtection = false
+	state.database.profiles = []databaseProfile{w.profile}
+	state.activateDatabaseTab(w.id)
+	w.act(hitDatabaseWindowSecurityPanel)
+	var panel gfx.Canvas
+	state.Paint(&panel, gfx.Size{Width: 1400, Height: 900})
+	texts := canvasTexts(&panel)
+	if hasText(texts, state.messages.Database.WritesLocked) {
+		t.Fatalf("writable panel still says writes are locked: %v", texts)
+	}
+	if !hasText(texts, state.messages.Database.WritesAllowed) {
+		t.Fatalf("writable panel does not say writes are allowed: %v", texts)
+	}
+}
+
 func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
