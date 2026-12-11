@@ -2050,6 +2050,7 @@ type terminalGeometry struct {
 	area       gfx.Rect
 	left, top  float32 // where cell (0,0) sits
 	cols, rows int
+	bottomGap  float32 // space below the terminal control, in logical pixels
 }
 
 // terminalGeometry lays the terminal out for a window size and cell size.
@@ -2062,16 +2063,29 @@ func terminalLayoutWithInfoBar(size gfx.Size, cellWidth, cellHeight, barHeight f
 }
 
 type terminalChrome struct {
-	top float32
+	top        float32
+	bottomRows int
 }
 
 func terminalLayoutWithChrome(size gfx.Size, cellWidth, cellHeight float32, chrome terminalChrome, pad terminalPadding) terminalGeometry {
-	area := gfx.Rect{
-		Y:      windowBarHeight + chrome.top,
+	return terminalPaneGeometry(gfx.Rect{
+		Y:      windowBarHeight,
 		Width:  size.Width,
-		Height: max(size.Height-windowBarHeight-chrome.top, 0),
-	}
-	return terminalGeometryForArea(area, cellWidth, cellHeight, pad)
+		Height: size.Height - windowBarHeight,
+	}, cellWidth, cellHeight, chrome, pad)
+}
+
+func terminalPaneGeometry(bounds gfx.Rect, cellWidth, cellHeight float32, chrome terminalChrome, pad terminalPadding) terminalGeometry {
+	bounds.Y += chrome.top
+	bounds.Height = max(bounds.Height-chrome.top, 0)
+	grid := terminalGeometryForArea(bounds, cellWidth, cellHeight, pad)
+	// A short split gives up its bottom margin before giving up the last
+	// usable rows. The control and the PTY lose exactly the same space.
+	reserved := min(chrome.bottomRows, max(grid.rows-minTerminalRows, 0))
+	grid.rows -= reserved
+	grid.bottomGap = float32(reserved) * cellHeight
+	grid.area.Height -= grid.bottomGap
+	return grid
 }
 
 // terminalGeometryForArea lays a terminal's cells out in the rectangle it was
@@ -2099,6 +2113,9 @@ func (state *State) terminalChromeForSession(sessionID uint32) (terminalChrome, 
 	finding := !inactive && session.term != nil && session.term.find.open
 	inSplit := state.paneInSplit(sessionID)
 	var chrome terminalChrome
+	if session.HostID == localHostID || (session.hasServer() && session.host.System.IsLinux()) {
+		chrome.bottomRows = state.terminalBottomRows
+	}
 	// Every pane in a split keeps the same top chrome whether it owns focus or
 	// not. The active pane leaves that strip blank, but reserving it here keeps
 	// switching panes from resizing either PTY or clearing a selection. The
@@ -2207,12 +2224,7 @@ func (state *State) terminalWindowLayout(sessionID uint32) terminalGeometry {
 		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, pad)
 	}
 	bounds := pixelBounds(state.workspacePixelBoundsFor(workspaceID, state.viewport), fraction)
-	return terminalGeometryForArea(gfx.Rect{
-		X:      bounds.X,
-		Y:      bounds.Y + chrome.top,
-		Width:  bounds.Width,
-		Height: max(bounds.Height-chrome.top, 0),
-	}, state.cellWidth, state.cellHeight, pad)
+	return terminalPaneGeometry(bounds, state.cellWidth, state.cellHeight, chrome, pad)
 }
 
 // fitTerminals gives every session's screen and pty the size the window now
@@ -2429,9 +2441,10 @@ func (state *State) terminalTextInputFor(session *Session) *app.TextInput {
 	t.input.Color = state.termPal.termFG
 	t.input.State = t.preedit
 	t.input.AltSendsEscape = state.terminalOption == terminalOptionMeta
-	// A program that asked for kitty keyboard enhancements needs presses,
-	// releases and raw printable keys, which Viva only delivers when the
-	// terminal asks for key releases.
+	// A program that asked for kitty keyboard enhancements, xterm
+	// modifyOtherKeys or win32 input records needs presses, releases and raw
+	// printable keys, which Viva only delivers when the terminal asks for key
+	// releases.
 	t.input.KeyReleases = t.keyReleases()
 	if t.input.OnEvent == nil {
 		// Closing or moving a tab shifts the session slice. Keep the identity,
@@ -2600,10 +2613,11 @@ type acceptedKey struct {
 	text string
 }
 
-// keyReleases reports whether the terminal expects both key presses and key
-// releases from the platform (either kitty keyboard flags or win32 input mode).
+// keyReleases reports whether the terminal expects raw key presses and
+// releases from the platform (kitty keyboard flags, xterm modifyOtherKeys,
+// or win32 input mode).
 func (t *terminal) keyReleases() bool {
-	return t.screen.KeyboardFlags() != 0 || t.screen.Modes().Win32Input
+	return t.screen.KeyboardFlags() != 0 || t.screen.ModifyOtherKeys() != 0 || t.screen.Modes().Win32Input
 }
 
 func (t *terminal) scrollPage(key gfx.Key) gfx.EventResult {
@@ -2825,7 +2839,7 @@ func (t *terminal) encodeTerminalKey(event gfx.KeyEvent) ([]byte, bool) {
 			return packet, true
 		}
 	}
-	return term.EncodeKeyEvent(event, t.screen.KeyboardFlags(), modes.AppCursorKeys, t.backspace.byte()), false
+	return term.EncodeKeyEventWithModifyOtherKeys(event, t.screen.KeyboardFlags(), t.screen.ModifyOtherKeys(), modes.AppCursorKeys, t.backspace.byte()), false
 }
 
 // Each pane encodes a physical Enter for its own host and keyboard protocol.

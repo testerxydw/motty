@@ -301,15 +301,16 @@ func (state *State) calculateSFTPSizes(view *sftpView, local bool, roots map[str
 	// The window decides whether the walk may borrow its connection here, on the
 	// goroutine that owns the view. Doing it inside the walk would read the view
 	// from another goroutine while a closing window clears it, which the race
-	// detector reports as a conflict between this walk and onClosed.
+	// detector reports as a conflict between this walk and onClosed. The messages
+	// are read here too: the language may change while the sizes are computed.
 	connection := sftpSizeExecutor(state, view, local)
+	m := state.messages.SFTPWindow
 	go func() {
 		defer channel.close()
 		if !local {
 			defer context.AfterFunc(ctx, channel.close)()
 		}
 		join := func(dir, name string) string { return filepath.Join(dir, name) }
-		m := state.messages.SFTPWindow
 		if !local {
 			join = func(dir, name string) string { return path.Join(dir, name) }
 		}

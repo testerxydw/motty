@@ -167,11 +167,11 @@ func (state *State) rebuildHostsPanelRows() {
 				panel.hosts = append(panel.hosts, index)
 			}
 		}
-		state.sortHostIndexes(panel.hosts)
-		panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded)
 	} else {
 		panel.rows = panel.rows[:0]
 	}
+	state.sortHostIndexes(panel.hosts)
+	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded, true)
 	// Database rows are built from the same search words, but keep the profile
 	// index so a hit always names the bookmark the row was built from.
 	state.appendDatabaseHostsPanelRows(panel, panel.groups.words)

@@ -255,7 +255,9 @@ func (state *State) clickHostView(id gfx.ID) bool {
 	return true
 }
 
-// hostGridColumns is how many cards fit across width.
+// hostGridColumns is how many cards fit across width. The count depends on the
+// width alone, never on which groups are open: folding a group must not change
+// the width of the cards in another group.
 func hostGridColumns(width float32) int {
 	return max(int((width+hostCardGap)/(hostCardMinWidth+hostCardGap)), 1)
 }
@@ -288,10 +290,11 @@ func (state *State) hostGridColumnCount(width float32) int {
 	return min(hostGridColumns(width), state.hostGridWidestRun())
 }
 
+
 // hostGridMeasure returns the total card layout height at width when
 // targetHostID == 0, or the vertical offset of targetHostID when non-zero.
 func (state *State) hostGridMeasure(width float32, targetHostID uint32) (float32, bool) {
-	columns := state.hostGridColumnCount(width)
+	columns := hostGridColumns(width)
 	var height float32
 	run, lastHeaderGroup, runGroup := 0, -1, -1
 	flush := func() {
@@ -398,7 +401,7 @@ func (state *State) drawHostGrid(d *ui.DrawContext) {
 		return
 	}
 	drag := state.ensureHostGridDrag()
-	columns := state.hostGridColumnCount(viewport.Width)
+	columns := hostGridColumns(viewport.Width)
 	cardWidth := (viewport.Width - float32(columns-1)*hostCardGap) / float32(columns)
 	state.beginHostSortPaint(canvas, viewport)
 	y := viewport.Y - state.hostsScroll

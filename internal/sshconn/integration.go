@@ -173,7 +173,7 @@ func (conn *Conn) UploadIntegration(ctx context.Context, shellPath, token, direc
 	var body string
 	if name == "bash" {
 		body = "_motty_runtime=$(mktemp -d \"${TMPDIR:-/tmp}/motty-inject.XXXXXXXX\") || _motty_runtime=\n" +
-			start + bashHooks(directoryReportFunction, false) + "\n" + firstPromptEraseBash + "\n"
+			start + bashWithoutAllexport(bashHooks(directoryReportFunction, false)+"\n"+firstPromptEraseBash) + "\n"
 	} else {
 		body = start + zshIntegration(directoryReportFunction) + "\n" + firstPromptEraseZsh + "\n"
 	}
@@ -361,7 +361,11 @@ func validIntegrationToken(token string) bool {
 }
 
 // startScript starts the shell in $1 ("bash" or "zsh") with a private startup
-// that sources the user's own files and then reports through report.
+// that sources the user's own files and then reports through report. It ends
+// with exec so the interactive shell replaces sh as the PTY session leader:
+// otherwise sh stays as the session leader waiting on its child, defers the
+// trapped SIGHUP when the PTY closes, and leaves foreground jobs orphaned
+// (issue #2742). Both shells remove $_motty_dir themselves once initialized.
 func startScript(name, report, suffix string, forceTrap bool) string {
 	script := `if [ -n "${2-}" ]; then cd -- "$2" 2>/dev/null; fi
 _motty_umask=$(umask)
@@ -375,7 +379,9 @@ trap 'exit 143' TERM
 	if name == "bash" {
 		script += "cat > \"$_motty_dir/bashrc\" <<'MOTTY_BASH'\n" + bashIntegration(report, forceTrap) + "\nMOTTY_BASH\n" +
 			`umask "$_motty_umask"
-MOTTY_SHELL_DIR=$_motty_dir "$1" --rcfile "$_motty_dir/bashrc" -i
+MOTTY_SHELL_DIR=$_motty_dir
+export MOTTY_SHELL_DIR
+exec "$1" --rcfile "$_motty_dir/bashrc" -i
 `
 	} else {
 		script += `cat > "$_motty_dir/.zshenv" <<'MOTTY_ENV'
@@ -414,10 +420,13 @@ command rm -rf -- "$_motty_runtime"
 unset _motty_runtime _motty_user_zdotdir _motty_user_zdotdir_set
 MOTTY_ZSH
 umask "$_motty_umask"
-MOTTY_USER_ZDOTDIR=${ZDOTDIR-$HOME} MOTTY_USER_ZDOTDIR_SET=${ZDOTDIR+x} ZDOTDIR=$_motty_dir "$1" -l
+MOTTY_USER_ZDOTDIR=${ZDOTDIR-$HOME}
+MOTTY_USER_ZDOTDIR_SET=${ZDOTDIR+x}
+ZDOTDIR=$_motty_dir
+export MOTTY_USER_ZDOTDIR MOTTY_USER_ZDOTDIR_SET ZDOTDIR
+exec "$1" -l
 `
 	}
-	script += "_motty_status=$?\nexit \"$_motty_status\"\n"
 	script = strings.ReplaceAll(script, "__MOTTY_INPUT_TOKEN__", strings.TrimPrefix(suffix, integrationSuffix))
 	return strings.ReplaceAll(script, "__MOTTY_SUFFIX__", suffix)
 }
@@ -480,6 +489,7 @@ func validVariableName(name string) bool {
 // rest read as terminal output.
 const wslReportFunction = `__motty_report() {
     local _motty_status=$?
+    ` + reportAllexportOff + `
     __motty_input_report
     if [[ $PWD != "${_motty_wsl_pwd-}" ]]; then
         _motty_wsl_pwd=$PWD
@@ -501,6 +511,7 @@ const wslReportFunction = `__motty_report() {
         *"$_motty_prompt_marker") ;;
         *) PS1=$PS1$_motty_prompt_marker ;;
     esac
+    ` + reportAllexportRestore + `
     return "$_motty_status"
 }`
 
@@ -571,6 +582,7 @@ const firstPromptSPOffZsh = `_motty_prompt_sp_was=; [[ -o prompt_sp ]] && _motty
 // paths must round-trip through the terminal parser without shell evaluation.
 const directoryReportFunction = `__motty_report() {
     local _motty_status=$?
+    ` + reportAllexportOff + `
     __motty_input_report
     local _motty_path=
     __motty_encode_path "$PWD"
@@ -587,12 +599,36 @@ const directoryReportFunction = `__motty_report() {
         *"$_motty_prompt_marker") ;;
         *) PS1=$PS1$_motty_prompt_marker ;;
     esac
+    ` + reportAllexportRestore + `
     return "$_motty_status"
 }`
 
 func bashIntegration(report string, forceTrap bool) string {
-	return bashIntegrationHead + bashHooks(report, forceTrap)
+	return bashIntegrationHead + bashWithoutAllexport(bashHooks(report, forceTrap))
 }
+
+// bashWithoutAllexport runs script with set -a (allexport) off and puts the
+// user's setting back after it. A profile that turns allexport on and leaves it
+// on would otherwise export everything the integration defines or changes:
+// its functions and token-bearing variables, and PS0 and PS1 with the markers
+// in them. A child shell (bash, su, sudo -s) then inherits prompts that call
+// functions it does not have, such as the __systemd_osc_context_ps0 that
+// systemd 258's /etc/profile.d hook puts in PS0, and prints "command not
+// found" before every command; or it prints this shell's markers, bound to
+// this shell's token, for commands this shell never ran.
+func bashWithoutAllexport(script string) string {
+	return "case $- in *a*) _motty_allexport=1; set +a ;; *) _motty_allexport= ;; esac\n" + script +
+		"\n[[ -z $_motty_allexport ]] || set -a\nunset _motty_allexport"
+}
+
+// reportAllexportOff and reportAllexportRestore keep a prompt's own edits of
+// PS1 from exporting it under set -a, for the same reason as
+// bashWithoutAllexport. The report function runs on every prompt, so the switch
+// is a test of $-, not a subshell.
+const (
+	reportAllexportOff     = `local _motty_allexport=; [[ $- != *a* ]] || { _motty_allexport=1; set +a; }`
+	reportAllexportRestore = `[[ -z $_motty_allexport ]] || set -a`
+)
 
 // bashHooks is the part of the integration that installs the reporting into the
 // current shell, without starting or sourcing anything. The startup wrapper
@@ -633,9 +669,10 @@ _motty_prompt_marker='\[\e]133;B__MOTTY_SUFFIX__\a\]'
 # inherited value expands to nothing there (no "command not found", $? and the
 # user's own entries untouched) while this shell expands it to the real hook.
 _motty_active=1
-# set -a (allexport) exports every assignment, including this flag; with it
-# exported, su's shell would inherit the gate switched on and the wrapped
-# entries would run again. Keep it local whatever the profile asked for.
+# With the flag exported, su's shell would inherit the gate switched on and the
+# wrapped entries would run again. allexport is already off here, but a flag
+# that came in through the environment would stay exported, so keep it local
+# whatever the profile or the parent asked for.
 export -n _motty_active
 # A site audit hook can make PROMPT_COMMAND readonly, and assigning to it then
 # fails whatever the profile asked for. The reports move into PS1's own command
