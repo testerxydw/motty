@@ -1,11 +1,11 @@
 // Package sessionimport reads the saved sessions of other clients, PuTTY,
 // Xshell, MobaXterm, WindTerm, Electerm, Netcatty, SecureCRT, FinalShell,
-// Xterminal, XPipe and Tabby, into the host fields Motty keeps. It reads files or
-// folders the user chose and never executes, resolves or contacts anything in
-// them.
+// Xterminal, XPipe, Tabby, WinSCP and Remote Desktop Manager, into the host
+// fields Motty keeps. It reads files or folders the user chose and never
+// executes, resolves or contacts anything in them.
 //
-// Only connection fields, a session's command after login and readable SSH
-// login password candidates are taken. The caller decides whether to save
+// Only connection fields, a session's command after login and readable SSH and
+// RDP login password candidates are taken. The caller decides whether to save
 // those candidates in a vault. Tabby may also carry local private-key paths.
 // Other clients' encrypted credentials and private key contents are not read.
 package sessionimport
@@ -13,7 +13,10 @@ package sessionimport
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/md5"
+	"crypto/rc4"
 	"database/sql"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -27,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -86,6 +90,25 @@ type Entry struct {
 type SSHSettings struct {
 	Auth          string
 	IdentityFiles []string
+	Proxy         *OutboundProxy
+	Jump          *SSHJump
+}
+
+type OutboundProxy struct {
+	Kind          ProxyKind
+	Address, User string
+}
+
+type ProxyKind uint8
+
+const (
+	ProxySOCKS5 ProxyKind = iota + 1
+	ProxyHTTPConnect
+)
+
+type SSHJump struct {
+	Host, User, KeyPath string
+	Port                uint16
 }
 
 // Result is what a file held.
@@ -413,6 +436,10 @@ func ParseWithOptions(client Client, paths []string, options ParseOptions) (Resu
 			part, err = ParseXPipe(path)
 		case Tabby:
 			part, err = ParseTabby(path)
+		case WinSCP:
+			part, err = ParseWinSCP(path)
+		case RDM:
+			part, err = ParseRDM(path)
 		default:
 			err = fmt.Errorf("unknown client %d", client)
 		}
@@ -449,6 +476,8 @@ const (
 	Xterminal
 	XPipe
 	Tabby
+	WinSCP
+	RDM
 )
 
 // ---- PuTTY ----
@@ -464,7 +493,9 @@ func ParsePuTTY(path string) (Result, error) {
 		return parsePuTTYRegistry(text, filepath.Base(path)), nil
 	}
 	var result Result
-	name, err := url.PathUnescape(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	// The file is named after the session with no extension, and PuTTY keeps a
+	// '.' as it is: web.example.com is the whole name.
+	name, err := url.PathUnescape(filepath.Base(path))
 	if err != nil {
 		name = filepath.Base(path)
 	}
@@ -617,9 +648,32 @@ func registryValue(line string) (key, value string, ok bool) {
 
 // ---- Xshell ----
 
-// ParseXshell reads an Xshell session file (.xsh), or an exported archive of
-// them (.xts), whose folders become groups.
+// ParseXshell reads an Xshell session file (.xsh), an exported archive of them
+// (.xts), or a Sessions folder whose subfolders become groups. It is the import
+// path, so it reads the connection only: Xshell's encrypted login password is
+// not imported.
 func ParseXshell(path string) (Result, error) {
+	return parseXshell(path, false)
+}
+
+// ParseXshellLaunch reads one .xsh session for the one-shot bastion launch that
+// Motty was handed through its file association. Unlike the import path it also
+// recovers the login password a bastion wrote for Xshell to use on its own (see
+// xshellLoginPassword), so the caller can connect without asking. That password is
+// used for this one connection and never saved. A folder or archive still opens
+// as an import: only a single session file is a launch.
+func ParseXshellLaunch(path string) (Result, error) {
+	return parseXshell(path, true)
+}
+
+func parseXshell(path string, readLoginPassword bool) (Result, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Result{}, err
+	}
+	if info.IsDir() {
+		return parseXshellFolder(path)
+	}
 	if strings.EqualFold(filepath.Ext(path), ".xts") {
 		return parseXshellArchive(path)
 	}
@@ -628,13 +682,13 @@ func ParseXshell(path string) (Result, error) {
 		return Result{}, err
 	}
 	var result Result
-	if err := parseXshellSession(&result, text, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "", filepath.Base(path)); err != nil {
+	if err := parseXshellSession(&result, text, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), "", filepath.Base(path), readLoginPassword); err != nil {
 		return result, err
 	}
 	return result, nil
 }
 
-func parseXshellSession(result *Result, text, name, group, source string) error {
+func parseXshellSession(result *Result, text, name, group, source string, readLoginPassword bool) error {
 	file := parseINI(text)
 	connection, ok := file.section("CONNECTION")
 	if !ok || connection.values["host"] == "" && connection.values["protocol"] == "" {
@@ -655,7 +709,7 @@ func parseXshellSession(result *Result, text, name, group, source string) error 
 		result.add(Entry{Name: name, Group: group, Protocol: Telnet, Host: connection.values["host"], Port: port, Source: source})
 		return nil
 	}
-	user := ""
+	user, password := "", ""
 	if auth, ok := file.section("CONNECTION:AUTHENTICATION"); ok {
 		user = auth.values["username"]
 		// Bastion clients often put a placeholder such as fake_rsa in UserKey;
@@ -663,9 +717,111 @@ func parseXshellSession(result *Result, text, name, group, source string) error 
 		if key := auth.values["userkey"]; key != "" && !IsPlaceholderKey(key) {
 			result.Keys++
 		}
+		if readLoginPassword {
+			password = xshellLoginPassword(file, auth.values["password"])
+		}
 	}
-	result.add(Entry{Name: name, Group: group, Host: connection.values["host"], Port: port, User: user, Source: source})
+	result.add(Entry{Name: name, Group: group, Host: connection.values["host"], Port: port, User: user, Password: password, Source: source})
 	return nil
+}
+
+// xshellLoginPassword recovers the login password an .xsh carries, for the
+// one-shot bastion launch. A bastion writes a legacy session (its
+// [Information] MajorVersion is below 5.1) whose password Xshell decrypts with a
+// fixed key (see netSarangLegacyDecrypt); some write it in the clear. A modern
+// session (>= 5.1) keys the password to the source user's SID or master password, which
+// Motty does not read, so nothing is returned and the connection asks as before.
+func xshellLoginPassword(file ini, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	legacy, known := xshellUsesLegacyFixedKey(file)
+	if known && !legacy {
+		return ""
+	}
+	// A legacy session usually stores base64 of the fixed-key RC4 ciphertext.
+	if encrypted, ok := decodeXshellBase64(raw); ok {
+		if plain, ok := netSarangLegacyDecrypt(encrypted); ok {
+			return plain
+		}
+	}
+	// Not ciphertext this key decrypts: a bastion that writes the password in the
+	// clear. A value that decrypts to garbage is offered as-is rather than the
+	// ciphertext, because a bastion's file is the credential it just issued.
+	if isPrintableSecret(raw) {
+		return raw
+	}
+	return ""
+}
+
+// xshellUsesLegacyFixedKey reports whether the session format encrypts the login
+// password with Xshell's pre-5.1 fixed key. A modern file names its version in
+// [SessionInfo] Version; a bastion's legacy file names [Information] MajorVersion
+// and MinorVersion. known is false when the file declares no version at all.
+func xshellUsesLegacyFixedKey(file ini) (legacy, known bool) {
+	if info, ok := file.section("SESSIONINFO"); ok {
+		if version, err := strconv.ParseFloat(strings.TrimSpace(info.values["version"]), 64); err == nil {
+			return version < 5.1, true
+		}
+	}
+	if info, ok := file.section("INFORMATION"); ok {
+		major, err := strconv.Atoi(strings.TrimSpace(info.values["majorversion"]))
+		if err == nil {
+			minor, _ := strconv.Atoi(strings.TrimSpace(info.values["minorversion"]))
+			if major != 5 {
+				return major < 5, true
+			}
+			return minor < 1, true
+		}
+	}
+	return false, false
+}
+
+// netSarangLegacyDecrypt decrypts Xshell's pre-5.1 session password: RC4 with
+// the fixed MD5 key over the ciphertext. It reports ok only when the plaintext
+// is printable text, so a value that was not in fact this ciphertext is not
+// mistaken for a password. The key is the one NetSarang used for Xshell below
+// 5.1; Xftp uses a sibling key and is not read here.
+func netSarangLegacyDecrypt(ciphertext []byte) (string, bool) {
+	key := md5.Sum([]byte("!X@s#h$e%l^l&"))
+	cipher, err := rc4.NewCipher(key[:])
+	if err != nil {
+		return "", false
+	}
+	plain := make([]byte, len(ciphertext))
+	cipher.XORKeyStream(plain, ciphertext)
+	if !isPrintableSecretBytes(plain) {
+		return "", false
+	}
+	return string(plain), true
+}
+
+// decodeXshellBase64 decodes a session value as standard base64, with or without
+// padding. ok is false when the value has characters outside the base64
+// alphabet, which is how plain-text password values are told from ciphertext.
+func decodeXshellBase64(value string) ([]byte, bool) {
+	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil {
+		return decoded, true
+	}
+	if decoded, err := base64.RawStdEncoding.DecodeString(value); err == nil {
+		return decoded, true
+	}
+	return nil, false
+}
+
+func isPrintableSecret(value string) bool { return isPrintableSecretBytes([]byte(value)) }
+
+func isPrintableSecretBytes(value []byte) bool {
+	if len(value) == 0 || len(value) > 256 || !utf8.Valid(value) {
+		return false
+	}
+	for _, r := range string(value) {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // IsLoopbackHost reports whether host is this computer: 127.0.0.1, ::1 or
@@ -731,11 +887,99 @@ func parseXshellArchive(path string) (Result, error) {
 		if at := strings.LastIndexByte(slashed, '/'); at >= 0 {
 			group, base = strings.Trim(slashed[:at], "/"), slashed[at+1:]
 		}
-		if err := parseXshellSession(&result, decode(data), strings.TrimSuffix(base, filepath.Ext(base)), group, name); err != nil {
+		if err := parseXshellSession(&result, decode(data), strings.TrimSuffix(base, filepath.Ext(base)), group, name, false); err != nil {
 			result.warn("%s: %v", name, err)
 		}
 	}
 	return result, nil
+}
+
+// parseXshellFolder reads the .xsh files under an Xshell Sessions folder,
+// descending into its subfolders. Each folder becomes a group, the same way the
+// folders inside an .xts export do, so the imported hosts keep the tree the user
+// saved them in. Only .xsh files are read; other files, such as the .xts archive
+// Xshell also exports, are chosen through the file picker instead.
+func parseXshellFolder(root string) (Result, error) {
+	var (
+		result    Result
+		files     int
+		totalSize uint64
+		shortened bool
+	)
+	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root {
+				return err
+			}
+			result.warn("%s: %v", filepath.Base(path), err)
+			return nil
+		}
+		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".xsh") {
+			return nil
+		}
+		if len(result.Entries) >= MaxEntries {
+			result.warn("%s: more than %d sessions; the rest were not read", filepath.Base(root), MaxEntries)
+			return filepath.SkipAll
+		}
+		if info, infoErr := entry.Info(); infoErr == nil {
+			totalSize += uint64(info.Size())
+			if totalSize > maxArchiveSize {
+				result.warn("%s: too large; the rest of the folder was not read", filepath.Base(root))
+				return filepath.SkipAll
+			}
+		}
+		relative, relativeErr := filepath.Rel(root, path)
+		if relativeErr != nil {
+			relative = entry.Name()
+		}
+		relative = filepath.ToSlash(relative)
+		group, cut := xshellGroup(filepath.ToSlash(filepath.Dir(relative)))
+		shortened = shortened || cut
+		text, readErr := readFile(path)
+		if readErr != nil {
+			result.warn("%s: %v", relative, readErr)
+			return nil
+		}
+		files++
+		name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		if err := parseXshellSession(&result, text, name, group, relative, false); err != nil {
+			result.warn("%s: %v", relative, err)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return result, walkErr
+	}
+	if files == 0 {
+		return result, errors.New("not an Xshell Sessions folder: it holds no .xsh session files")
+	}
+	if shortened {
+		result.warn("%s: folders nested more than %d levels deep were shortened", filepath.Base(root), maxGroupDepth)
+	}
+	return result, nil
+}
+
+// xshellGroup turns the folders between the chosen root and a session file into
+// the "/" path the other imports use. The root itself is not a group.
+func xshellGroup(relativeDir string) (string, bool) {
+	if relativeDir == "" || relativeDir == "." {
+		return "", false
+	}
+	folders := strings.Split(relativeDir, "/")
+	titles := make([]string, 0, len(folders))
+	for _, folder := range folders {
+		if folder = clean(folder, maxNameLength); folder != "" {
+			titles = append(titles, folder)
+		}
+	}
+	cut := len(titles) > maxGroupDepth
+	if cut {
+		titles = titles[len(titles)-maxGroupDepth:]
+	}
+	return strings.Join(titles, "/"), cut
 }
 
 // ---- MobaXterm ----
@@ -1244,10 +1488,13 @@ func netcattyGroup(path string) (string, bool) {
 
 // ParseSecureCRT reads a SecureCRT Sessions folder — the tree of .ini files
 // under Config/Sessions — or one session file from it. The folders inside
-// become groups. SecureCRT stores every saved password encrypted, so a session
-// brings its address, login name and port but never a password; the caller
-// warns about that the way it does for any other client whose credentials
-// cannot be read.
+// become groups. A session that signs in with an entry of SecureCRT's
+// credential manager stores no login name of its own; the name is the entry's,
+// kept as Config/Credentials/<title>.ini next to Sessions, and is read from
+// there when that folder is beside the chosen one. SecureCRT stores every
+// saved password encrypted, so a session brings its address, login name and
+// port but never a password; the caller warns about that the way it does for
+// any other client whose credentials cannot be read.
 func ParseSecureCRT(path string) (Result, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1262,7 +1509,8 @@ func ParseSecureCRT(path string) (Result, error) {
 	}
 	var result Result
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	if !parseSecureCRTSession(&result, text, name, "", filepath.Base(path)) {
+	credentials := secureCRTCredentials(secureCRTConfigDir(filepath.Dir(path)))
+	if !parseSecureCRTSession(&result, text, name, "", filepath.Base(path), credentials) {
 		return result, errors.New("not a SecureCRT session: it has no Hostname or Protocol Name")
 	}
 	return result, nil
@@ -1275,6 +1523,14 @@ func parseSecureCRTFolder(root string) (Result, error) {
 		totalSize uint64
 		shortened bool
 	)
+	configDir := secureCRTConfigDir(root)
+	credentials := secureCRTCredentials(configDir)
+	// The chosen folder may be Config itself; its Credentials folder holds
+	// logins for the sessions, not sessions of its own.
+	credentialsDir := ""
+	if configDir != "" && filepath.Clean(configDir) == filepath.Clean(root) {
+		credentialsDir = filepath.Join(configDir, "Credentials")
+	}
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {
@@ -1283,7 +1539,13 @@ func parseSecureCRTFolder(root string) (Result, error) {
 			result.warn("%s: %v", filepath.Base(path), err)
 			return nil
 		}
-		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+		if entry.IsDir() {
+			if credentialsDir != "" && filepath.Clean(path) == credentialsDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
 		base := entry.Name()
@@ -1316,7 +1578,7 @@ func parseSecureCRTFolder(root string) (Result, error) {
 		group, cut := secureCRTGroup(filepath.ToSlash(filepath.Dir(relative)), root)
 		shortened = shortened || cut
 		name := strings.TrimSuffix(base, filepath.Ext(base))
-		if parseSecureCRTSession(&result, text, name, group, relative) {
+		if parseSecureCRTSession(&result, text, name, group, relative, credentials) {
 			sessions++
 		}
 		return nil
@@ -1359,14 +1621,11 @@ func secureCRTGroup(relativeDir, root string) (string, bool) {
 
 // parseSecureCRTSession reads one session file. It reports whether the file
 // described a session at all, so an unrelated .ini in the folder, or a session
-// of a kind that is skipped, is not mistaken for an unreadable folder.
-func parseSecureCRTSession(result *Result, text, name, group, source string) bool {
-	values := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
-		if key, value, ok := secureCRTLine(line); ok {
-			values[key] = value
-		}
-	}
+// of a kind that is skipped, is not mistaken for an unreadable folder. A
+// session that names a credential entry takes that entry's login name when it
+// stores none of its own.
+func parseSecureCRTSession(result *Result, text, name, group, source string, credentials map[string]string) bool {
+	values := secureCRTValues(text)
 	protocol := strings.ToUpper(strings.TrimSpace(values["protocol name"]))
 	host := strings.TrimSpace(values["hostname"])
 	if protocol == "" && host == "" {
@@ -1388,6 +1647,11 @@ func parseSecureCRTSession(result *Result, text, name, group, source string) boo
 		}
 	}
 	user := strings.TrimSpace(values["username"])
+	if user == "" {
+		if title := strings.TrimSpace(values["credential title"]); title != "" {
+			user = credentials[strings.ToLower(title)]
+		}
+	}
 	if kind == Telnet {
 		user = ""
 	}
@@ -1405,6 +1669,96 @@ func parseSecureCRTSession(result *Result, text, name, group, source string) boo
 		Name: name, Group: group, Protocol: kind, Host: host, Port: port, User: user, Source: source,
 	})
 	return true
+}
+
+// secureCRTValues reads a session or credential file into its typed keys,
+// lower-cased.
+func secureCRTValues(text string) map[string]string {
+	values := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		if key, value, ok := secureCRTLine(line); ok {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+// secureCRTConfigDir finds the Config folder that owns the Sessions folder a
+// chosen path lies in, whether the path is the Sessions folder itself, a
+// Config folder, or one session file inside a group. Empty when the path is
+// not under one.
+func secureCRTConfigDir(path string) string {
+	path = filepath.Clean(path)
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		path = filepath.Dir(path)
+	}
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if strings.EqualFold(filepath.Base(dir), "Sessions") {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return filepath.Dir(dir)
+			}
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			break
+		}
+	}
+	if info, err := os.Stat(filepath.Join(path, "Sessions")); err == nil && info.IsDir() {
+		return path
+	}
+	return ""
+}
+
+// secureCRTCredentials reads the login names of SecureCRT's credential
+// manager, kept beside the Sessions folder as Config/Credentials/<title>.ini,
+// and answers them by lower-cased title — the form a session's Credential
+// Title names. A credential's saved password stays encrypted and is not read.
+func secureCRTCredentials(configDir string) map[string]string {
+	if configDir == "" {
+		return nil
+	}
+	root := filepath.Join(configDir, "Credentials")
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return nil
+	}
+	credentials := map[string]string{}
+	var (
+		files     int
+		totalSize uint64
+	)
+	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(entry.Name()), ".ini") {
+			return nil
+		}
+		if files >= MaxEntries {
+			return filepath.SkipAll
+		}
+		files++
+		if info, infoErr := entry.Info(); infoErr == nil {
+			totalSize += uint64(info.Size())
+			if totalSize > maxArchiveSize {
+				return filepath.SkipAll
+			}
+		}
+		text, readErr := readFile(path)
+		if readErr != nil {
+			return nil
+		}
+		user := strings.TrimSpace(secureCRTValues(text)["username"])
+		if user == "" {
+			return nil
+		}
+		title := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		credentials[strings.ToLower(strings.TrimSpace(title))] = user
+		return nil
+	})
+	_ = walkErr
+	if len(credentials) == 0 {
+		return nil
+	}
+	return credentials
 }
 
 // secureCRTPortKeys is the port field a protocol writes, most specific first.

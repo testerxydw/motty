@@ -33,15 +33,14 @@ type workspaceSave struct {
 }
 
 func (state *State) openWorkspaceSave(workspace layoutcore.WorkspaceID) {
-	layout, temporary := state.temporaryWorkspaceLayouts[workspace]
-	if !temporary {
+	if _, temporary := state.temporaryWorkspaceLayouts[workspace]; !temporary {
 		return
 	}
 	index, ok := state.workspaceTab(workspace)
 	if !ok {
 		return
 	}
-	state.workspaceSave = workspaceSave{workspace: workspace, layout: layout}
+	state.workspaceSave = workspaceSave{workspace: workspace, layout: state.workspaceLayoutSpec(workspace)}
 	state.workspaceSave.nameField.Bind(&state.workspaceSave.name)
 	state.workspaceSave.name.Insert(state.tabBaseLabel(state.workspaceTabs[index]))
 	state.workspaceSave.name.SetSelection(text.Range{End: state.workspaceSave.name.RuneCount()})
@@ -58,31 +57,25 @@ func (state *State) clickWorkspaceSave(id gfx.ID) {
 }
 
 // submitWorkspaceSave records only terminal references, their current visual
-// order, and the temporary workspace's launch columns.
+// order, and the temporary workspace's live layout.
 func (state *State) submitWorkspaceSave() {
 	save := &state.workspaceSave
-	hostIDs, err := state.workspaceSaveHostCatalogIDs(save.workspace)
+	hostIDs, commands, err := state.workspaceSaveComposition(save.workspace)
 	if err != nil {
 		save.error = state.workspaceSaveCompositionError(err)
 		return
 	}
+	save.layout = state.workspaceLayoutSpec(save.workspace)
 	template, err := NewWorkspaceTemplate(strings.TrimSpace(save.name.String()), hostIDs, save.layout)
 	if err != nil {
 		save.error = state.workspaceSaveTemplateError(err)
 		return
 	}
-	template.Commands = make(map[string]WorkspaceCommand)
-	for _, pane := range state.deck.Panes(save.workspace, nil) {
-		if session, ok := state.sessionByIDPointer(uint32(pane.SessionID)); ok && workspaceCommandHost(session.host) && session.workspaceCommand.Command != "" {
-			template.Commands[workspaceHostReference(session.host)] = session.workspaceCommand
-		}
-	}
-	if len(template.Commands) == 0 {
-		template.Commands = nil
-	}
+	template.setPaneCommands(commands)
 	previousTemplates := state.templates
 	previousSelected := state.selectedWorkspaceTemplateID
 	previousExpanded := state.workspaceLibraryExpanded
+	previousTemporaryLayout, hadTemporary := state.temporaryWorkspaceLayouts[save.workspace]
 	state.templates = append(state.templates, template)
 	state.selectedWorkspaceTemplateID = template.ID
 	state.workspaceLibraryExpanded = true
@@ -97,7 +90,9 @@ func (state *State) submitWorkspaceSave() {
 		state.templates = previousTemplates
 		state.selectedWorkspaceTemplateID = previousSelected
 		state.workspaceLibraryExpanded = previousExpanded
-		state.temporaryWorkspaceLayouts[save.workspace] = save.layout
+		if hadTemporary {
+			state.temporaryWorkspaceLayouts[save.workspace] = previousTemporaryLayout
+		}
 		state.restoreBroadcast(previousBroadcast)
 		state.status = previousStatus
 		state.setActiveSection(previousSection)
@@ -142,34 +137,40 @@ func (state *State) workspaceSaveTemplateError(err error) string {
 	}
 }
 
-func (state *State) workspaceSaveHostCatalogIDs(workspace layoutcore.WorkspaceID) ([]string, error) {
+func (state *State) workspaceSaveComposition(workspace layoutcore.WorkspaceID) ([]string, []WorkspaceCommand, error) {
 	hostIDs := make([]string, 0, maxWorkspaceTemplateHosts)
+	commands := make([]WorkspaceCommand, 0, maxWorkspaceTemplateHosts)
 	seen := make(map[string]struct{}, maxWorkspaceTemplateHosts)
 	for _, pane := range state.deck.Panes(workspace, nil) {
 		if pane.SessionID == 0 {
-			return nil, ErrWorkspaceSaveEmptyPane
+			return nil, nil, ErrWorkspaceSaveEmptyPane
 		}
 		session, ok := state.sessionByIDPointer(uint32(pane.SessionID))
 		if !ok {
-			return nil, ErrWorkspaceSaveMissingSession
+			return nil, nil, ErrWorkspaceSaveMissingSession
 		}
 		hostID := workspaceHostReference(session.host)
 		if hostID == "" {
-			return nil, ErrWorkspaceSaveMissingHost
+			return nil, nil, ErrWorkspaceSaveMissingHost
 		}
-		if _, duplicate := seen[hostID]; duplicate {
-			return nil, ErrWorkspaceSaveDuplicateHost
+		if _, duplicate := seen[hostID]; duplicate && !workspaceHostRepeatable(session.host) {
+			return nil, nil, ErrWorkspaceSaveDuplicateHost
 		}
 		seen[hostID] = struct{}{}
 		hostIDs = append(hostIDs, hostID)
+		command := WorkspaceCommand{}
+		if workspaceCommandHost(session.host) {
+			command = session.workspaceCommand
+		}
+		commands = append(commands, command)
 	}
 	if len(hostIDs) == 0 {
-		return nil, ErrWorkspaceTemplateHosts
+		return nil, nil, ErrWorkspaceTemplateHosts
 	}
-	if len(hostIDs) > maxWorkspaceTemplateHosts {
-		return nil, ErrWorkspaceTemplateHosts
+	if len(hostIDs) > state.workspacePanes() {
+		return nil, nil, ErrWorkspaceTemplateHosts
 	}
-	return hostIDs, nil
+	return hostIDs, commands, nil
 }
 
 // workspaceSaveBodyHeight is the dialog's body: the name field with its label

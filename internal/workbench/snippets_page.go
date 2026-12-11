@@ -12,6 +12,7 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"motty/internal/term"
 	"motty/internal/workbench/icons"
 )
 
@@ -50,10 +51,11 @@ func (state *State) refreshSnippets() {
 // snippetsSectionUI is what the snippets page's declaration leaves for its
 // paint and tests.
 type snippetsSectionUI struct {
-	tree  ui.Box
-	send  ui.Box
-	empty ui.Box
-	draw  func(*ui.DrawContext)
+	tree     ui.Box
+	treeRect gfx.Rect
+	send     ui.Box
+	empty    ui.Box
+	draw     func(*ui.DrawContext)
 }
 
 // prepareSnippetTree initializes the Tree and Splitter callbacks once so
@@ -81,6 +83,11 @@ func (state *State) prepareSnippetTree() {
 	form.tree.Label = form.treeLabel
 	form.tree.CanDrop = form.treeCanDrop
 	form.treeAfterLayout = func(*ui.DrawContext) { state.snippetTreeAfterLayout() }
+	form.recordTreeRect = func(*ui.DrawContext) {
+		if view := &state.sectionBodies.snippets; view.tree.Valid() {
+			view.treeRect = view.tree.Rect()
+		}
+	}
 	form.drawInlineFields = func(d *ui.DrawContext) { state.paintSnippetInlineFields(d.Canvas) }
 }
 
@@ -228,21 +235,34 @@ func (state *State) rebuildSnippetTreeRows() {
 	walk("", 0)
 
 	// Keep form.visible and countText synchronized with the active search/filter.
-	if query != "" {
-		form.visible = form.visible[:0]
-		for i := range form.list {
-			if matches[i] {
-				form.visible = append(form.visible, i)
-			}
-		}
-		if len(form.visible) > 0 && !slices.Contains(form.visible, form.selected) {
-			form.selected = form.visible[0]
+	// Selection stays put here so creating or editing a snippet in the inline
+	// editor never snaps away to another search match mid-keystroke.
+	form.visible = form.visible[:0]
+	for i := range form.list {
+		if matches[i] {
+			form.visible = append(form.visible, i)
 		}
 	}
 	form.countText = fmt.Sprintf(state.messages.Tools.SnippetCountFmt, len(form.list))
 	if len(form.visible) != len(form.list) {
 		form.countText = fmt.Sprintf(state.messages.Tools.SnippetCountFilteredFmt, len(form.visible), len(form.list))
 	}
+}
+
+// selectFirstVisibleSnippet moves selection to the first visible search match
+// when an active tree search hides the current selection (such as when the
+// search query changes or the selected snippet is deleted).
+func (state *State) selectFirstVisibleSnippet() {
+	form := &state.snippets
+	if form.inline.draft || !form.treeSearching || len(form.visible) == 0 || slices.Contains(form.visible, form.selected) {
+		return
+	}
+	if form.inline.dirty {
+		state.flushInlineSnippetSave()
+	}
+	form.selected = form.visible[0]
+	form.syncRowSelection()
+	state.syncInlineSnippet(false)
 }
 
 func (state *State) snippetTreeCanExpandAll() bool {
@@ -277,8 +297,11 @@ func (state *State) snippetTreeCanDrop(from, to int, where ui.TreeDrop) bool {
 	if !src.folder {
 		switch where {
 		case ui.TreeDropInside:
-			return dst.folder
+			return dst.folder && !sameSnippetGroup(src.group, dst.group)
 		case ui.TreeDropBefore, ui.TreeDropAfter:
+			if dst.folder {
+				return !sameSnippetGroup(src.group, snippetGroupParent(dst.group))
+			}
 			return true
 		}
 		return false
@@ -555,7 +578,7 @@ func (state *State) declareSnippetsWorkspace(c ui.C) {
 			ui.Row(c).MinHeight(58).Gap(10).MarginSides(0, 0, 12, 0).Items(ui.Start).Children(func() {
 				ui.Column(c).Grow(1).Gap(3).MarginSides(4, 0, 0, 0).Children(func() {
 					ui.Text(c, m.SnippetsTitle).FontSize(18).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis()
-					ui.Paragraph(c, m.SnippetsPageDescription, 2).FontSize(metrics.FontSizeS).Color(pal.muted)
+					state.declareCatalogDescription(c, m.SnippetsPageDescription)
 				})
 				addWidth := toolbarButtonWidth(c.Canvas(), m.SnippetAdd, true)
 				state.declareButtonSized(c, hitSnippetAdd, m.SnippetAdd, iconPlus, true, false, true, toolbarFont, false).Size(addWidth, toolbarHeight)
@@ -629,11 +652,8 @@ func (state *State) declareSnippetsTree(c ui.C, width float32) {
 		state.declareNoteToolbarButton(c, hitSnippetTreeExpandAll, expandLabel, expandIcon, len(form.groups) == 0 || searching)
 		state.declareNoteToolbarButton(c, hitSnippetGroups, m.SnippetGroupsManage, icons.FolderOpen, len(form.groups) == 0)
 	})
-	addBtn := ui.Button(c, m.SnippetAdd).Icon(lucideIcons[iconPlus]).
+	ui.Button(c, m.SnippetAdd).Icon(lucideIcons[iconPlus]).
 		FillWidth().Height(34).MarginSides(8, 8, 0, 8).Hit(hitSnippetAdd, m.SnippetAdd)
-	if len(form.list) >= maxSnippets {
-		addBtn.Disabled(true)
-	}
 	if form.treeSearchOpen {
 		if !form.treeSearchBound {
 			form.treeSearchField.Bind(&form.treeSearch)
@@ -647,13 +667,15 @@ func (state *State) declareSnippetsTree(c ui.C, width float32) {
 		}
 		if field.Changed() {
 			state.rebuildSnippetTreeRows()
+			state.selectFirstVisibleSnippet()
 			form.tree.ScrollTo(0, ui.ListStart)
 			form.syncRowSelection()
 		}
 	}
 	ui.Divider(c).Height(1).MarginSides(8, 8, 0, 8).Background(state.pal.line)
 	area := ui.Column(c).Grow(1).FillWidth().MarginSides(6, 6, 4, 6).
-		HitWith(hitSnippetTreeScroll, m.SnippetListScroll, gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true})
+		HitWith(hitSnippetTreeScroll, m.SnippetListScroll, gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).
+		DrawOver(form.recordTreeRect)
 	area.Children(func() {
 		if len(form.treeRows) == 0 {
 			ui.Text(c, m.SnippetPickerEmpty).FontSize(12).Color(state.pal.muted).FillWidth().Ellipsis().MarginSides(8, 4, 0, 6)
@@ -808,7 +830,7 @@ func (state *State) chooseSnippetFolderMenu(id gfx.ID) {
 	case hitSnippetFolderMenuAdd:
 		state.startInlineSnippetDraft(group)
 	case hitSnippetFolderMenuNewChild:
-		state.openSnippetGroupCreate(group + "/")
+		state.openSnippetGroupCreate(group)
 	case hitSnippetFolderMenuRename:
 		state.openSnippetGroupRenameDirect(group)
 	case hitSnippetFolderMenuDelete:
@@ -830,8 +852,8 @@ func (state *State) snippetBlankPointer(event gfx.PointerEvent) (gfx.EventResult
 	if !event.Target.IsZero() && event.Target != hitSnippetTreeScroll {
 		return gfx.EventResult{}, false
 	}
-	area := state.sectionBodies.snippets.tree.Rect()
-	if !pointInRect(event.X, event.Y, area) {
+	area := state.sectionBodies.snippets.treeRect
+	if area.Width <= 0 || area.Height <= 0 || !pointInRect(event.X, event.Y, area) {
 		return gfx.EventResult{}, false
 	}
 	state.openSnippetBlankMenu(gfx.Point{X: event.X, Y: event.Y})
@@ -978,6 +1000,9 @@ func (state *State) declareSnippetInlineEditor(c ui.C, width float32, narrow boo
 					ui.Text(c, inline.error).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.danger).LineHeight(18).MarginSides(4, 0, 0, 0)
 				})
 			}
+			if inline.shortcutWarn != "" {
+				ui.Text(c, inline.shortcutWarn).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.warning).LineHeight(18).MarginSides(4, 0, 0, 0)
+			}
 		})
 	})
 }
@@ -1002,10 +1027,15 @@ func (state *State) paintSnippetsWorkspace(canvas *gfx.Canvas) {
 // setActiveSection switches the active workbench section and flushes any
 // pending inline snippet edits when leaving the Snippets page.
 func (state *State) setActiveSection(section uint8) {
+	section = state.terminalOnlySection(section)
 	if state.activeSection == sectionSnippets && section != sectionSnippets {
 		state.leaveSnippetsSection()
 	}
+	returning := section == sectionTerminal && state.activeSection != sectionTerminal
 	state.activeSection = section
+	if returning {
+		state.refreshReturnedLocalFiles()
+	}
 }
 
 // leaveSnippetsSection flushes coalesced inline snippet saves and clears
@@ -1014,10 +1044,14 @@ func (state *State) setActiveSection(section uint8) {
 func (state *State) leaveSnippetsSection() {
 	inline := &state.snippets.inline
 	inline.lastFocus = gfx.ID{}
-	inline.capturing = false
+	if inline.capturing {
+		inline.capturing = false
+		state.refreshInlineShortcutLabel()
+	}
 	inline.groupPicker.Open = false
 	state.snippets.folderMenu.open = false
 	state.snippets.blankMenu.open = false
+	state.sectionBodies.snippets.treeRect = gfx.Rect{}
 	if inline.dirty {
 		state.flushInlineSnippetSave()
 	}
@@ -1044,11 +1078,7 @@ func (state *State) stashInlineSnippetDraft() {
 // a command uses the same single editing surface as editing an existing one.
 func (state *State) startInlineSnippetDraft(defaultGroup string) {
 	state.flushInlineSnippetSave()
-	form, m := &state.snippets, state.messages.Tools
-	if len(form.list) >= maxSnippets {
-		form.inline.error = m.SnippetErrorTooMany
-		return
-	}
+	form := &state.snippets
 	state.setActiveSection(sectionSnippets)
 	inline := &form.inline
 	inline.draft = true
@@ -1211,23 +1241,36 @@ func (state *State) refreshInlineShortcutLabel() {
 	form := &state.snippets
 	inline := &form.inline
 	m := state.messages.Tools
+	inline.shortcutWarn = ""
 	if inline.capturing {
 		inline.shortcutLbl = m.SnippetShortcutRecording
 		return
 	}
+	shortcut := keymap.Chord{}
 	if inline.draft {
-		if inline.loadedSnap.Shortcut.Valid() {
-			inline.shortcutLbl = chordLabel(inline.loadedSnap.Shortcut)
-			return
-		}
+		shortcut = inline.loadedSnap.Shortcut
+	} else if form.selected >= 0 && form.selected < len(form.list) {
+		shortcut = form.list[form.selected].Shortcut
+	}
+	if !shortcut.Valid() {
 		inline.shortcutLbl = m.SnippetShortcutNone
 		return
 	}
-	if form.selected >= 0 && form.selected < len(form.list) && form.list[form.selected].Shortcut.Valid() {
-		inline.shortcutLbl = chordLabel(form.list[form.selected].Shortcut)
-		return
+	inline.shortcutLbl = chordLabel(shortcut)
+	if snippetShortcutReachesTerminal(shortcut) {
+		inline.shortcutWarn = m.SnippetShortcutWarn
 	}
-	inline.shortcutLbl = m.SnippetShortcutNone
+}
+
+// snippetShortcutReachesTerminal reports whether the terminal would otherwise
+// receive bytes for the chord. Binding one takes that key away from the shell,
+// which the editor says plainly instead of refusing the chord.
+func snippetShortcutReachesTerminal(chord keymap.Chord) bool {
+	if !chord.Valid() {
+		return false
+	}
+	keyText := string([]byte{chord.Char})
+	return len(term.EncodeKey(chord.Key, chord.Modifiers, keyText, false, 0)) > 0
 }
 
 func (state *State) initInlineGroupPicker(value string) {
@@ -1325,10 +1368,6 @@ func (state *State) applyInlineSnippetEdits() {
 	}
 	inline.error = ""
 	if inline.draft {
-		if len(form.list) >= maxSnippets {
-			inline.error = m.SnippetErrorTooMany
-			return
-		}
 		candidate.inlineDraft = nil
 		form.list = append(form.list, candidate)
 		form.selected = len(form.list) - 1
@@ -1456,6 +1495,7 @@ func (state *State) captureInlineSnippetShortcut(event gfx.KeyEvent, chord keyma
 	}
 	if !inline.draft && (form.selected < 0 || form.selected >= len(form.list)) {
 		inline.capturing = false
+		state.refreshInlineShortcutLabel()
 		return result
 	}
 	if !ok || !validForSnippet(chord) {

@@ -17,6 +17,10 @@ import (
 // suites for the host and dials again.
 var hitConnLegacyTLS = tree.ID(connHits, "conn-legacy-tls")
 
+// hitConnStandardSecurity is the failure page's action that allows Standard
+// RDP Security for a host whose server offers nothing else, and dials again.
+var hitConnStandardSecurity = tree.ID(connHits, "conn-standard-security")
+
 // A connection goes through four stages. The page shown while it is made keeps
 // one row for each, so the user always sees where it is, what it is waiting
 // for, and, when it fails, which stage that was.
@@ -86,6 +90,37 @@ func (state *State) offersLegacyTLSRetry(session *Session) bool {
 	return session.failed() && session.host.Protocol == protocolRDP &&
 		!session.host.LegacyTLS && !session.host.StandardSecurity &&
 		errors.Is(session.err, rdp.ErrTLSFailed)
+}
+
+// retryWithStandardSecurity lets the failed host fall back to Standard RDP
+// Security and dials it again. The choice is saved with the host, as the
+// Windows client remembers it, but only as a fallback: every connection still
+// asks for TLS and NLA first, so a server that comes to offer them is used
+// with them. A session that fell back shows as not encrypted.
+func (state *State) retryWithStandardSecurity(session *Session) {
+	if !state.offersStandardSecurityRetry(session) {
+		return
+	}
+	if index := state.hostIndex(session.HostID); index >= 0 {
+		previous, updated := state.hosts[index], state.hosts[index]
+		updated.StandardFallback = true
+		state.replaceHost(index, previous, updated)
+		state.save()
+		state.hostDataChanged()
+	} else {
+		session.host.StandardFallback = true
+	}
+	state.reconnect(session)
+}
+
+// offersStandardSecurityRetry reports whether a failed RDP connection failed
+// because the server offers only Standard RDP Security, which the host has not
+// allowed. A host set to TLS only asked for TLS on purpose and is not offered
+// the weaker layer.
+func (state *State) offersStandardSecurityRetry(session *Session) bool {
+	return session.failed() && session.host.Protocol == protocolRDP &&
+		!session.host.StandardSecurity && !session.host.StandardFallback && !session.host.TLSOnly &&
+		errors.Is(session.err, rdp.ErrStandardSecurityOnly)
 }
 
 // stepOf is how row stage looks for a session.
@@ -266,8 +301,12 @@ func (state *State) failureLine(session *Session) string {
 		return m.ConnCanceled
 	case errors.Is(err, sshconn.ErrTooManyAuthAttempts):
 		return m.ConnTooManyAuthAttempts
+	case errors.Is(err, sshconn.ErrAuthFailed) && session.agentErr != nil:
+		return m.ConnAgentNoKey
 	case errors.Is(err, sshconn.ErrAuthFailed):
 		return m.ConnAuthFailed
+	case errors.Is(err, rdp.ErrStandardSecurityOnly) && !session.host.TLSOnly:
+		return m.ConnStandardSecurityOnly
 	}
 	// The page and the desktop overlay both say what ended; this is only why,
 	// so it is the error as the system reported it, with no second "failed".
@@ -276,19 +315,21 @@ func (state *State) failureLine(session *Session) string {
 
 // Card metrics, in logical pixels. The width sizes the card for its widest
 // footer: a reconnect's localized countdown beside its four actions, whole in
-// every supported language.
+// every supported language and in the wider interface fonts of Linux as well
+// as macOS'.
 const (
-	cardWidth  = float32(560)
+	cardWidth  = float32(600)
 	cardPad    = float32(28)
 	cardHeader = float32(106)
 	cardFooter = float32(64)
 
 	// While a connection is being made the title's ellipsis bounces, and the
-	// rail eases to each new stage. One frame per connectionSignalStep keeps both
-	// smooth; nothing asks for frames once they settle or the user prefers
-	// reduced motion.
+	// rail eases to each new stage. Both ask for the next frame at display
+	// cadence (RequestFrame). A fixed 16ms wait is applied after the present
+	// on a display that blocks there, so the rail runs late and only looks
+	// smooth while pointer motion asks for frames of its own. Nothing asks
+	// once they settle or the user prefers reduced motion.
 	connectionDotsPeriod = 1200 * time.Millisecond
-	connectionSignalStep = 16 * time.Millisecond
 
 	// The reason for a failure sits in a tinted box of up to failureLines lines.
 	failureLines  = 3
@@ -353,6 +394,8 @@ type sessionPaneUI struct {
 	fullscreenColor         gfx.Color
 	fullscreenHint          string
 	fullscreenBarDraw       func(*ui.DrawContext)
+	fullscreenMarkerDraw    func(*ui.DrawContext)
+	fullscreenMarkerOpacity float32
 }
 
 // declareSessionPane declares a session the terminal control does not show: its
@@ -412,7 +455,7 @@ func (state *State) paintConnectionDetails(canvas *gfx.Canvas, session *Session)
 	}
 	if step == stepActive && !canvas.ReduceMotion() {
 		paintBouncingDots(canvas, s.dots.Rect(), pal.muted)
-		canvas.RequestFrameIn(connectionSignalStep)
+		canvas.RequestFrame()
 	}
 	// A shell that stays silent hands the window over to the terminal.
 	if t := session.term; t != nil && t.shell != nil {
@@ -611,13 +654,19 @@ func (state *State) declareConnectionBody(c ui.C, session *Session, frame gfx.Re
 							addButton(hitConnExport, m.ConnExportLog, components.ButtonGhost)
 						}
 						addButton(hitConnClose, m.ConnClose, components.ButtonOutline)
+						if session.host.Protocol == protocolADB {
+							addButton(hitConnMirror, m.Tools.ADBMirror, components.ButtonOutline)
+						}
 						if failed && canForgetServerIdentity(session) {
 							addButton(hitConnForget, m.HostKeyForget, components.ButtonOutline)
 						}
 						if session.reconnectPending {
 							addButton(hitConnCancelReconnect, m.ConnCancelReconnect, components.ButtonDefault)
 						} else if failed && state.canReconnect(session) {
-							if state.offersLegacyTLSRetry(session) {
+							if state.offersStandardSecurityRetry(session) {
+								addButton(hitConnStandardSecurity, m.ConnStandardSecurity, components.ButtonDefault)
+								addButton(hitConnRetry, m.ConnRetry, components.ButtonOutline)
+							} else if state.offersLegacyTLSRetry(session) {
 								addButton(hitConnLegacyTLS, m.ConnLegacyTLS, components.ButtonDefault)
 								addButton(hitConnRetry, m.ConnRetry, components.ButtonOutline)
 							} else {
@@ -790,7 +839,7 @@ func (state *State) easeRail(canvas *gfx.Canvas, session *Session, step stepStat
 		return
 	}
 	session.railShown = session.railFrom + (target-session.railFrom)*progress*progress*(3-2*progress)
-	canvas.RequestFrameIn(connectionSignalStep)
+	canvas.RequestFrame()
 }
 
 // connectionRailDuration is how long the ball takes to its new place.
@@ -883,6 +932,11 @@ func (state *State) declareRestoredSessionBody(c ui.C, session *Session, area gf
 				addButton(hitConnClose, messages.ConnClose, components.ButtonOutline)
 				ui.Kbd(c, closeHint...).MarginSides(10, 0, -(10 + hintHeight), 0)
 			})
+			if session.host.Protocol == protocolADB {
+				ui.Column(c).Items(ui.Center).Children(func() {
+					addButton(hitConnMirror, messages.Tools.ADBMirror, components.ButtonOutline)
+				})
+			}
 			ui.Column(c).Items(ui.Center).Children(func() {
 				addButton(hitConnRetry, messages.SessionReconnect, components.ButtonDefault)
 				ui.Kbd(c, connectHint...).MarginSides(10, 0, -(10 + hintHeight), 0)
@@ -932,6 +986,11 @@ func (state *State) clickConnection(id gfx.ID) {
 		session.showLog = false
 	case hitConnClose:
 		state.closeSession(session.ID)
+		state.leaveClosedTerminalOnly()
+	case hitConnMirror:
+		if session.host.Protocol == protocolADB {
+			state.launchADBMirror(session.host)
+		}
 	case hitConnRetry:
 		if state.canReconnect(session) {
 			state.reconnect(session)
@@ -939,6 +998,10 @@ func (state *State) clickConnection(id gfx.ID) {
 	case hitConnLegacyTLS:
 		if state.canReconnect(session) {
 			state.retryWithLegacyTLS(session)
+		}
+	case hitConnStandardSecurity:
+		if state.canReconnect(session) {
+			state.retryWithStandardSecurity(session)
 		}
 	case hitConnForget:
 		state.forgetServerIdentity(session)

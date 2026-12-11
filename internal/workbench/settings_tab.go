@@ -32,10 +32,10 @@ func (state *State) settingsTabCount() int {
 	return 0
 }
 
-// fileTabCount is how many tabs the bar shows after the workspace tabs: the
-// file managers hosted in the window, then the settings page.
+// fileTabCount is how many tabs the bar shows after the workspace tabs:
+// databases, file managers and the settings page.
 func (state *State) fileTabCount() int {
-	return len(state.sftpTabs) + state.settingsTabCount()
+	return state.databaseTabCount() + len(state.sftpTabs) + state.settingsTabCount()
 }
 
 // settingsTabActive says the settings page is the one in front.
@@ -68,19 +68,25 @@ func (state *State) closeSettingsTab() {
 		return
 	}
 	wasActive := state.activeSection == sectionSettings
+	previous := windowTab{}
+	if wasActive {
+		previous, _ = state.windowTabAt(state.settingsTabIndex() - 1)
+	}
 	state.settingsTab = false
 	state.schemeBrowserOpen = false
 	if wasActive {
-		switch {
-		case len(state.sftpTabs) > 0:
-			state.activeSFTPTab = state.sftpTabs[len(state.sftpTabs)-1].session.ID
-			state.setActiveSection(sectionSFTP)
-		case state.deck.ActiveWorkspace() != 0:
+		if previous.kind != windowTabNone && state.activateWindowTab(previous) {
+			state.save()
+			return
+		}
+		if state.deck.ActiveWorkspace() != 0 {
 			state.setActiveSection(sectionTerminal)
-		default:
+		} else {
 			state.setActiveSection(sectionHosts)
 		}
 	}
+	// Settings opened from an empty terminal-only window leave a terminal.
+	state.openTerminalOnlyHome()
 	state.save()
 	if invalidate := state.options.Invalidate; invalidate != nil {
 		invalidate()
@@ -96,22 +102,11 @@ func settingsTabHit(id gfx.ID) bool {
 // the look of the file-manager tabs beside it: the same fill, edge, number and
 // close button. With probe set only the place is declared, for the bar's
 // geometry.
-func (state *State) declareSettingsTab(c ui.C, probe bool, geometry barGeometry, first, scroll float32) barTab {
-	chrome := &state.chrome
+func (state *State) declareSettingsTab(c ui.C, probe bool, geometry barGeometry, index int, first, scroll float32) barTab {
 	if probe {
-		minimum := barTabMin
-		if geometry.locked {
-			minimum += 18
-		}
-		if geometry.numbers {
-			minimum += tabNumberMinExtra
-		}
-		tab := ui.Slot(c).Width(barTabMax).MinWidth(minimum).Height(barTabHeight).Shrink(1).MarginSides(0, barGap, 0, 0)
-		chrome.probeTabs = append(chrome.probeTabs, tab)
-		return barTab{}
+		return state.declareWindowTabProbe(c, geometry, index)
 	}
 	m, pal := state.messages, state.pal
-	index := state.settingsTabIndex()
 	entry := barTab{settings: true, id: hitSettingsTab, closeID: hitSettingsTabClose}
 	if state.tabNumbers {
 		entry.number = tabNumber(index + 1)
@@ -130,7 +125,7 @@ func (state *State) declareSettingsTab(c ui.C, probe bool, geometry barGeometry,
 	label := m.NavSettings
 	entry.label = label
 	entry.glided, entry.glideScroll = true, gfx.Point{X: scroll}
-	entry.box = ui.Row(c).Size(geometry.tabWidth, barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
+	entry.box = ui.Row(c).Size(geometry.widthAt(index), barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
 		Glide(tabGlideMotion, gfx.Point{X: scroll}).HitOutset(barTabReach, 0, barTabReach, 0).PadSides(0, 3, 0, 4).Items(ui.Center).Radius(radius.item).Border(1, edge).Background(fill).
 		HitWith(hitSettingsTab, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active, Hint: label}).Children(func() {
 		entry.badge = ui.Slot(c).Size(20, 20).MarginSides(0, 7, 0, 0)

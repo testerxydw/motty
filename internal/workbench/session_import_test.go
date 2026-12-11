@@ -138,7 +138,7 @@ func TestImportingMobaXtermSessionsAddsGroupedHostsOnceAndSaysWhatItLeftOut(t *t
 		t.Fatalf("summary = %q", result.summary)
 	}
 	warnings := strings.Join(result.warnings[:result.visible], "\n")
-	if !strings.Contains(warnings, "not imported") || !strings.Contains(warnings, "No readable SSH passwords") {
+	if !strings.Contains(warnings, "not imported") || !strings.Contains(warnings, "No readable login passwords") {
 		t.Fatalf("warnings = %q", warnings)
 	}
 	if !strings.Contains(warnings, "Production (prod.example.com) was not imported") {
@@ -820,6 +820,9 @@ func TestImportingSecureCRTSessionsAsksForItsSessionsFolder(t *testing.T) {
 	if !strings.Contains(request.Title, "SecureCRT") || !strings.Contains(request.Title, "Sessions") {
 		t.Fatalf("OpenDirectory request = %+v", request)
 	}
+	if !request.ShowHiddenFiles {
+		t.Fatalf("the sessions folder picker hides dotfolders: %+v", request)
+	}
 	if state.modal != modalHostImportResult || len(state.hosts) != 1 {
 		t.Fatalf("modal %d, hosts %d", state.modal, len(state.hosts))
 	}
@@ -833,8 +836,97 @@ func TestImportingSecureCRTSessionsAsksForItsSessionsFolder(t *testing.T) {
 		t.Fatalf("summary = %q", result.summary)
 	}
 	warnings := strings.Join(result.warnings[:result.visible], "\n")
-	if !strings.Contains(warnings, "No readable SSH passwords") {
+	if !strings.Contains(warnings, "No readable login passwords") {
 		t.Fatalf("warnings = %q", warnings)
+	}
+}
+
+// The Xshell Sessions folder entry reads the whole tree under the chosen
+// folder: each nested folder becomes a group and every .xsh becomes a host,
+// while the plain Xshell entry still imports individual .xsh/.xts files.
+func TestImportingXshellSessionsFolderRecursesAndKeepsGroups(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Sessions")
+	for name, body := range map[string]string{
+		"root.xsh":        "[CONNECTION]\r\nHost=root.example.test\r\nProtocol=SSH\r\n",
+		"目录A/a.xsh":       "[CONNECTION]\r\nHost=a.example.test\r\nProtocol=SSH\r\n",
+		"目录A/子目录B/b1.xsh": "[CONNECTION]\r\nHost=b1.example.test\r\nProtocol=SSH\r\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "state.json")
+	var request app.OpenDirectoryOptions
+	options.OpenDirectory = func(asked app.OpenDirectoryOptions) (string, error) {
+		request = asked
+		return root, nil
+	}
+	state := newTestState(t, options)
+
+	state.Click(hitImportSessions)
+	label := fmt.Sprintf(state.messages.Tools.ImportFolderEntryFmt, "Xshell")
+	if _, texts := paintedTexts(state); !contains(texts, label) {
+		t.Fatalf("the chooser has no %q entry: %q", label, texts)
+	}
+	state.Click(hitImportXshellFolder)
+	if !strings.Contains(request.Title, "Xshell") || !strings.Contains(request.Title, "Sessions") {
+		t.Fatalf("OpenDirectory request = %+v", request)
+	}
+	if !request.ShowHiddenFiles {
+		t.Fatalf("the sessions folder picker hides dotfolders: %+v", request)
+	}
+	if state.modal != modalHostImportResult || len(state.hosts) != 3 {
+		t.Fatalf("modal %d, hosts %d: %+v", state.modal, len(state.hosts), state.hosts)
+	}
+	byName := map[string]Host{}
+	for _, host := range state.hosts {
+		byName[host.Label] = host
+	}
+	if byName["root"].Group != "" || byName["a"].Group != "目录A" || byName["b1"].Group != "目录A/子目录B" {
+		t.Fatalf("imported groups = %+v", byName)
+	}
+	if !strings.Contains(state.hostImportResult.summary, "Xshell") {
+		t.Fatalf("summary = %q", state.hostImportResult.summary)
+	}
+}
+
+// A SecureCRT session that signs in with a credential entry has no login name
+// of its own in the session file; the import takes the entry's, so the host
+// does not fall back to the account this computer signs in with.
+func TestImportingSecureCRTSessionsTakesTheCredentialManagersLoginName(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "Config")
+	sessions := filepath.Join(config, "Sessions")
+	for _, path := range []string{sessions, filepath.Join(config, "Credentials")} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := "S:\"Protocol Name\"=SSH2\r\nS:\"Hostname\"=prod.example.test\r\n" +
+		"S:\"Username\"=\r\nS:\"Credential Title\"=ops\r\n"
+	credential := "S:\"Username\"=deploy\r\nS:\"Password V2\"=03:7f59810d05b03f8e49b96e091dad49cb\r\n"
+	if err := os.WriteFile(filepath.Join(sessions, "prod.ini"), []byte(session), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "Credentials", "ops.ini"), []byte(credential), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "state.json")
+	options.OpenDirectory = func(app.OpenDirectoryOptions) (string, error) { return sessions, nil }
+	state := newTestState(t, options)
+
+	state.Click(hitImportSessions)
+	state.Click(hitImportSecureCRT)
+	if state.modal != modalHostImportResult || len(state.hosts) != 1 {
+		t.Fatalf("modal %d, hosts %d", state.modal, len(state.hosts))
+	}
+	if host := state.hosts[0]; host.Address != "prod.example.test" || host.User != "deploy" {
+		t.Fatalf("host = %+v", host)
 	}
 }
 
@@ -885,7 +977,7 @@ func TestImportingFinalShellSessionsAsksForItsDataFolder(t *testing.T) {
 		t.Fatalf("summary = %q", result.summary)
 	}
 	warnings := strings.Join(result.warnings[:result.visible], "\n")
-	if !strings.Contains(warnings, "No readable SSH passwords") {
+	if !strings.Contains(warnings, "No readable login passwords") {
 		t.Fatalf("warnings = %q", warnings)
 	}
 }

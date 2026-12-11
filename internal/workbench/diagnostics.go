@@ -134,6 +134,7 @@ func (state *State) diagnosticReport() string {
 	report.Fact("appearance", orDefault(state.appearanceMode.saved(), "system"))
 	report.Fact("state file", state.stateFileOutcome)
 	report.Fact("ssh agent", os.Getenv("SSH_AUTH_SOCK") != "")
+	report.Fact("command catalog", state.catalogProvenance())
 
 	saved := state.snapshot()
 	report.Section("Settings")
@@ -144,6 +145,9 @@ func (state *State) diagnosticReport() string {
 	report.Fact("clipboard", saved.TerminalClipboard)
 	report.Fact("connection", fmt.Sprintf("timeout=%ds keepalive=%ds reconnect=%s restore=%s share=%s",
 		saved.ConnectionTimeoutSeconds, saved.ConnectionKeepAliveSeconds, saved.ConnectionReconnect, saved.RestoreConnect, saved.ShareConnections))
+	// The detailed SSH setting is device-local, so it is not in the synced
+	// settings above; name it here because it changes what the report contains.
+	report.Fact("ssh debug log", saved.ConnectionDebugLog)
 	report.Fact("files", fmt.Sprintf("parallel=%d keep-times=%q follow=%q", saved.SFTPParallel, saved.SFTPKeepTimes, saved.SFTPFollow))
 	report.Fact("automatic update check", saved.UpdateCheck != "off")
 	if saved.OutboundProxy != nil {
@@ -159,6 +163,8 @@ func (state *State) diagnosticReport() string {
 		line := fmt.Sprintf("%s protocol=%s port=%d system=%s", aliases[host.ID], protocolOf(host), host.Port, host.System)
 		if host.mosh() {
 			line += " terminal=mosh"
+		} else if host.et() {
+			line += fmt.Sprintf(" terminal=et et-port=%d", host.ETPort)
 		}
 		if host.Algo != nil {
 			line += " custom-algorithms"
@@ -185,6 +191,9 @@ func (state *State) diagnosticReport() string {
 		}
 		status := session.conn.Status()
 		report.Fact("  phase", phaseName(status.Phase))
+		for _, line := range session.transferTrace() {
+			report.Fact("  zmodem", line)
+		}
 		if status.Method != "" {
 			report.Fact("  method", status.Method)
 		}

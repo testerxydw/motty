@@ -192,13 +192,12 @@ func TestSFTPWindowMoreMenuHiddenAndClearArePerSide(t *testing.T) {
 		t.Fatalf("missing side %t action %q", local, label)
 	}
 	before := remote.readCount(w.view.path)
-	clickSide(true, state.messages.Tools.FilesMore)
 	clickSide(true, state.messages.Tools.FilesShowHidden)
 	if !w.view.lfolder.showHidden || len(w.view.lfolder.rows) != 4 || !w.view.showHidden {
 		t.Fatal("local hidden action changed wrong side")
 	}
 	dualClickID(t, view, dualRow(t, w, true, ".secret"))
-	clickSide(true, state.messages.Tools.FilesHideHidden)
+	clickSide(true, state.messages.Tools.FilesShowHidden)
 	if w.canTransfer(true) {
 		t.Fatal("hidden local selection remained transferable")
 	}
@@ -206,7 +205,7 @@ func TestSFTPWindowMoreMenuHiddenAndClearArePerSide(t *testing.T) {
 		t.Fatal("Eye did not hide local entries")
 	}
 	dualClickID(t, view, dualRow(t, w, false, ".env"))
-	clickSide(false, state.messages.Tools.FilesHideHidden)
+	clickSide(false, state.messages.Tools.FilesShowHidden)
 	if w.canTransfer(false) {
 		t.Fatal("hidden remote selection remained transferable")
 	}
@@ -358,7 +357,7 @@ func TestSFTPWindowFilterLayoutVariants(t *testing.T) {
 					dualText(t, view, fmt.Sprintf(state.messages.Tools.FilesFilterCountFmt, 1, 3))
 					dualText(t, view, fmt.Sprintf(state.messages.Tools.FilesFilterCountFmt, 1, 2))
 					dualClickID(t, view, sftpWindowMore[1])
-					dualHitLabel(t, view, w.headerMenuRowLabel(1, sftpWindowHeaderHidden[1]))
+					dualHitLabel(t, view, w.headerMenuRowLabel(1, sftpWindowFilterToggle[1]))
 					if err := view.Rest(); err != nil {
 						t.Fatal(err)
 					}
@@ -412,11 +411,11 @@ func TestSFTPWindowFilterShortcutUsesFocusedSideToolbar(t *testing.T) {
 	}
 }
 
-func TestSFTPPanelDefaultOrderingPreservesExistingListing(t *testing.T) {
+func TestSFTPPanelDefaultOrderingIgnoresCase(t *testing.T) {
 	state, session, _, _ := openTestSFTP(t)
 	state.showSFTPListing(session.files, session.files.path, []sftpclient.Entry{{Name: "A.txt"}, {Name: "B.txt"}, {Name: "a.txt"}, {Name: "b.txt"}})
-	if got := fmt.Sprint(rowNames(session.files.rows)); got != "[A.txt B.txt a.txt b.txt]" {
-		t.Fatalf("new sort affordance changed default listing order: %s", got)
+	if got := fmt.Sprint(rowNames(session.files.rows)); got != "[A.txt a.txt B.txt b.txt]" {
+		t.Fatalf("default listing is not case-insensitive by name: %s", got)
 	}
 }
 

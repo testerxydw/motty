@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
@@ -118,34 +119,108 @@ func previewLimitMessage(messages i18n.Messages, mb int) string {
 	return fmt.Sprintf(messages.FileWindow.TooLargeFmt, strconv.Itoa(normalizeFilePreviewMB(mb))+" MB")
 }
 
-// filePreviewEdit is the stepper's field editor: the number is typed here while
-// it has the keyboard, and the stored setting follows when the edit commits.
-type filePreviewEdit struct {
+// numberStepperEdit is the editable number between a stepper's − and + buttons:
+// the number is typed here while the field has the keyboard, and the stored
+// setting follows when the edit commits. digits bounds what the field accepts.
+type numberStepperEdit struct {
 	input   text.Editor
 	field   ui.Field
 	editing bool
 	bound   bool
+	digits  int
 }
 
-// previewDigit accepts the characters the field may hold.
-func previewDigit(r rune) bool { return r >= '0' && r <= '9' }
+// numberDigit accepts the characters a stepper's field may hold.
+func numberDigit(r rune) bool { return r >= '0' && r <= '9' }
 
-// newFilePreviewInput is the field's editor, holding value with the digits and
+// newNumberInput is the field's editor, holding value with the digits and
 // length the field accepts.
-func newFilePreviewInput(value string) text.Editor {
+func newNumberInput(value string, digits int) text.Editor {
 	var editor text.Editor
-	editor.Restrict(previewDigit, 7)
+	editor.Restrict(numberDigit, digits)
 	editor.Insert(value)
 	return editor
 }
 
+// begin opens the field for typing, seeded with value and selected whole, so
+// the first digit replaces it.
+func (edit *numberStepperEdit) begin(value, digits int) {
+	if edit.editing {
+		return
+	}
+	edit.digits = digits
+	edit.input = newNumberInput(strconv.Itoa(value), digits)
+	edit.input.SetSelection(text.Range{Start: 0, End: edit.input.RuneCount()})
+	edit.editing = true
+}
+
+// commit stores what was typed, if it is a number, and closes the edit. An
+// empty or malformed value is not a number, so the setting stays as it was.
+func (edit *numberStepperEdit) commit() (int, bool) {
+	if !edit.editing {
+		return 0, false
+	}
+	edit.editing = false
+	value := strings.TrimSpace(edit.input.String())
+	edit.input = newNumberInput("", edit.digits)
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, false
+	}
+	return number, true
+}
+
+// bind gives the field the editor the application reads. The editor keeps its
+// address for the state's life, so a new number replaces its contents, not it.
+func (edit *numberStepperEdit) bind(digits int) {
+	if edit.bound {
+		return
+	}
+	edit.bound = true
+	edit.digits = digits
+	edit.input.Restrict(numberDigit, digits)
+	edit.field.Bind(&edit.input)
+	edit.field.Alignment = gfx.AlignCenter
+}
+
+// declare paints the number between a stepper's − and + buttons, showing the
+// stored value unless an edit is open.
+func (edit *numberStepperEdit) declare(c ui.C, id gfx.ID, label string, width float32, value, digits int) ui.Box {
+	edit.bind(digits)
+	focused := false
+	if canvas := c.Canvas(); canvas != nil {
+		focused = canvas.Focused() == id
+	}
+	if focused {
+		if !edit.editing {
+			edit.begin(value, digits)
+		}
+	} else if !edit.editing {
+		stored := strconv.Itoa(value)
+		if edit.input.String() != stored {
+			edit.input.SetSelection(text.Range{Start: 0, End: edit.input.RuneCount()})
+			edit.input.Insert(stored)
+		}
+	}
+	return ui.TextField(c, &edit.field, label, "", ui.WithID(id)).Size(width, 32)
+}
+
+// The scrollback setting is a count of lines a terminal keeps above its screen.
+// The stepper moves it in thousands between the bounds the memory budget was
+// sized for; the field accepts any count inside the same bounds.
+const (
+	minTerminalScrollback  = 1000
+	maxTerminalScrollback  = 100000
+	terminalScrollbackStep = 1000
+)
+
+// normalizeTerminalScrollback makes a saved count a usable one: a count inside
+// the range is kept, anything else (a damaged file) is the default.
 func normalizeTerminalScrollback(value int) int {
-	switch value {
-	case 1000, 5000, 10000:
-		return value
-	default:
+	if value < minTerminalScrollback || value > maxTerminalScrollback {
 		return scrollbackLines
 	}
+	return value
 }
 
 func normalizeConnectionTimeoutSeconds(value int) int {
@@ -411,6 +486,9 @@ func networkProxyModeFromString(value string) networkProxyMode {
 }
 
 func (state *State) openSettings() {
+	if state.elevated {
+		return // its changes would be kept nowhere: the user's window is where they are made
+	}
 	if localShellSettingVisible() && state.settingsCategory == settingsTerminal && !state.localShellMenu.loaded {
 		state.refreshLocalShells()
 	}
@@ -418,7 +496,7 @@ func (state *State) openSettings() {
 		state.refreshEditors()
 	}
 	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
-		state.releaseIdleSFTP(session)
+		state.suspendIdleSFTP(session)
 	}
 	// Returning to an already-open settings tab preserves where the user left
 	// the page (scroll offsets, drawer, and visit state). Only opening settings
@@ -464,12 +542,18 @@ func (state *State) scrollSettings(event gfx.ScrollEvent) gfx.EventResult {
 	view := &state.settings
 	nav := view.navRect
 	if nav.Width > 0 && event.X >= nav.X && event.X < nav.X+nav.Width && event.Y >= nav.Y && event.Y < nav.Y+nav.Height {
+		if event.Pages != 0 {
+			step = event.StepYIn(1, nav.Height)
+		}
 		before := view.navScroll
 		view.navScroll = min(max(before+step, 0), max(view.navContent-nav.Height, 0))
 		if view.navScroll != before {
 			view.navMotion = motion
 		}
 		return gfx.EventResult{Handled: true, Repaint: view.navScroll != before}
+	}
+	if event.Pages != 0 {
+		step = event.StepYIn(1, view.pageView)
 	}
 	before := state.settingsScroll
 	state.settingsScroll = min(max(before+step, 0), max(state.settingsContent-view.pageView, 0))
@@ -595,6 +679,7 @@ func (state *State) applyLanguage() {
 	state.refreshForwards()
 	state.refreshProxies()
 	state.refreshSnippets()
+	state.refreshGlobalShortcutError()
 	for index := range state.sessions {
 		state.sessions[index].reconnectText = ""
 		state.describe(&state.sessions[index])
@@ -632,14 +717,52 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		return true
 	case hitSettingsTabNumbers:
 		changed = state.setTabNumbers(!state.tabNumbers)
+	case hitSettingsNumberDuplicateTabs:
+		state.numberDuplicateTabs = !state.numberDuplicateTabs
+		changed = true
+	case hitSettingsSFTPRenameOnClick:
+		state.sftpRenameOnClick = !state.sftpRenameOnClick
+		changed = true
 	case hitSettingsOutputAlerts:
 		state.backgroundOutputAlerts = !state.backgroundOutputAlerts
 		state.clearOutputAlerts()
 		changed = true
+	case hitSettingsJMSHandlerToggle:
+		changed = state.toggleJMSHandler()
 	case hitSettingsVerticalTabsAutoHide:
 		changed = state.setVerticalTabsAutoHide(!state.verticalTabs.autoHide)
 	case hitSettingsVerticalTabsGrouping:
 		changed = state.setVerticalTabsGrouping(!state.verticalTabs.grouping)
+	case hitSettingsHorizontalTabWidthDown:
+		changed = state.setHorizontalTabWidth(int(state.horizontalTabMaxWidth()) - horizontalTabWidthStep)
+	case hitSettingsHorizontalTabWidthReset:
+		changed = state.setHorizontalTabWidth(horizontalTabWidthDefault)
+	case hitSettingsHorizontalTabWidthUp:
+		changed = state.setHorizontalTabWidth(int(state.horizontalTabMaxWidth()) + horizontalTabWidthStep)
+	case hitSettingsAppearanceFollowTerminal:
+		state.appearanceFollowTerminal = !state.appearanceFollowTerminal
+		state.rebuildTerminalLook()
+		state.invalidateRemoteToolsWindows()
+		changed = true
+	case hitSettingsAnimationsOff:
+		state.setAnimationsOff(!state.animationsOff)
+		changed = true
+	case hitTerminalBlur:
+		if !state.options.WindowBlur || state.options.WindowBlurRadius {
+			return false
+		}
+		if state.terminalBlur.Value > 0 {
+			state.terminalBlur.Value = 0
+		} else {
+			state.terminalBlur.Value = defaultTerminalBlur
+		}
+		changed = true
+	case hitD3D11LowMemoryUploads:
+		if !state.options.D3D11Renderer {
+			return false
+		}
+		state.d3d11LowMemoryUploads = !state.d3d11LowMemoryUploads
+		changed = true
 	case hitSettingsTextSizeDown:
 		changed = state.setInterfaceTextSize(state.interfaceTextSize - interfaceTextSizeStep)
 	case hitSettingsTextSizeUp:
@@ -652,12 +775,31 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = state.setTerminalFontSize(state.terminalFontSize + 1)
 	case hitSettingsFontSizeReset:
 		changed = state.setTerminalFontSize(terminalFontSizeDefault)
+	case hitSettingsPasteLineDelayValue:
+		state.beginPasteLineDelayEdit()
+	case hitSettingsScrollbackMinus:
+		changed = state.stepTerminalScrollback(-terminalScrollbackStep)
+	case hitSettingsScrollbackPlus:
+		changed = state.stepTerminalScrollback(terminalScrollbackStep)
+	case hitSettingsScrollbackValue:
+		state.beginScrollbackEdit()
+	case hitSettingsWorkspacePanesMinus:
+		changed = state.stepWorkspacePanes(-1)
+	case hitSettingsWorkspacePanesPlus:
+		changed = state.stepWorkspacePanes(1)
+	case hitSettingsWorkspacePanesValue:
+		state.beginWorkspacePanesEdit()
+	case hitSettingsSSHDefaultPort:
+		state.beginSSHPortEdit()
 	case hitSettingsShareToggle:
 		if state.shareConnections == shareConnectionsOff {
 			changed = state.setShareConnections(shareConnectionsOn)
 		} else {
 			changed = state.setShareConnections(shareConnectionsOff)
 		}
+	case hitSettingsSSHDebugToggle:
+		state.setSSHDebugLog(!state.sshDebugLogEnabled())
+		changed = true
 	case hitSettingsStartupHosts:
 		state.clickStartupHosts(id)
 	case hitSettingsSSHSyncToggle, hitSettingsSSHSyncFile, hitSettingsSSHSyncReset, hitSettingsSSHSyncNow:
@@ -681,7 +823,7 @@ func (state *State) clickSettings(id gfx.ID) bool {
 }
 
 func (state *State) setTerminalScrollback(value int) bool {
-	value = normalizeTerminalScrollback(value)
+	value = min(max(value, minTerminalScrollback), maxTerminalScrollback)
 	if state.terminalScrollback == value {
 		return false
 	}
@@ -706,11 +848,12 @@ func (state *State) applyTerminalScrollback() {
 // value itself, so these are the values it offers.
 var (
 	settingsLanguageChoices        = [...]i18n.Language{i18n.English, i18n.Chinese, i18n.TraditionalChinese}
-	settingsAppearanceChoices      = [...]appearanceMode{appearanceFollowSystem, appearancePinnedDark, appearancePinnedLight}
+	settingsAppearanceChoices      = [...]appearanceMode{appearanceFollowSystem, appearancePinnedDark, appearancePinnedLight, appearanceCustom}
 	settingsCornerChoices          = [...]cornerStyle{cornersRounded, cornersSquare}
 	settingsToolbarPositionChoices = [...]terminalToolbarPosition{terminalToolbarLeft, terminalToolbarRight}
 	settingsTabOrientationChoices  = [...]tabOrientation{tabsHorizontal, tabsVertical}
-	settingsTabDoubleClickChoices  = [...]tabDoubleClickAction{tabDoubleClickRename, tabDoubleClickDuplicate, tabDoubleClickNone}
+	settingsInterfaceChoices       = [...]bool{false, true}
+	settingsTabDoubleClickChoices  = [...]tabDoubleClickAction{tabDoubleClickRename, tabDoubleClickDuplicate, tabDoubleClickClose, tabDoubleClickNone}
 	settingsCloseChoices           = [...]closeAction{closeToTray, closeQuits}
 	settingsKeepWindowsChoices     = [...]keepWindowsPolicy{keepWindowsAlways, keepWindowsNever, keepWindowsAsk}
 	settingsRelaunchChoices        = [...]relaunchAction{relaunchRaise, relaunchNewWindow}
@@ -741,6 +884,8 @@ func (state *State) settingsAppearanceLabel(mode appearanceMode) string {
 		return state.messages.SettingsAppearanceDark
 	case appearancePinnedLight:
 		return state.messages.SettingsAppearanceLight
+	case appearanceCustom:
+		return state.messages.Themes.Custom
 	}
 	return state.messages.SettingsAppearanceSystem
 }
@@ -759,6 +904,13 @@ func (state *State) settingsToolbarPositionLabel(position terminalToolbarPositio
 	return state.messages.SettingsToolbarPositionRight
 }
 
+func (state *State) settingsInterfaceLabel(terminalOnly bool) string {
+	if terminalOnly {
+		return state.messages.SettingsInterfaceTerminalOnly
+	}
+	return state.messages.SettingsInterfaceFull
+}
+
 func (state *State) settingsTabOrientationLabel(orientation tabOrientation) string {
 	if orientation == tabsVertical {
 		return state.messages.SettingsTabsVertical
@@ -766,10 +918,16 @@ func (state *State) settingsTabOrientationLabel(orientation tabOrientation) stri
 	return state.messages.SettingsTabsHorizontal
 }
 
+func (state *State) horizontalTabWidthLabel() string {
+	return strconv.Itoa(int(state.horizontalTabMaxWidth())) + " px"
+}
+
 func (state *State) settingsTabDoubleClickLabel(action tabDoubleClickAction) string {
 	switch action {
 	case tabDoubleClickRename:
 		return state.messages.MenuRenameTab
+	case tabDoubleClickClose:
+		return state.messages.LabelCloseTab
 	case tabDoubleClickNone:
 		return state.messages.SettingsTabDoubleClickNone
 	}
@@ -805,12 +963,13 @@ func (state *State) settingsRelaunchLabel(action relaunchAction) string {
 // binds.
 var (
 	settingsOptionChoices          = [...]terminalOptionMode{terminalOptionText, terminalOptionMeta}
-	settingsLineHeightChoices      = [...]lineHeight{lineHeightCompact, lineHeightNormal, lineHeightRoomy}
+	settingsScrollbarSizeChoices   = [...]scrollbarSize{scrollbarThin, scrollbarMedium, scrollbarWide}
 	settingsPaddingChoices         = [...]terminalPad{padCompact, padNormal, padRoomy}
+	settingsTerminalBottomRows     = [...]int{0, 1, 2, 3, 5, 8}
 	settingsGutterChoices          = [...]terminalGutter{gutterOff, gutterNumbers, gutterTime, gutterBoth}
+	settingsOutputLogTimeChoices   = [...]outputLogTimeFormat{outputLogTimeOff, outputLogTimeSeconds, outputLogTimeMilliseconds}
 	settingsIntenseChoices         = [...]terminalIntense{intenseBoth, intenseBright, intenseBold, intensePlain}
 	settingsCursorThicknessChoices = [...]cursorThickness{cursorThin, cursorNormal, cursorThick}
-	settingsScrollbackChoices      = [...]int{1000, 5000, 10000}
 	settingsClipboardChoices       = [...]terminalClipboardPolicy{terminalClipboardBlock, terminalClipboardAsk, terminalClipboardAllow}
 	settingsCursorStyleChoices     = [...]terminalCursorStyle{cursorBlock, cursorBar, cursorUnderline}
 	settingsTabTitleChoices        = [...]tabTitleMode{tabTitleConnection, tabTitleTerminal, tabTitleDirectory}
@@ -828,15 +987,15 @@ func (state *State) settingsOptionLabel(mode terminalOptionMode) string {
 	return state.messages.SettingsTerminalOptionText
 }
 
-func (state *State) settingsLineHeightLabel(mode lineHeight) string {
-	m := state.messages.Tools
-	switch mode {
-	case lineHeightCompact:
-		return m.LineHeightCompact
-	case lineHeightRoomy:
-		return m.LineHeightRoomy
+func (state *State) settingsScrollbarSizeLabel(size scrollbarSize) string {
+	switch size {
+	case scrollbarThin:
+		return state.messages.SettingsTerminalScrollbarThin
+	case scrollbarMedium:
+		return state.messages.SettingsTerminalScrollbarMedium
+	default:
+		return state.messages.SettingsTerminalScrollbarWide
 	}
-	return m.LineHeightNormal
 }
 
 func (state *State) settingsPaddingLabel(pad terminalPad) string {
@@ -863,6 +1022,16 @@ func (state *State) settingsGutterLabel(gutter terminalGutter) string {
 	return m.GutterOff
 }
 
+func (state *State) settingsOutputLogTimeLabel(format outputLogTimeFormat) string {
+	switch format {
+	case outputLogTimeSeconds:
+		return state.messages.Tools.OutputLogSeconds
+	case outputLogTimeMilliseconds:
+		return state.messages.Tools.OutputLogMilliseconds
+	}
+	return state.messages.Tools.GutterOff
+}
+
 func (state *State) settingsIntenseLabel(style terminalIntense) string {
 	m := state.messages.Tools
 	switch style {
@@ -885,16 +1054,6 @@ func (state *State) settingsCursorThicknessLabel(mode cursorThickness) string {
 		return m.CursorThick
 	}
 	return m.CursorNormal
-}
-
-func (state *State) settingsScrollbackLabel(lines int) string {
-	switch lines {
-	case 1000:
-		return "1,000"
-	case 10000:
-		return "10,000"
-	}
-	return "5,000"
 }
 
 func (state *State) settingsClipboardLabel(policy terminalClipboardPolicy) string {
@@ -971,22 +1130,27 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	if state.modal != modalNone || state.activeSection != sectionSettings {
 		return gfx.EventResult{}, false
 	}
-	// The preview stepper's field commits on Enter and on leaving the field;
-	// Escape puts the stored number back without changing it.
-	if state.settingsCategory == settingsFiles && state.filePreviewEdit.editing {
-		if event.Target != hitSettingsPreviewValue {
-			state.commitFilePreviewEdit()
-		} else {
-			switch event.Key {
-			case gfx.KeyEnter:
-				state.commitFilePreviewEdit()
-				return gfx.EventResult{Handled: true, Repaint: true}, true
-			case gfx.KeyEscape:
-				state.filePreviewEdit.editing = false
-				return gfx.EventResult{Handled: true, Repaint: true}, true
-			case gfx.KeyTab:
-				state.commitFilePreviewEdit()
-			}
+	if state.settingsCategory == settingsFiles {
+		if result, handled := state.stepperKey(event, &state.filePreviewEdit, hitSettingsPreviewValue, state.commitFilePreviewEdit); handled {
+			return result, true
+		}
+	}
+	if state.settingsCategory == settingsTerminal {
+		if result, handled := state.stepperKey(event, &state.pasteLineDelayEdit, hitSettingsPasteLineDelayValue, state.commitPasteLineDelayEdit); handled {
+			return result, true
+		}
+		if result, handled := state.stepperKey(event, &state.scrollbackEdit, hitSettingsScrollbackValue, state.commitScrollbackEdit); handled {
+			return result, true
+		}
+	}
+	if state.settingsCategory == settingsGeneral {
+		if result, handled := state.stepperKey(event, &state.workspacePanesEdit, hitSettingsWorkspacePanesValue, state.commitWorkspacePanesEdit); handled {
+			return result, true
+		}
+	}
+	if state.settingsCategory == settingsConnection {
+		if result, handled := state.stepperKey(event, &state.sshPortEdit, hitSettingsSSHDefaultPort, state.commitSSHPortEdit); handled {
+			return result, true
 		}
 	}
 	if event.Target == hitSettingsLocalShell && localShellSettingVisible() && !state.localShellMenu.open && (event.Key == gfx.KeyDown || event.Key == gfx.KeyUp) {
@@ -998,4 +1162,157 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	return state.settingsScrollKey(event)
+}
+
+func validSSHPort(port int) bool { return port >= 1 && port <= 65535 }
+
+func (state *State) beginSSHPortEdit() {
+	state.sshPortEdit.begin(state.defaultSSHPort, 0)
+}
+
+func (state *State) commitSSHPortEdit() {
+	port, ok := state.sshPortEdit.commit()
+	if !ok || !validSSHPort(port) {
+		state.showActionWarning(state.messages.SettingsDefaultSSHPort, state.messages.ErrPortInvalid)
+		return
+	}
+	if port != state.defaultSSHPort {
+		state.defaultSSHPort = port
+		state.save()
+	}
+}
+
+// sshDefaultUsernameInput saves committed text on the window thread.
+func (state *State) sshDefaultUsernameInput(input *app.TextInput) *app.TextInput {
+	editor := input.Editor
+	tracked := *input
+	tracked.Editor = nil
+	tracked.State = app.TextStateOf(editor)
+	tracked.OnEvent = func(event app.TextEvent) (app.TextState, error) {
+		event.Apply(editor)
+		if !editor.CompositionActive() {
+			state.saveDefaultSSHUsername(editor.String())
+		}
+		return app.TextStateOf(editor), nil
+	}
+	return &tracked
+}
+
+func (state *State) saveDefaultSSHUsername(value string) {
+	if username := strings.TrimSpace(value); username != state.defaultSSHUsername {
+		state.defaultSSHUsername = username
+		state.save()
+	}
+}
+
+type containerShellMode uint8
+
+const (
+	containerShellAuto containerShellMode = iota
+	containerShellSh
+	containerShellBash
+	containerShellAsh
+	containerShellZsh
+	containerShellCustom
+)
+
+var settingsContainerShellChoices = [...]containerShellMode{
+	containerShellAuto,
+	containerShellSh,
+	containerShellBash,
+	containerShellAsh,
+	containerShellZsh,
+	containerShellCustom,
+}
+
+func (mode containerShellMode) String() string {
+	switch mode {
+	case containerShellSh:
+		return "sh"
+	case containerShellBash:
+		return "bash"
+	case containerShellAsh:
+		return "ash"
+	case containerShellZsh:
+		return "zsh"
+	case containerShellCustom:
+		return "custom"
+	default:
+		return ""
+	}
+}
+
+func parseContainerShellMode(value string, legacyPreferBash bool) containerShellMode {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sh":
+		return containerShellSh
+	case "bash":
+		return containerShellBash
+	case "ash":
+		return containerShellAsh
+	case "zsh":
+		return containerShellZsh
+	case "custom":
+		return containerShellCustom
+	case "", "auto":
+		if legacyPreferBash {
+			return containerShellBash
+		}
+		return containerShellAuto
+	default:
+		return containerShellAuto
+	}
+}
+
+func (state *State) settingsContainerShellLabel(mode containerShellMode) string {
+	switch mode {
+	case containerShellSh:
+		return "sh"
+	case containerShellBash:
+		return "bash"
+	case containerShellAsh:
+		return "ash"
+	case containerShellZsh:
+		return "zsh"
+	case containerShellCustom:
+		return state.messages.Tools.ContainerShellCustom
+	default:
+		return state.messages.Tools.ContainerShellAuto
+	}
+}
+
+func (state *State) containerShellCommandInput(input *app.TextInput) *app.TextInput {
+	editor := input.Editor
+	tracked := *input
+	tracked.Editor = nil
+	tracked.State = app.TextStateOf(editor)
+	tracked.OnEvent = func(event app.TextEvent) (app.TextState, error) {
+		event.Apply(editor)
+		if !editor.CompositionActive() {
+			state.saveContainerShellCommand(editor.String())
+		}
+		return app.TextStateOf(editor), nil
+	}
+	return &tracked
+}
+
+func (state *State) saveContainerShellCommand(value string) {
+	if cmd := strings.TrimSpace(value); cmd != state.containerShellCommand {
+		state.containerShellCommand = cmd
+		state.save()
+	}
+}
+
+func (state *State) setAnimationsOff(off bool) {
+	if state.animationsOff == off {
+		return
+	}
+	state.animationsOff = off
+	if len(state.sftpWindows) > 0 {
+		state.invalidateSFTPWindows()
+	}
+	state.invalidateRemoteToolsWindows()
+	for _, document := range state.fileWindows.documents {
+		document.invalidateWindows()
+	}
 }

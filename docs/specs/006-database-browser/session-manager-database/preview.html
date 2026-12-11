@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>会话管理侧栏 · 数据库配置 UI 预览</title>
+<style>
+:root{
+  --bg:#f6f7f9; --paper:#ffffff; --panel:#f0f2f5; --surface:#ffffff; --surface-2:#f7f8fa;
+  --ink:#1f2329; --ink-2:#4b5565; --muted:#8a93a1; --faint:#aab2bd;
+  --line:#e3e6ea; --line-2:#d4d9e0; --accent:#1668dc; --accent-soft:#e8f1ff;
+  --success:#1a9b56; --success-soft:#e7f7ee; --warning:#c47d10; --warning-soft:#fff5df;
+  --danger:#d13b3b; --danger-soft:#fdeaea; --purple:#7b5cd6; --shadow:0 10px 30px rgba(22,28,38,.10);
+  --mono:"JetBrains Mono","SFMono-Regular",Consolas,monospace;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+html[data-theme="dark"]{
+  --bg:#0d1015; --paper:#141922; --panel:#10151d; --surface:#1a212b; --surface-2:#202936;
+  --ink:#e8edf4; --ink-2:#b5c0ce; --muted:#8c9aab; --faint:#667484;
+  --line:#2a3544; --line-2:#3a4859; --accent:#58a6ff; --accent-soft:#152940;
+  --success:#3fb950; --success-soft:#122d1c; --warning:#d29922; --warning-soft:#35290f;
+  --danger:#f85149; --danger-soft:#3c1818; --purple:#a78bfa; --shadow:0 18px 48px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.wrap{max-width:1500px;margin:0 auto;padding:28px 26px 60px}
+.head{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:20px}
+h1{font-size:26px;line-height:1.3;margin:4px 0 6px;font-weight:650;letter-spacing:-.01em}
+h1 span{color:var(--accent)}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--accent);text-transform:uppercase}
+.lede{margin:0;color:var(--ink-2);max-width:780px;font-size:13px}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{padding:7px 12px;font-size:12px;color:var(--muted);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.btn{border:1px solid var(--line-2);background:var(--surface);border-radius:7px;padding:7px 12px;font-size:12px;color:var(--ink-2)}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.9fr);gap:20px;align-items:start}
+@media(max-width:1080px){.grid{grid-template-columns:1fr}}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.card-title{display:flex;justify-content:space-between;align-items:center;padding:13px 16px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.card-title small{font-family:var(--mono);font-size:10px;color:var(--muted);font-weight:400}
+.note{padding:14px 16px;font-size:12.5px;color:var(--ink-2)}
+.note b{color:var(--ink)}
+.note ul{margin:8px 0 0;padding-left:18px}
+.note li{margin:4px 0}
+.callout{margin:0 16px 14px;padding:10px 12px;border:1px solid var(--warning);background:var(--warning-soft);border-radius:8px;color:var(--ink-2);font-size:12px}
+
+/* app mock */
+.app{height:620px;display:flex;flex-direction:column;background:var(--surface);min-width:0}
+.titlebar{height:34px;flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--surface-2);font-size:11px;color:var(--muted)}
+.titlebar .brand{font-family:var(--mono);font-weight:600;color:var(--ink)}
+.titlebar .spaces{margin-left:auto;display:flex;gap:12px}
+.app-body{display:grid;grid-template-columns:150px 260px minmax(0,1fr);flex:1;min-height:0}
+@media(max-width:900px){.app-body{grid-template-columns:100px 220px minmax(0,1fr)}}
+.nav{border-right:1px solid var(--line);background:var(--surface-2);padding:8px 6px;display:flex;flex-direction:column;gap:2px}
+.nav div{padding:6px 9px;border-radius:6px;color:var(--ink-2);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav div.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.nav .spacer{flex:1}
+.sidebar{border-right:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-height:0;position:relative}
+.sb-head{height:34px;flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:0 7px 0 11px;border-bottom:1px solid var(--line)}
+.sb-head strong{font-size:12px;flex:1}
+.icon-btn{width:24px;height:24px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px;border:1px solid transparent}
+.icon-btn:hover{background:var(--surface-2);border-color:var(--line);color:var(--ink)}
+.icon-btn.primary{color:var(--accent);font-weight:700;font-size:18px}
+.sb-search{margin:7px 8px;height:28px;border:1px solid var(--line-2);border-radius:6px;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--muted);font-size:11px;background:var(--surface-2)}
+.sb-filters{display:flex;gap:5px;padding:0 8px 7px;flex:0 0 auto}
+.sb-filters .seg{flex:1}
+.sb-filters .seg button{flex:1;padding:5px 4px;font-size:10px}
+.sb-filters select{height:27px;border:1px solid var(--line-2);border-radius:6px;background:var(--surface);color:var(--ink-2);font-size:10px;padding:0 3px}
+.tree{flex:1;overflow:auto;padding:2px 6px 12px;font-size:11.5px}
+.group{display:flex;align-items:center;gap:6px;padding:6px 5px;border-radius:5px;color:var(--ink);font-weight:600}
+.group:hover{background:var(--surface-2)}
+.group .count{margin-left:auto;color:var(--faint);font-weight:400;font-family:var(--mono);font-size:10px}
+.row{display:flex;align-items:center;gap:7px;height:27px;padding:0 6px 0 22px;border-radius:5px;color:var(--ink-2);cursor:pointer;white-space:nowrap;overflow:hidden}
+.row:hover{background:var(--surface-2)}
+.row.on{background:var(--accent-soft);color:var(--accent)}
+.row .glyph{width:18px;height:16px;flex:0 0 auto;border-radius:3px;border:1px solid var(--line-2);display:grid;place-items:center;font-family:var(--mono);font-size:8px;font-weight:700;color:var(--ink-2)}
+.row .glyph.my{color:#2d7fd4;border-color:#b9d6f4;background:#edf6ff}
+.row .glyph.re{color:#b33b3b;border-color:#f0c3c3;background:#fdeeee}
+html[data-theme="dark"] .row .glyph.my{color:#8ac4ff;border-color:#2c4e70;background:#142638}
+html[data-theme="dark"] .row .glyph.re{color:#ff9a9a;border-color:#6b3434;background:#35191b}
+.row .name{flex:1;overflow:hidden;text-overflow:ellipsis}
+.badge{font-family:var(--mono);font-size:8.5px;padding:1px 4px;border-radius:3px;border:1px solid var(--line-2);color:var(--muted);background:var(--surface-2)}
+.badge.prod{color:var(--warning);border-color:var(--warning);background:var(--warning-soft)}
+.badge.ro{color:var(--muted)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:0 0 auto}
+.dot.on{background:var(--success);box-shadow:0 0 0 3px var(--success-soft)}
+.dot.connecting{background:var(--accent)}
+.dot.failed{background:var(--danger)}
+.empty{padding:9px 8px 9px 30px;color:var(--muted);font-size:10.5px}
+.db-section{position:relative;border-top:1px dashed var(--line);margin-top:8px;padding-top:6px}
+.db-section .new-badge{position:absolute;right:7px;top:-8px;background:var(--accent);color:#fff;font-size:9px;padding:1px 6px;border-radius:99px}
+.hint{font-size:10px;color:var(--faint);padding:5px 8px 0 29px}
+
+/* red box overlay matching user screenshot */
+.redbox{position:absolute;border:2px solid #e5484d;border-radius:4px;pointer-events:none;z-index:2;left:4px;right:4px;top:170px;bottom:12px;box-shadow:0 0 0 3px rgba(229,72,77,.08)}
+.redbox::after{content:"新增：数据库配置分组（红框位置）";position:absolute;left:-2px;top:-22px;background:#e5484d;color:#fff;font-size:10px;padding:2px 7px;border-radius:4px;white-space:nowrap}
+
+.mainpane{background:var(--surface-2);display:flex;flex-direction:column;min-width:0}
+.term-tabs{height:32px;display:flex;align-items:center;gap:5px;padding:0 8px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}
+.term-tabs .tab{padding:4px 8px;border-radius:5px;background:var(--surface);border:1px solid var(--line);color:var(--ink-2)}
+.term-tabs .tab.db{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.term{font-family:var(--mono);font-size:10.5px;line-height:1.7;color:var(--ink-2);padding:12px;overflow:auto;flex:1;background:var(--surface)}
+.term .ok{color:var(--success)} .term .dim{color:var(--faint)} .term .hl{color:var(--accent)}
+.term .banner{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+
+/* picker popup */
+.overlay{position:absolute;inset:0;background:rgba(10,14,20,.35);display:none;align-items:flex-start;justify-content:center;z-index:20}
+.overlay.open{display:flex}
+.picker{width:min(460px,calc(100% - 24px));margin-top:48px;border:1px solid var(--line-2);border-radius:10px;background:var(--paper);box-shadow:0 24px 60px rgba(0,0,0,.3);overflow:hidden}
+.picker-head{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid var(--line)}
+.picker-head strong{font-size:13px}
+.picker-body{max-height:430px;overflow:auto;padding:8px}
+.picker h4{margin:8px 6px 5px;font-size:10.5px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;font-weight:600}
+.picker .choice{display:flex;align-items:center;gap:9px;width:100%;padding:7px 9px;border-radius:6px;text-align:left;font-size:12px;color:var(--ink-2)}
+.picker .choice:hover,.picker .choice.sel{background:var(--accent-soft);color:var(--accent)}
+.protocol-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.protocol-grid .choice{justify-content:center;border:1px solid var(--line);background:var(--surface)}
+.protocol-grid .choice:hover,.protocol-grid .choice.sel{border-color:var(--accent)}
+.picker-foot{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid var(--line);font-family:var(--mono);font-size:10px;color:var(--muted)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(14px);opacity:0;pointer-events:none;background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:7px;font-size:12px;transition:.2s;z-index:50}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+table.spec{border-collapse:collapse;width:100%;font-size:12px}
+table.spec th,table.spec td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}
+table.spec th{color:var(--muted);font-weight:600;width:150px}
+code{font-family:var(--mono);font-size:11px;background:var(--surface-2);border:1px solid var(--line);padding:1px 4px;border-radius:4px}
+.foot{margin-top:18px;color:var(--muted);font-size:11px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <div class="kicker">motty · design preview · 2026-12-07</div>
+      <h1>会话管理侧栏 <span>显示数据库配置</span></h1>
+      <p class="lede">原型覆盖两处改动：红框位置新增「数据库」虚拟分组（MY/RE 徽标、状态灯、双击打开对齐主机），以及「+」新建连接弹框中可选已保存数据库配置。可切换亮/暗主题、过滤范围、模拟双击与「+」交互。</p>
+    </div>
+    <div class="tools">
+      <div class="seg" id="scopeSeg">
+        <button data-scope="all" class="on">全部</button>
+        <button data-scope="hosts">主机</button>
+        <button data-scope="databases">数据库</button>
+      </div>
+      <button class="btn" id="themeBtn">切换深色</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-title">界面原型 <small>点击「+」/ 双击数据库行体验交互</small></div>
+      <div class="app">
+        <div class="titlebar"><span class="brand">motty</span><span>Terminal · 会话管理</span><span class="spaces">⌘ &nbsp; ⊞ &nbsp; ×</span></div>
+        <div class="app-body">
+          <div class="nav">
+            <div class="on">主机</div><div>工作区</div><div>监控</div><div>会话日志</div><div>密钥链</div><div>跳板路由</div><div>端口转发</div><div>已知主机</div><div>快捷命令</div><div>笔记</div><div>数据库</div><div class="spacer"></div><div>设置</div>
+          </div>
+          <div class="sidebar">
+            <div class="sb-head">
+              <strong>会话管理</strong>
+              <button class="icon-btn primary" id="plusBtn" title="新建连接 / 打开数据库配置">+</button>
+              <button class="icon-btn" title="新建分组">▣</button>
+              <button class="icon-btn" title="管理主机">⋯</button>
+              <button class="icon-btn" title="关闭">×</button>
+            </div>
+            <div class="sb-search">⌕ <span>搜索主机或数据库…</span></div>
+            <div class="sb-filters">
+              <div class="seg" id="innerScope">
+                <button data-scope="all" class="on">全部</button>
+                <button data-scope="hosts">主机</button>
+                <button data-scope="db">数据库</button>
+              </div>
+              <select aria-label="协议过滤"><option>全部协议</option><option>SSH</option><option>VNC</option><option>RDP</option></select>
+            </div>
+            <div class="tree" id="tree">
+              <div class="group" data-group="prod">▾ 生产组 <span class="count">3</span></div>
+              <div class="row" data-kind="host">web-prod-01 <span class="dot on"></span></div>
+              <div class="row" data-kind="host">db-host-02 <span class="dot"></span></div>
+              <div class="row" data-kind="host">gw-03 <span class="dot on"></span></div>
+              <div class="group" data-group="lab">▾ 实验室 <span class="count">2</span></div>
+              <div class="row" data-kind="host">dev-vm-01 <span class="dot"></span></div>
+              <div class="row" data-kind="host">win-rdp <span class="dot connecting"></span></div>
+
+              <div class="db-section" id="dbSection">
+                <span class="new-badge">红框区</span>
+                <div class="group" id="dbGroup">▾ 数据库 <span class="count">4</span></div>
+                <div class="row" data-kind="db" data-id="prod-orders" title="db.internal:3306 · orders · 已打开 1">
+                  <span class="glyph my">MY</span><span class="name">prod-orders</span><span class="badge prod">PROD</span><span class="dot on"></span>
+                </div>
+                <div class="row" data-kind="db" data-id="staging" title="staging.internal:3306 · app · PROD · 只读">
+                  <span class="glyph my">MY</span><span class="name">staging</span><span class="badge prod">PROD</span><span class="badge ro">只读</span><span class="dot failed"></span>
+                </div>
+                <div class="row" data-kind="db" data-id="cache-01" title="cache.internal:6379 · 0">
+                  <span class="glyph re">RE</span><span class="name">cache-01</span><span class="dot"></span>
+                </div>
+                <div class="row" data-kind="db" data-id="analytics" title="10.0.0.8:3306 · analytics · SSH 隧道">
+                  <span class="glyph my">MY</span><span class="name">analytics</span><span class="badge">SSH</span><span class="dot connecting"></span>
+                </div>
+                <div class="hint">双击 / Enter 打开数据库连接 · 右键菜单对齐主机</div>
+              </div>
+            </div>
+            <div class="redbox" id="redbox"></div>
+            <div class="overlay" id="overlay">
+              <div class="picker" role="dialog" aria-label="新建连接">
+                <div class="picker-head"><strong>新建连接</strong><button class="icon-btn" id="closePicker">×</button></div>
+                <div class="picker-body">
+                  <h4>主机协议</h4>
+                  <div class="protocol-grid" id="protocolGrid">
+                    <button class="choice" data-protocol="SSH">SSH</button><button class="choice" data-protocol="Mosh">Mosh</button><button class="choice" data-protocol="ET">ET</button>
+                    <button class="choice" data-protocol="Telnet">Telnet</button><button class="choice" data-protocol="Serial">Serial</button><button class="choice" data-protocol="VNC">VNC</button>
+                    <button class="choice" data-protocol="RDP">RDP</button><button class="choice" data-protocol="WSL">WSL</button><button class="choice" data-protocol="ADB">ADB</button>
+                  </div>
+                  <h4>数据库配置</h4>
+                  <div id="pickerDbList">
+                    <button class="choice" data-db="prod-orders"><span class="glyph my">MY</span> prod-orders <span class="badge">3306</span></button>
+                    <button class="choice" data-db="staging"><span class="glyph my">MY</span> staging <span class="badge prod">PROD</span></button>
+                    <button class="choice" data-db="cache-01"><span class="glyph re">RE</span> cache-01 <span class="badge">6379</span></button>
+                    <button class="choice" data-db="analytics"><span class="glyph my">MY</span> analytics <span class="badge">SSH</span></button>
+                  </div>
+                  <button class="choice" id="newDbBtn" style="border-top:1px dashed var(--line);border-radius:0;margin-top:6px;color:var(--accent)">＋ 新建数据库配置…</button>
+                </div>
+                <div class="picker-foot"><span>↑↓ 选择 · Enter 确认 · Esc 关闭</span><span>复用现有表单，不复制字段</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="mainpane">
+            <div class="term-tabs"><span class="tab">web-prod-01</span><span class="tab db" id="dbTab">prod-orders · MySQL</span><span>＋</span></div>
+            <div class="term">
+              <div class="banner"><span class="hl">设计说明：</span>新增的数据库行位于侧栏底部（对应用户截图红框）。状态灯来自 <code>connectionStatus()</code> 四态汇总；<code>hostTreeDatabase</code> 独立行类型，不改主机模型。</div>
+              <div class="dim">$ <span class="ok">motty db open prod-orders</span></div>
+              <div>已复用打开的数据库连接标签页。</div>
+              <div class="dim">$ <span class="hl">SHOW TABLES;</span></div>
+              <div>+--------------------+</div>
+              <div>| Tables_in_orders   |</div>
+              <div>| users              |</div>
+              <div>| orders             |</div>
+              <div>| audit_log          |</div>
+              <div>+--------------------+</div>
+              <div class="dim">3 rows in set · 演示数据，不含真实凭据</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <section class="card" style="margin-bottom:16px">
+        <div class="card-title">实现要点 <small>spec.md 完整方案</small></div>
+        <div class="note">
+          <b>侧栏</b>
+          <ul>
+            <li><code>hostTreeDatabase</code> 行类型定义在 <code>database_hosts_panel.go</code>；行与配置的对应关系存在数据库侧 <code>databaseSidebar.rows</code>，<code>hostTreeRow</code> 不加字段。</li>
+            <li>复用 <code>databaseKindGlyph</code> / PROD / 只读徽标；状态灯取 <code>connectionStatus()</code>。</li>
+            <li>双击 / Enter → <code>openDatabaseProfileByID</code>；不参与主机拖拽与批量。</li>
+          </ul>
+          <b style="display:block;margin-top:10px">「+」弹框</b>
+          <ul>
+            <li>主机协议 + 数据库配置两组；选择已有配置直接打开。</li>
+            <li>「新建数据库配置…」→ <code>openDatabaseProfileDialog("")</code>。</li>
+          </ul>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-title">是否合并到「主机」配置？ <small>结论</small></div>
+        <div class="callout">不建议合并数据模型。集中管理在 UI 层做：侧栏与「+」弹框统一入口，主机与数据库保留各自表单。</div>
+        <div class="note" style="padding-top:0">
+          <table class="spec">
+            <tr><th>持久化</th><td>合并 <code>Host</code> 需提升 <code>configFormat</code>（当前 31）；本方案 epoch 不变。</td></tr>
+            <tr><th>改动面</th><td>合并会触及 host form / session logs / jump host / proxy / SFTP 等共享文件；本方案新增 2 文件 + 少量挂接。</td></tr>
+            <tr><th>语义</th><td>主机协议是通道，数据库是业务连接；混在 <code>hostProtocol</code> 会让终端能力对数据库失真。</td></tr>
+            <tr><th>收益</th><td>合并只省一次弹框实现，侧栏仍需区分打开数据库标签；本方案一次选择面板覆盖两类。</td></tr>
+          </table>
+        </div>
+      </section>
+    </aside>
+  </div>
+  <div class="foot">预览原型 · 非验收截图 · 验收截图须在 CI deb 安装后经 Xvfb 采集并入库 artifacts/ui/</div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(function(){
+  var root=document.documentElement, themeBtn=document.getElementById('themeBtn');
+  themeBtn.onclick=function(){
+    var dark=root.getAttribute('data-theme')==='dark';
+    root.setAttribute('data-theme',dark?'light':'dark');
+    themeBtn.textContent=dark?'切换深色':'切换浅色';
+  };
+  var toast=document.getElementById('toast'),timer=null;
+  function say(msg){toast.textContent=msg;toast.classList.add('show');clearTimeout(timer);timer=setTimeout(function(){toast.classList.remove('show')},1900);}
+  function setScope(scope,syncOuter){
+    ['all','hosts','databases','db'].forEach(function(s){});
+    var dbSection=document.getElementById('dbSection'), redbox=document.getElementById('redbox');
+    var showDb=(scope==='all'||scope==='databases'||scope==='db');
+    var showHosts=(scope==='all'||scope==='hosts');
+    dbSection.style.display=showDb?'block':'none';
+    redbox.style.display=showDb?'block':'none';
+    document.querySelectorAll('.tree > .group[data-group], .tree > .row[data-kind="host"]').forEach(function(el){
+      el.style.display=showHosts?'':'none';
+    });
+    var maps=[['outer',document.querySelectorAll('#scopeSeg button')],['inner',document.querySelectorAll('#innerScope button')]];
+    maps.forEach(function(pair){
+      pair[1].forEach(function(b){b.classList.toggle('on',b.dataset.scope===scope||(pair[0]==='inner'&&b.dataset.scope==='db'&&scope==='databases')||(pair[0]==='outer'&&b.dataset.scope==='databases'&&scope==='db'));});
+    });
+  }
+  document.querySelectorAll('#scopeSeg button, #innerScope button').forEach(function(b){
+    b.onclick=function(){setScope(b.dataset.scope,true);};
+  });
+  var overlay=document.getElementById('overlay');
+  function openPicker(){overlay.classList.add('open');}
+  function closePicker(){overlay.classList.remove('open');}
+  document.getElementById('plusBtn').onclick=openPicker;
+  document.getElementById('closePicker').onclick=closePicker;
+  overlay.onclick=function(e){if(e.target===overlay)closePicker();};
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'&&overlay.classList.contains('open'))closePicker();
+  });
+  document.querySelectorAll('#protocolGrid .choice').forEach(function(b){
+    b.onclick=function(){closePicker();say('打开主机表单 · 预选协议 '+b.dataset.protocol);};
+  });
+  document.querySelectorAll('#pickerDbList .choice').forEach(function(b){
+    b.onclick=function(){
+      closePicker();
+      var name=b.dataset.db;
+      var label=name==='cache-01'?'cache-01 · Redis':name+' · MySQL';
+      document.getElementById('dbTab').textContent=label;
+      say('打开数据库配置：'+name);
+    };
+  });
+  document.getElementById('newDbBtn').onclick=function(){closePicker();say('打开数据库配置表单（复用 openDatabaseProfileDialog）');};
+  document.querySelectorAll('.tree .row[data-kind="db"]').forEach(function(row){
+    row.ondblclick=function(){
+      document.querySelectorAll('.tree .row').forEach(function(r){r.classList.remove('on')});
+      row.classList.add('on');
+      var id=row.dataset.id;
+      document.getElementById('dbTab').textContent=id==='cache-01'?'cache-01 · Redis':id+' · MySQL';
+      say('双击打开数据库：'+id);
+    };
+    row.onclick=function(){
+      document.querySelectorAll('.tree .row').forEach(function(r){r.classList.remove('on')});
+      row.classList.add('on');
+    };
+  });
+})();
+</script>
+</body>
+</html>

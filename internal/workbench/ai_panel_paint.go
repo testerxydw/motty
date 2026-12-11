@@ -3,6 +3,7 @@ package workbench
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -13,7 +14,9 @@ import (
 	"github.com/vivaui/viva/markdown"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/ai/agent"
+	"motty/internal/ai/gate"
 	"motty/internal/ai/risk"
+	"motty/internal/ai/store"
 	"motty/internal/ai/tools"
 	"motty/internal/i18n"
 )
@@ -204,6 +207,12 @@ func aiToolDetail(item *aiItem) string {
 	if arguments == "" || arguments == "{}" {
 		return ""
 	}
+	// The steps of a desktop_act read as the user approved them.
+	if item.call.Name == tools.NameDesktopAct {
+		if args, err := tools.DecodeDesktopAct([]byte(arguments)); err == nil {
+			return gate.DesktopActSummary(args.Actions)
+		}
+	}
 	var parsed struct {
 		Command string `json:"command"`
 		Path    string `json:"path"`
@@ -266,6 +275,10 @@ func aiToolTitle(m i18n.AIPanelMessages, name string) string {
 		return m.ToolSFTPRemove
 	case tools.NameUploadSelected:
 		return m.Upload
+	case tools.NameDesktopScreenshot:
+		return m.ToolDesktopShot
+	case tools.NameDesktopAct:
+		return m.ToolDesktopAct
 	}
 	return name
 }
@@ -276,6 +289,8 @@ func aiToolIcon(name string) uint8 {
 		return iconTerminal
 	case tools.NameListSessions:
 		return iconHosts
+	case tools.NameDesktopScreenshot, tools.NameDesktopAct:
+		return iconDesktop
 	}
 	return iconFile
 }
@@ -344,6 +359,7 @@ const (
 	aiBoxPad          = float32(6)  // around the lines of a tool's command or output
 	aiToolPadY        = float32(8)  // above and below the parts of a tool card
 	aiToolPad         = float32(10) // at the sides of a tool card
+	aiToolAfterHeader = float32(8)  // under the name line, before the target or command that follows it: the card edge's own padding, so the line sits centered
 	aiToolAfterCmd    = float32(6)  // between a tool's command and its output strip
 	aiToolAfterOut    = float32(4)  // under a tool's output
 	aiToolAfterTarget = float32(4)  // under the connection a cross-connection call ran on
@@ -383,7 +399,11 @@ func (state *State) aiBuild(canvas *gfx.Canvas, view *aiRowView, item *aiItem, w
 		view.height = 30
 	case aiAssistant:
 		view.doc.Parse(item.text)
-		view.height = view.md.Layout(canvas, components.MarkdownStyle{
+		// A streamed answer grows a few bytes at a time: laying out all of it
+		// again for every delta costs the whole answer per frame, so the view
+		// keeps what did not change. It lays the whole answer out when anything
+		// but the text did.
+		view.height = view.md.LayoutAppend(canvas, components.MarkdownStyle{
 			Size: aiSizes.body, LineHeight: aiSizes.bodyLine, MonoFace: state.terminalFontFace, CodeInset: 28, Highlight: highlightCode,
 		}, &view.doc, width)
 	case aiReasoning:
@@ -414,6 +434,9 @@ func (state *State) aiLayoutTool(view *aiRowView, item *aiItem, width, cell, cel
 	output.reset("")
 	cols := max(int((width-2*aiToolPad-12)/cell), 8)
 	height := 2*aiToolPadY + aiToolHeader
+	if view.targetLabel != "" || view.detail != "" {
+		height += aiToolAfterHeader
+	}
 	if view.targetLabel != "" {
 		height += aiSizes.smallLine + aiToolAfterTarget
 	}
@@ -474,6 +497,11 @@ func (state *State) aiScrollbarValue(history bool, offset, maximum float32) stri
 // page will declare it.
 func (state *State) aiPanelBeginPaint() {
 	panel := &state.ai.panel
+	if scroll := panel.messageScroll; scroll != nil {
+		// A wheel, drag or jump can change the offset between paints, including
+		// just before a lane change remeasures the list.
+		panel.messageOffset = scroll.Offset
+	}
 	panel.rect, panel.list, panel.listing = gfx.Rect{}, gfx.Rect{}, false
 	panel.scrollbar.geometry = components.MessageScrollerGeometry{}
 	panel.messageScroll, panel.historyScroll = nil, nil
@@ -482,9 +510,6 @@ func (state *State) aiPanelBeginPaint() {
 	panel.paintedHistory = panel.paintedHistory[:0]
 	panel.copySlots = panel.copySlots[:0]
 	panel.rowSlots = panel.rowSlots[:0]
-	if !state.aiPanelVisible() {
-		panel.scrollbar.dragging = false
-	}
 	panel.declared = false
 	panel.menusShown = false
 	panel.copyCount = 0
@@ -501,14 +526,6 @@ const (
 	aiPanelDocked
 	aiPanelDrawer
 )
-
-// aiPanelResize is the edge the panel is dragged by: the window the handle moves
-// in, where it sits in it, and how wide it is.
-type aiPanelResize struct {
-	window gfx.Rect
-	ratio  float32
-	handle float32
-}
 
 // declareAIPanel declares the assistant in the workbench page: one Part-named box
 // over the window, holding the panel at the rect this window gives it and, above
@@ -527,10 +544,10 @@ func (state *State) declareAIPanel(c ui.C) {
 	c.Part(aiPanelPart)
 	ui.Stack(c).Absolute().Inset(0).Children(func() {
 		switch {
-		case state.aiSectionReserve(size) > 0:
+		case state.aiSection(size).ok:
 			panel.mode = aiPanelSection
 			state.declareAISectionPanel(c, size)
-		case state.aiReserve(state.deck.ActiveWorkspace(), size) > 0:
+		case state.aiDocked(state.deck.ActiveWorkspace(), size):
 			panel.mode = aiPanelDocked
 			state.declareAIDockedPanel(c, size)
 		default:
@@ -544,53 +561,54 @@ func (state *State) declareAIPanel(c ui.C) {
 // section makes room for, and its body inside it.
 func (state *State) declareAISectionPanel(c ui.C, size gfx.Size) {
 	panel, pal := &state.ai.panel, state.pal
-	reserve := state.aiSectionReserve(size)
-	bounds := gfx.Rect{
-		X: size.Width - reserve + sectionCardMargin, Y: windowBarHeight,
-		Width: reserve - 2*sectionCardMargin, Height: max(size.Height-windowBarHeight-sectionCardMargin-state.toolbarDockBottomReserve(false), 0),
-	}
-	bounds.X -= state.toolbarDockSideReserveFor(false, false)
+	section := state.aiSection(size)
+	bounds := section.card
 	panel.rect = bounds
-	window := gfx.Rect{Y: bounds.Y, Width: size.Width, Height: bounds.Height}
-	dividerX := bounds.X - (sectionCardMargin+1)/2
-	panel.resize = aiPanelResize{window: window, ratio: dividerX / max(window.Width-1, 1), handle: sectionCardMargin}
+	state.declareDockHandle(c, sidePanelAssistant, bounds, aiTitleRow)
 	ui.Column(c).Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.Width).Height(bounds.Height).
 		Background(pal.workspace).Border(1, pal.windowStroke).Radius(radius.surface).Clip().Children(func() {
 		state.declareAIPanelBody(c)
 	})
-	state.declareAIResize(c, gfx.Point{})
+	state.declareDockDivider(c, sidePanelAssistant, state.messages.AIPanel.ResizePanel, section.gap, gfx.Point{}, false)
 }
 
-// declareAIDockedPanel declares the column at the right of a workspace, where the
-// panes left it room.
+// declareAIDockedPanel declares the column beside the panes of a workspace, where
+// the panes left it room.
 func (state *State) declareAIDockedPanel(c ui.C, size gfx.Size) {
 	panel, pal := &state.ai.panel, state.pal
-	reserve := state.aiReserve(state.deck.ActiveWorkspace(), size)
-	inner := state.baseWorkspacePixelBounds(size)
-	bounds := gfx.Rect{
-		X: inner.X + inner.Width - reserve + 1, Y: windowBarHeight,
-		Width: reserve - 1, Height: inner.Height,
-	}
+	placement := state.workspaceDockPlan(state.deck.ActiveWorkspace(), size).at[sidePanelAssistant]
+	bounds := placement.Panel
 	panel.rect = bounds
-	window := gfx.Rect{X: inner.X, Y: windowBarHeight, Width: inner.Width, Height: inner.Height}
-	panel.resize = aiPanelResize{window: window, ratio: (inner.Width - reserve) / max(window.Width-1, 1), handle: 8}
+	state.declareDockHandle(c, sidePanelAssistant, bounds, aiTitleRow)
 	ui.Column(c).Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.Width).Height(bounds.Height).
 		Background(pal.workspace).Children(func() {
 		state.declareAIPanelBody(c)
 	})
-	state.declareAIResize(c, gfx.Point{})
+	state.declareDockPlacement(c, sidePanelAssistant, state.messages.AIPanel.ResizePanel, placement)
 }
 
 // Use the workspace viewport so the drawer never covers the native title bar.
 func (state *State) declareAIDrawer(c ui.C, size gfx.Size) {
 	panel := &state.ai.panel
 	viewport := state.visibleWorkspacePixelBounds(size)
-	extent := state.aiPanelExtent(size)
-	drawerExtent := min(extent, size.Width*0.92)
-	contentWidth := min(drawerExtent, viewport.Width)
-	bounds := gfx.Rect{X: viewport.X + viewport.Width - contentWidth, Y: viewport.Y, Width: contentWidth, Height: viewport.Height}
+	side := state.panelDrawerSide(sidePanelAssistant)
+	extent := state.panelDrawerExtent(sidePanelAssistant, state.aiPreferredWidth(size), size)
+	var bounds, gap gfx.Rect
+	switch side {
+	case ui.DrawerLeft:
+		extent = min(extent, viewport.Width)
+		bounds = gfx.Rect{X: viewport.X, Y: viewport.Y, Width: extent, Height: viewport.Height}
+		gap = gfx.Rect{X: bounds.Right() - 1, Y: bounds.Y, Width: 1, Height: bounds.Height}
+	case ui.DrawerRight:
+		extent = min(extent, viewport.Width)
+		bounds = gfx.Rect{X: viewport.X + viewport.Width - extent, Y: viewport.Y, Width: extent, Height: viewport.Height}
+		gap = gfx.Rect{X: bounds.X, Y: bounds.Y, Width: 1, Height: bounds.Height}
+	default:
+		extent = min(extent, viewport.Height)
+		bounds = gfx.Rect{X: viewport.X, Y: viewport.Y + viewport.Height - extent, Width: viewport.Width, Height: extent}
+		gap = gfx.Rect{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: 1}
+	}
 	panel.rect = bounds
-	panel.resize = aiPanelResize{window: viewport, ratio: (bounds.X - viewport.X) / max(viewport.Width-1, 1), handle: 8}
 	// The page Drawer covers the window less its inset, so its scrim and dismiss
 	// target stop at the visible workspace, as the old drawer's viewport did.
 	inset := gfx.Insets{
@@ -599,10 +617,14 @@ func (state *State) declareAIDrawer(c ui.C, size gfx.Size) {
 		Bottom: size.Height - (viewport.Y + viewport.Height),
 	}
 	panel.drawerOpen = true
-	spec := ui.DrawerSpec{Side: ui.DrawerRight, Size: contentWidth, Inset: inset, NonModal: true}
+	drawerSize := bounds.Width
+	if side == ui.DrawerBottom {
+		drawerSize = bounds.Height
+	}
+	spec := ui.DrawerSpec{Side: side, Size: drawerSize, Inset: inset, NonModal: true}
 	if ui.Drawer(c, &panel.drawerOpen, "", spec, func() {
 		state.declareAIPanelBody(c)
-		state.declareAIResize(c, gfx.Point{X: bounds.X, Y: bounds.Y})
+		state.declareDockDivider(c, sidePanelAssistant, state.messages.AIPanel.ResizePanel, gap, gfx.Point{X: bounds.X, Y: bounds.Y}, false)
 	}, nil) {
 		c.After(state.closeAIPanel)
 	}
@@ -617,6 +639,16 @@ func (state *State) paintAIPanel(canvas *gfx.Canvas, size gfx.Size) {
 	if !state.aiPanelVisible() || !panel.declared {
 		return
 	}
+	if panel.resizeAnchor > 0 && panel.messageScroll != nil && !panel.history {
+		anchor := panel.resizeAnchor - 1
+		first, last := panel.messageList.Visible()
+		if anchor >= first && anchor <= last {
+			target := panel.messageList.RowOffset(anchor) + panel.resizeAnchorFrac*panel.messageList.RowHeightAt(anchor)
+			panel.messageScroll.ScrollTo(max(target, 0))
+			panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+			canvas.RequestFrame()
+		}
+	}
 	switch panel.mode {
 	case aiPanelDrawer:
 		// A zero drawer scope does not take focus when it opens; ask for the
@@ -624,78 +656,11 @@ func (state *State) paintAIPanel(canvas *gfx.Canvas, size gfx.Size) {
 		// one request once, so later frames leave the focus the user chose alone.
 		canvas.RequestFocus(hitAIInput)
 	case aiPanelDocked:
-		state.paintAIDockEdge(canvas)
+		state.paintPanelOuterEdge(canvas, sidePanelAssistant, state.ai.panel.rect)
 		state.paintAIDrop(canvas)
 	default:
 		state.paintAIDrop(canvas)
 	}
-}
-
-// paintAIDockEdge draws the docked column's boundary beside the window frame's
-// side rail. The frame takes the panel's workspace surface, so without the line
-// the panel and the empty rail below its tools read as one column. The pane
-// divider draws the same line on the panel's other side, and a panel that ends
-// at the window's own edge keeps the window's edge.
-func (state *State) paintAIDockEdge(canvas *gfx.Canvas) {
-	if state.toolbarDockSideReserveFor(false, true) > 0 {
-		state.paintPanelSideEdge(canvas, state.ai.panel.rect, false)
-	}
-}
-
-// declareAIResize declares the panel's resize edge. Its resting 1px line is the
-// boundary between the docked column and the panes, as the files panel's
-// divider is; the section card keeps its own border instead. origin is where
-// the parent box's coordinates start, in window pixels.
-func (state *State) declareAIResize(c ui.C, origin gfx.Point) {
-	panel := &state.ai.panel
-	window := panel.resize.window
-	if window.Width <= 0 {
-		return
-	}
-	x := window.X + (window.Width-1)*panel.resize.ratio
-	handle := panel.resize.handle
-	theme := state.Theme()
-	line := gfx.Color{}
-	if panel.mode == aiPanelDocked {
-		line = theme.Border
-	}
-	// The hit strip starts half a pixel left of the resting line, as the
-	// Resizable it replaces did, so the line sits at its first whole pixel.
-	left := x - origin.X - (handle-1)/2
-	edge := (handle - 1) / 2
-	focused := c.Canvas() != nil && c.Canvas().FocusVisible() == hitAIDivider
-	pressed := c.Canvas() != nil && c.Canvas().Pressed() == hitAIDivider
-	hovered := c.Canvas() != nil && c.Canvas().Hovered() == hitAIDivider
-	ui.Column(c).Absolute().
-		Left(left).
-		Top(window.Y-origin.Y).
-		Width(handle).Height(window.Height).
-		HitWith(hitAIDivider, state.messages.AIPanel.ResizePanel, gfx.HitOptions{
-			Role: gfx.RoleSeparator, Cursor: gfx.PointerCursorResizeHorizontal,
-		}).Children(func() {
-		// The old handle painted the focus ring first, the separator over it,
-		// then the hover or press line: the same order here.
-		if focused {
-			focus := theme.Ring
-			focus.Alpha *= 0.50
-			ui.Slot(c).Absolute().Left(-1).Top(-1).
-				Width(handle + 2).Height(window.Height + 2).
-				Radius(2).Background(focus)
-		}
-		if line.Alpha > 0 {
-			ui.Slot(c).Absolute().Left(edge).Top(0).
-				Width(1).Height(window.Height).Background(line)
-		}
-		if !focused && (hovered || pressed) {
-			accent := theme.Ring
-			if pressed {
-				accent = theme.Primary
-			}
-			ui.Slot(c).Absolute().Left(edge - 1).Top(-1).
-				Width(3).Height(window.Height + 2).
-				Radius(1).Background(accent)
-		}
-	})
 }
 
 // aiMenuOpen reports whether one of the chip menus is showing. A menu whose
@@ -814,8 +779,8 @@ func (state *State) declareAIPanelBody(c ui.C) {
 		ui.Row(c).Height(aiTitleRow).PadX(aiPad).Gap(4).Items(ui.Center).Children(func() {
 			ui.Icon(c, lucideIcons[iconBot]).Color(pal.accent).MarginSides(0, 4, 0, 0)
 			ui.Text(c, m.Title).FontSize(metrics.FontSizeM).Bold().Color(pal.text).LineHeight(22).Grow(1)
-			panel.body.newChat = state.declareIconButton(c, hitAINew, iconPlus, m.NewConversation, ai.run != nil, iconButtonQuiet).Size(barToolSize, barToolSize)
-			panel.body.history = state.declareIconButton(c, hitAIHistory, iconHistory, m.History, false, historyStyle(panel.history)).Size(barToolSize, barToolSize)
+			panel.body.newChat = state.declareIconButton(c, hitAINew, iconPlus, m.NewConversation, false, iconButtonQuiet).Size(barToolSize, barToolSize)
+			panel.body.history = state.declareIconButton(c, hitAIHistory, iconHistory, m.HistoryTitle, false, historyStyle(panel.history)).Size(barToolSize, barToolSize)
 			panel.body.close = state.declareIconButton(c, hitAIClose, iconClose, m.Close, false, iconButtonQuiet).Size(barToolSize, barToolSize)
 		})
 		// The way to get a model; once there is one, the message box names it.
@@ -838,6 +803,7 @@ func (state *State) declareAIPanelBody(c ui.C) {
 				}
 			})
 		} else {
+			panel.navLane, panel.navFullRows = 0, nil
 			panel.body.list = state.declareAIEmpty(c)
 			if len(ai.approvals) > 0 {
 				panel.body.list.Shrink(1)
@@ -855,7 +821,7 @@ func (state *State) declareAIPanelBody(c ui.C) {
 			c.After(state.closeAIPanel)
 		case canvas.Clicked(hitAIHistory):
 			c.After(state.toggleAIHistory)
-		case canvas.Clicked(hitAINew) && state.ai.run == nil:
+		case canvas.Clicked(hitAINew):
 			c.After(state.newAIConversationFromPanel)
 		}
 	}
@@ -871,6 +837,13 @@ func (state *State) aiModelText() (string, bool) {
 		provider := &ai.providers[index]
 		if provider.ID != ai.modelProvider || !provider.Enabled {
 			continue
+		}
+		if provider.Kind == store.KindCodexCLI {
+			model := state.aiCurrentModel()
+			if model == nil {
+				model = &store.Model{Name: ai.modelName}
+			}
+			return provider.Name + " · " + state.aiModelLabel(true, *model), true
 		}
 		if panel.modelName != provider.Name || panel.modelID != ai.modelName {
 			panel.modelName, panel.modelID = provider.Name, ai.modelName
@@ -888,12 +861,23 @@ func historyStyle(open bool) iconButtonStyle {
 	return iconButtonQuiet
 }
 
+// aiCompactHeight is the panel height under which the empty state shrinks to its
+// title.
+const aiCompactHeight = float32(480)
+
 // declareAIEmpty declares the panel before the first question: a third of the
 // free room above the icon, the title, the hint and the examples, and two thirds
 // below.
 func (state *State) declareAIEmpty(c ui.C) ui.Box {
 	pal := state.pal
 	title, hint, texts := state.aiEmptyTexts()
+	if state.ai.panel.rect.Height < aiCompactHeight {
+		// A short panel, at the bottom, has no room for the icon, the hint and
+		// the examples: the title says what the panel is for.
+		return ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Justify(ui.Center).PadX(aiPad).Clip().Children(func() {
+			ui.Text(c, title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).TextCenter().Ellipsis()
+		})
+	}
 	return ui.Column(c).Grow(1).FillWidth().PadX(aiPad).Clip().Children(func() {
 		ui.Spacer(c).MinHeight(8)
 		ui.Column(c).Shrink(0).Children(func() {
@@ -1011,6 +995,10 @@ func (state *State) paintAIHistoryChrome(d *ui.DrawContext) {
 	canvas, panel := d.Canvas, &state.ai.panel
 	m := state.messages.AIPanel
 	panel.list, panel.listing = d.Rect, true
+	panel.navBounds, panel.navTooltipBounds = gfx.Rect{}, gfx.Rect{}
+	panel.navHovering, panel.navKeyboardSet = false, false
+	panel.navHoverIndex, panel.navKeyboardIndex = -1, -1
+	panel.navTouchIndex, panel.navTouchSet = -1, false
 	scroll := panel.historyScroll
 	if scroll == nil {
 		return
@@ -1019,6 +1007,7 @@ func (state *State) paintAIHistoryChrome(d *ui.DrawContext) {
 	scroller := components.BeginMessageScroller(canvas, state.aiScrollbarTheme(), d.Rect, scroll.Content, scroll.Offset).
 		Scrollbar(hitAIHistoryBar, m.HistoryScrollbarLabel, state.aiScrollbarValue(true, scroll.Offset, scroll.Max()))
 	panel.scrollbar.geometry = scroller.EndContent()
+	state.dragAIScrollbar(canvas, scroll, hitAIHistoryBar, panel.scrollbar.geometry, true)
 }
 
 // intersectRect is the part of a that lies inside b.
@@ -1057,7 +1046,9 @@ type aiPaintedHistoryRow struct {
 func (state *State) declareAIMessages(c ui.C) {
 	ai, panel := &state.ai, &state.ai.panel
 	m := state.messages.AIPanel
-	panel.rowWidth = panel.rect.Width - 2*aiPad
+	prevRowWidth := panel.rowWidth
+	lane := panel.navLane
+	panel.rowWidth = max(panel.rect.Width-2*aiPad-lane, 0)
 	panel.statusLabel = ""
 	if canvas := c.Canvas(); canvas != nil {
 		panel.cell, panel.cellHeight = canvas.MonoCellSize(aiSizes.mono, state.terminalFontFace)
@@ -1087,27 +1078,92 @@ func (state *State) declareAIMessages(c ui.C) {
 	if panel.statusLabel != "" {
 		count++
 	}
-	list := ui.List(c, &panel.messageList, count, panel.messageRow).Fill().Label(m.ListLabel)
-	scroll := list.ScrollState()
-	switch {
-	case panel.scrollToEnd:
-		scroll.ScrollToEnd()
-		list.Follow(true)
-		panel.scrollToEnd, panel.followSuppressed, panel.restoreMessage = false, false, false
-	case panel.restoreMessage:
-		// The history replaced the conversation and the List lost its state; put
-		// the reader back where they were and hold the follow off until they
-		// reach the end themselves.
-		list.Follow(false)
-		scroll.ScrollTo(panel.restoreOffset)
-		panel.restoreMessage, panel.followSuppressed = false, true
-	case panel.followSuppressed || panel.scrollbar.dragging:
-		list.Follow(false)
-	default:
-		list.Follow(true)
+	if widthDelta := panel.rowWidth - prevRowWidth; prevRowWidth > 0 && panel.rowWidth > 0 && (widthDelta > 0.5 || widthDelta < -0.5) && count > 0 {
+		// Stale row heights measured at the previous width skew the list's total
+		// height and anchor calculations; clear them while preserving the reader's
+		// place (the live end when following, or the visible row and intra-row
+		// progress when scrolled up).
+		if panel.scrollToEnd || (panel.messageList.AtEnd() && !panel.followSuppressed) {
+			panel.messageList = ui.ListState{}
+			panel.messageList.ScrollToEnd()
+			panel.scrollToEnd = true
+			panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		} else if !panel.restoreMessage {
+			anchor, frac := -1, float32(0)
+			if panel.resizeAnchor > 0 && panel.resizeAnchor-1 < count {
+				anchor, frac = panel.resizeAnchor-1, panel.resizeAnchorFrac
+			} else {
+				first, last := panel.messageList.Visible()
+				if first <= last {
+					// The last visible range can still describe an older offset.
+					// Find the anchor in the full list's measured/estimated offsets.
+					anchor = min(sort.Search(count, func(i int) bool {
+						return panel.messageList.RowOffset(i+1) > panel.messageOffset+0.5
+					}), count-1)
+					rowTop := panel.messageList.RowOffset(anchor)
+					rowHeight := panel.messageList.RowHeightAt(anchor)
+					if into := panel.messageOffset - rowTop; into > 0 && rowHeight > 0 {
+						frac = min(into/rowHeight, 1)
+					}
+				}
+			}
+			panel.messageList = ui.ListState{}
+			if anchor >= 0 && anchor < count {
+				panel.messageList.ScrollTo(anchor, ui.ListStart)
+				if frac > 0 {
+					panel.resizeAnchor, panel.resizeAnchorFrac = anchor+1, frac
+				} else {
+					panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+				}
+			} else {
+				panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+			}
+		}
 	}
-	list.DrawOver(panel.messageChrome)
-	panel.messageScroll = scroll
+	ui.Row(c).Fill().DrawOver(panel.messageChrome).Children(func() {
+		list := ui.List(c, &panel.messageList, count, panel.messageRow).Grow(1).MinWidth(0).FillHeight().Label(m.ListLabel)
+		panel.body.messageContent = list
+		scroll := list.ScrollState()
+		switch {
+		case panel.scrollToEnd:
+			scroll.ScrollToEnd()
+			list.Follow(true)
+			panel.scrollToEnd, panel.followSuppressed, panel.restoreMessage = false, false, false
+			panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		case panel.restoreMessage:
+			// The history replaced the conversation and the List lost its state; put
+			// the reader back where they were and hold the follow off until they
+			// reach the end themselves.
+			list.Follow(false)
+			scroll.ScrollTo(panel.restoreOffset)
+			panel.restoreMessage, panel.followSuppressed = false, true
+			panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		case panel.followSuppressed || scroll.Dragging():
+			list.Follow(false)
+		default:
+			list.Follow(true)
+		}
+		if lane > 0 {
+			panel.body.navigation = ui.Slot(c).Width(lane).Shrink(0).FillHeight()
+		}
+		panel.messageScroll = scroll
+	})
+}
+
+func (state *State) aiMessageRowLabels(index int, item *aiItem) (string, bool) {
+	m := state.messages.AIPanel
+	title := ""
+	switch item.kind {
+	case aiReasoning:
+		title = m.Thinking
+		if state.aiThinking(index) {
+			title = m.ThinkingNow
+		}
+	case aiTool:
+		title = aiToolTitle(m, item.call.Name)
+	}
+	lastAnswer := index == len(state.ai.items)-1 && item.kind == aiAssistant
+	return title, lastAnswer
 }
 
 // declareAIMessageRow declares one message into the room the List gave it. Its
@@ -1119,20 +1175,9 @@ func (state *State) declareAIMessageRow(row ui.ListRow) {
 		return
 	}
 	ai, panel := &state.ai, &state.ai.panel
-	m := state.messages.AIPanel
 	index := row.Index
 	item, view := &ai.items[index], &panel.rows[index]
-	title := ""
-	switch item.kind {
-	case aiReasoning:
-		title = m.Thinking
-		if state.aiThinking(index) {
-			title = m.ThinkingNow
-		}
-	case aiTool:
-		title = aiToolTitle(m, item.call.Name)
-	}
-	lastAnswer := index == len(ai.items)-1 && item.kind == aiAssistant
+	title, lastAnswer := state.aiMessageRowLabels(index, item)
 	if !view.current(item, panel.rowWidth, panel.cell, title) || view.actions != lastAnswer {
 		ends := panel.selectionEnds(index)
 		state.aiBuild(row.C.Canvas(), view, item, panel.rowWidth, panel.cell, panel.cellHeight, title)
@@ -1209,6 +1254,7 @@ func (state *State) paintAIMessageChrome(d *ui.DrawContext) {
 	scroll := panel.messageScroll
 	if scroll != nil {
 		panel.maxScroll = scroll.Max()
+		panel.messageOffset = scroll.Offset
 		if scroll.AtEnd() {
 			panel.followSuppressed = false
 		}
@@ -1228,8 +1274,12 @@ func (state *State) paintAIMessageChrome(d *ui.DrawContext) {
 			}
 		}
 	}
+	// This DrawOver hook belongs to the full message-and-navigation wrapper,
+	// not to the List. Restore the List clip for hand-painted bodies and hits;
+	// a tall answer scrolled under the title must not intercept its buttons.
+	content := panel.body.messageContent.Rect()
+	canvas.Clip(content)
 	if !panel.textSelect.Empty() {
-		canvas.Clip(d.Rect)
 		for index := range panel.paintedRows {
 			painted := &panel.paintedRows[index]
 			for part := range aiTextPartCount {
@@ -1241,22 +1291,32 @@ func (state *State) paintAIMessageChrome(d *ui.DrawContext) {
 				}
 			}
 		}
-		canvas.Unclip()
 	}
 	for index := range panel.paintedRows {
 		painted := &panel.paintedRows[index]
 		switch {
 		case painted.view.kind == aiAssistant:
 			copies := panel.copySlots[painted.copiesStart : painted.copiesStart+painted.copiesLen]
-			state.paintAIAssistant(canvas, painted.body.Rect(), d.Rect, painted.view, painted.index, copies)
+			state.paintAIAssistant(canvas, painted.body.Rect(), content, painted.view, painted.index, copies)
 		}
 	}
+	canvas.Unclip()
 	if scroll != nil {
 		m := state.messages.AIPanel
 		scroller := components.BeginMessageScroller(canvas, state.aiScrollbarTheme(), d.Rect, scroll.Content, scroll.Offset).
 			Scrollbar(hitAIMessageBar, m.ScrollbarLabel, state.aiScrollbarValue(false, scroll.Offset, scroll.Max())).
 			Buttons(gfx.ID{}, "", hitAIToEnd, m.ScrollToEnd)
 		panel.scrollbar.geometry = scroller.EndContent()
+		state.dragAIScrollbar(canvas, scroll, hitAIMessageBar, panel.scrollbar.geometry, false)
+		state.paintAIMessageNavigation(canvas, d.Rect, panel.scrollbar.geometry)
+		// Only the unreserved width can decide whether a lane is needed. The
+		// visible list may wrap more with the lane and is not a valid probe.
+		state.updateAIMessageNavigationLane(canvas, d.Rect)
+	} else {
+		panel.navBounds, panel.navTooltipBounds = gfx.Rect{}, gfx.Rect{}
+		panel.navHovering, panel.navKeyboardSet = false, false
+		panel.navHoverIndex, panel.navKeyboardIndex = -1, -1
+		panel.navTouchIndex, panel.navTouchSet = -1, false
 	}
 }
 
@@ -1355,30 +1415,35 @@ func (state *State) declareAIRow(root ui.Box, f aiRowFrame, index int, view *aiR
 		})
 	case aiReasoning:
 		root.Children(func() {
-			header := f.Row().Height(aiReasonHeader).PadX(4).Gap(6).Items(ui.Center).Radius(radius.item).Children(func() {
-				icon := iconChevronRight
-				if view.expanded {
-					icon = iconChevronDown
-				}
-				if state.aiThinking(index) {
-					ui.Spinner(f.c).Size(12, 12)
-				} else {
-					f.Icon(lucideIcons[icon]).Size(12, 12).Color(pal.muted)
-				}
-				f.Text(view.title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
-			})
-			if index < aiMaxRowHits {
-				header.Hover(ui.Look{}.Background(pal.surfaceSoft)).HitWith(hitAIRows.At(index), view.title, gfx.HitOptions{Role: gfx.RoleButton, Expanded: view.expanded})
-			}
-			if view.expanded {
-				// The thread down the left side, and the thought beside it.
-				f.Row().MarginSides(2, 0, 0, 0).Children(func() {
-					f.Column().Width(1).MarginSides(0, 0, 4, 7).Background(pal.line)
-					f.Column().Grow(1).MarginSides(2, 0, 6, 6).Children(func() {
-						aiTextLines(f, view.lines, aiSizes.small, aiSizes.smallLine, pal.muted)
-					})
+			// The header and the thought stack in a column: the row the List
+			// hands out is itself a Row, and without the column the header sits
+			// beside the thought instead of above it.
+			f.Column().Children(func() {
+				header := f.Row().Height(aiReasonHeader).PadX(4).Gap(6).Items(ui.Center).Radius(radius.item).Children(func() {
+					icon := iconChevronRight
+					if view.expanded {
+						icon = iconChevronDown
+					}
+					if state.aiThinking(index) {
+						ui.Spinner(f.c).Size(12, 12)
+					} else {
+						f.Icon(lucideIcons[icon]).Size(12, 12).Color(pal.muted)
+					}
+					f.Text(view.title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
 				})
-			}
+				if index < aiMaxRowHits {
+					header.Hover(ui.Look{}.Background(pal.surfaceSoft)).HitWith(hitAIRows.At(index), view.title, gfx.HitOptions{Role: gfx.RoleButton, Expanded: view.expanded})
+				}
+				if view.expanded {
+					// The thread down the left side, and the thought beside it.
+					f.Row().MarginSides(2, 0, 0, 0).Children(func() {
+						f.Column().Width(1).MarginSides(0, 0, 4, 7).Background(pal.line)
+						f.Column().Grow(1).MarginSides(2, 0, 6, 6).Children(func() {
+							aiTextLines(f, view.lines, aiSizes.small, aiSizes.smallLine, pal.muted)
+						})
+					})
+				}
+			})
 		})
 	case aiNotice:
 		root.Children(func() {
@@ -1395,7 +1460,11 @@ func (state *State) declareAIRow(root ui.Box, f aiRowFrame, index int, view *aiR
 		root.Children(func() {
 			f.Column().Border(1, border).PadSides(aiToolPadY-1, aiToolPad-1, aiToolPadY-1, aiToolPad-1).Background(pal.surface).Radius(radius.control).Children(func() {
 				// The name and the risk at the left, the status at the right.
-				f.Row().Height(aiToolHeader).Items(ui.Center).Children(func() {
+				afterHeader := float32(0)
+				if view.targetLabel != "" || view.detail != "" {
+					afterHeader = aiToolAfterHeader
+				}
+				f.Row().Height(aiToolHeader).MarginSides(0, 0, afterHeader, 0).Items(ui.Center).Children(func() {
 					f.Icon(lucideIcons[aiToolIcon(item.call.Name)]).Size(14, 14).Color(pal.muted).MarginSides(0, 8, 0, 0)
 					f.Text(view.title).FontSize(aiSizes.small).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(20).Ellipsis()
 					if item.call.Name == tools.NameTerminalExec || item.call.Name == tools.NameTerminalExecMany {

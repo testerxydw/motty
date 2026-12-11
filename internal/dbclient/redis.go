@@ -25,7 +25,7 @@ func connectRedis(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	options.Dialer = connections.dial
 	redisClient := redis.NewClient(options)
-	client := &Client{kind: Redis, redis: redisClient, redisConns: connections, timeout: cfg.Timeout}
+	client := &Client{kind: Redis, redis: redisClient, redisOptions: options, redisConns: connections, timeout: cfg.Timeout}
 	ready := false
 	defer func() {
 		if !ready {

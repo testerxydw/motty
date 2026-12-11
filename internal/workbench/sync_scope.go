@@ -68,14 +68,15 @@ func recordSyncCategory(kind string) (syncCategory, bool) {
 		return syncCategoryWorkspaces, true
 	case "credential":
 		return syncCategoryCredentials, true
-	case kindDatabaseProfile:
-		return syncCategoryDatabases, true
 	case "proxy-profile":
 		return syncCategorySettings, true
 	case kindAIProvider, kindAICLIProvider:
 		return syncCategoryAI, true
 	case "bookmark", "highlight", "autofill":
 		return syncCategoryRules, true
+	}
+	if category, ok := databaseRecordSyncCategory(kind); ok {
+		return category, true
 	}
 	return "", false
 }
@@ -92,8 +93,6 @@ func secretSyncCategory(name string) (syncCategory, bool) {
 		return syncCategorySettings, true
 	case strings.HasPrefix(name, "credential:"):
 		return syncCategoryCredentials, true
-	case strings.HasPrefix(name, "database:"):
-		return syncCategoryDatabases, true
 	case strings.HasPrefix(name, "proxy-profile:"):
 		return syncCategorySettings, true
 	case strings.HasPrefix(name, "sshkey:"), strings.HasPrefix(name, "passphrase:"):
@@ -102,6 +101,9 @@ func secretSyncCategory(name string) (syncCategory, bool) {
 		return syncCategoryAI, true
 	case strings.HasPrefix(name, "autofill:"):
 		return syncCategoryRules, true
+	}
+	if category, ok := databaseSecretSyncCategory(name); ok {
+		return category, true
 	}
 	return "", false
 }

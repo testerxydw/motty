@@ -26,8 +26,8 @@ const (
 	updateWhyLines              = 2
 	// updateDialogWidth leaves the footer's single row room for the source
 	// picker and the three actions in English, whose words are the widest the
-	// dialog ships.
-	updateDialogWidth float32 = 640
+	// dialog ships, with the wider interface fonts of Linux as well as macOS'.
+	updateDialogWidth float32 = 660
 	// updateSourceSelectWidth is the footer's source picker: the host the check
 	// and the download use, in the corner the actions leave free. It is a
 	// maximum: the select takes what the row leaves so it can shrink instead of
@@ -297,6 +297,9 @@ func (state *State) drawUpdateNotes(d *ui.DrawContext) {
 func (state *State) scrollUpdateNotes(event gfx.ScrollEvent) gfx.EventResult {
 	notes := &state.update.notes
 	step := event.StepY(updateNotesLine)
+	if event.Pages != 0 {
+		step = event.StepYIn(1, notes.viewHeight)
+	}
 	before := notes.scroll
 	notes.scroll = min(max(before+step, 0), notes.max)
 	return gfx.EventResult{Handled: true, Repaint: notes.scroll != before}
@@ -375,7 +378,7 @@ func (state *State) updateKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 // arrows, a screen for the page keys, the ends for Home and End.
 func (notes *updateNotes) offsetForKey(key gfx.Key) (float32, bool) {
 	step := 2 * updateNotesLine
-	page := max(notes.viewHeight*0.9, step)
+	page := max(gfx.ScrollPage(notes.viewHeight), step)
 	offset := notes.scroll
 	switch key {
 	case gfx.KeyUp:

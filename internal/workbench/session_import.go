@@ -11,6 +11,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"motty/internal/sessionimport"
 	"motty/internal/sshconfig"
+	"motty/internal/sshconn"
 	"motty/internal/vault"
 	"motty/internal/workbench/icons"
 )
@@ -30,6 +31,7 @@ var (
 	hitImportSessions        = tree.ID(sessionImportHits, "import-sessions")
 	hitImportPuTTY           = tree.ID(sessionImportHits, "import-pu-tty")
 	hitImportXshell          = tree.ID(sessionImportHits, "import-xshell")
+	hitImportXshellFolder    = tree.ID(sessionImportHits, "import-xshell-folder")
 	hitImportMobaXterm       = tree.ID(sessionImportHits, "import-moba-xterm")
 	hitMobaChooseUTF8        = tree.ID(sessionImportHits, "moba-choose-utf8")
 	hitMobaChooseGB18030     = tree.ID(sessionImportHits, "moba-choose-gb18030")
@@ -46,6 +48,8 @@ var (
 	hitImportXterminal       = tree.ID(sessionImportHits, "import-xterminal")
 	hitImportXPipe           = tree.ID(sessionImportHits, "import-xpipe")
 	hitImportTabby           = tree.ID(sessionImportHits, "import-tabby")
+	hitImportWinSCP          = tree.ID(sessionImportHits, "import-winscp")
+	hitImportRDM             = tree.ID(sessionImportHits, "import-rdm")
 	hitImportGuide           = tree.ID(sessionImportHits, "import-guide")
 	hitImportPreviewCancel   = tree.ID(sessionImportHits, "import-preview-cancel")
 	hitImportPreviewClose    = tree.ID(sessionImportHits, "import-preview-close")
@@ -59,14 +63,15 @@ type sessionImportPassword struct {
 }
 
 type sessionImportPreview struct {
-	base       *configBase
-	plan       hostImportPlan
-	summary    string
-	passwords  []sessionImportPassword
-	conflicts  int
-	eligible   int
-	tabby      []sessionimport.Entry
-	tabbyVault bool
+	base            *configBase
+	plan            hostImportPlan
+	summary         string
+	passwords       []sessionImportPassword
+	conflicts       int
+	eligible        int
+	tabby           []sessionimport.Entry
+	tabbyVault      bool
+	connectionsOnly bool
 }
 
 type mobaEncodingPrompt struct {
@@ -97,6 +102,10 @@ func importClientName(client sessionimport.Client) string {
 		return "XPipe"
 	case sessionimport.Tabby:
 		return "Tabby"
+	case sessionimport.WinSCP:
+		return "WinSCP"
+	case sessionimport.RDM:
+		return "Remote Desktop Manager"
 	}
 	return "MobaXterm"
 }
@@ -107,6 +116,8 @@ func (state *State) clickImportSessions(id gfx.ID) {
 		state.importSessions(sessionimport.PuTTY)
 	case hitImportXshell:
 		state.importSessions(sessionimport.Xshell)
+	case hitImportXshellFolder:
+		state.importXshellSessionsFolder()
 	case hitImportMobaXterm:
 		state.importSessions(sessionimport.MobaXterm)
 	case hitImportWindTerm:
@@ -125,6 +136,10 @@ func (state *State) clickImportSessions(id gfx.ID) {
 		state.importSessions(sessionimport.XPipe)
 	case hitImportTabby:
 		state.importTabby()
+	case hitImportWinSCP:
+		state.importSessions(sessionimport.WinSCP)
+	case hitImportRDM:
+		state.importSessions(sessionimport.RDM)
 	case hitImportGuide:
 		state.openExternal(state.messages.Tools.ImportGuideURL)
 	case hitImportSessionsCancel, hitImportSessionsClose, hitImportSessionsDismiss:
@@ -137,6 +152,14 @@ func (state *State) importSessions(client sessionimport.Client) {
 	state.importSessionsWithOptions(client, sessionimport.ParseOptions{})
 }
 
+// importXshellSessionsFolder asks for the folder that holds an Xshell session
+// tree. Its subfolders become groups, which picking the .xsh files inside would
+// lose; the plain file picker stays available for a single .xsh or .xts export.
+func (state *State) importXshellSessionsFolder() {
+	state.modal = modalNone
+	state.importSessionFolder(sessionimport.Xshell, sessionimport.ParseOptions{})
+}
+
 func (state *State) importSessionsWithOptions(client sessionimport.Client, options sessionimport.ParseOptions) {
 	m := state.messages.Tools
 	state.modal = modalNone
@@ -146,6 +169,7 @@ func (state *State) importSessionsWithOptions(client sessionimport.Client, optio
 	}
 	paths, err := state.options.OpenFiles(app.OpenFileOptions{
 		Title: fmt.Sprintf(m.ImportPickerFmt, importClientName(client)), AllowMultiple: true,
+		ShowHiddenFiles: true,
 	})
 	if errors.Is(err, app.ErrCanceled) || err == nil && len(paths) == 0 {
 		state.status = m.ImportCanceled
@@ -155,7 +179,7 @@ func (state *State) importSessionsWithOptions(client sessionimport.Client, optio
 		state.showActionFailure(fmt.Sprintf(m.ImportPickerFmt, importClientName(client)), err, state.messages.ActionFeedback.FilePickerFailed)
 		return
 	}
-	state.readSessionImport(client, paths, options)
+	state.readSessionImport(client, paths, options, false)
 }
 
 // importClientUsesFolder reports whether a client keeps its sessions in a
@@ -174,7 +198,7 @@ func (state *State) importSessionFolder(client sessionimport.Client, options ses
 	if client == sessionimport.FinalShell || client == sessionimport.Xterminal || client == sessionimport.XPipe {
 		title = fmt.Sprintf(m.ImportConfigFolderPickerFmt, name)
 	}
-	folder, err := state.options.OpenDirectory(app.OpenDirectoryOptions{Title: title})
+	folder, err := state.options.OpenDirectory(app.OpenDirectoryOptions{Title: title, ShowHiddenFiles: true})
 	if errors.Is(err, app.ErrCanceled) || err == nil && folder == "" {
 		state.status = m.ImportCanceled
 		return
@@ -183,10 +207,10 @@ func (state *State) importSessionFolder(client sessionimport.Client, options ses
 		state.showActionFailure(title, err, state.messages.ActionFeedback.FilePickerFailed)
 		return
 	}
-	state.readSessionImport(client, []string{folder}, options)
+	state.readSessionImport(client, []string{folder}, options, true)
 }
 
-func (state *State) readSessionImport(client sessionimport.Client, paths []string, options sessionimport.ParseOptions) {
+func (state *State) readSessionImport(client sessionimport.Client, paths []string, options sessionimport.ParseOptions, folder bool) {
 	m := state.messages.Tools
 	result, err := sessionimport.ParseWithOptions(client, paths, options)
 	if errors.Is(err, sessionimport.ErrAmbiguousMobaEncoding) {
@@ -199,7 +223,7 @@ func (state *State) readSessionImport(client sessionimport.Client, paths []strin
 		// Bytes that read as both encodings are only a question for the person
 		// when the imported sessions differ; a bookmark named "Café" is not.
 		if utf8Err == nil && gbErr == nil && slices.Equal(utf8.Entries, gb.Entries) {
-			state.readSessionImport(client, paths, sessionimport.ParseOptions{MobaEncoding: sessionimport.MobaUTF8})
+			state.readSessionImport(client, paths, sessionimport.ParseOptions{MobaEncoding: sessionimport.MobaUTF8}, false)
 			return
 		}
 		prompt := mobaEncodingPrompt{paths: append([]string(nil), paths...)}
@@ -215,7 +239,7 @@ func (state *State) readSessionImport(client sessionimport.Client, paths []strin
 	}
 	if err != nil {
 		fallback := fmt.Sprintf(state.messages.ActionFeedback.ImportSessionsFailedFmt, importClientName(client))
-		if importClientUsesFolder(client) {
+		if folder {
 			fallback = fmt.Sprintf(state.messages.ActionFeedback.ImportFolderFailedFmt, importClientName(client))
 		}
 		state.showFileReadFailure(fmt.Sprintf(m.ImportPickerFmt, importClientName(client)), err, fallback)
@@ -247,9 +271,11 @@ func (state *State) prepareSessionImport(client sessionimport.Client, result ses
 	if conflicts > 0 {
 		plan.warnings = append(plan.warnings, fmt.Sprintf(m.ImportPasswordConflictFmt, conflicts))
 	}
-	if tabbyVault || len(passwords) > 0 || client == sessionimport.Tabby && tabbyImportHasKeys(result.Entries) {
+	connectionsOnly := client == sessionimport.WinSCP
+	if connectionsOnly || tabbyVault || len(passwords) > 0 || client == sessionimport.Tabby && tabbyImportHasKeys(result.Entries) {
 		state.sessionImport = sessionImportPreview{
 			base: state.configBase, plan: plan, summary: summary, passwords: passwords, conflicts: conflicts,
+			connectionsOnly: connectionsOnly,
 		}
 		if client == sessionimport.Tabby {
 			state.sessionImport.tabby = result.Entries
@@ -342,7 +368,7 @@ func (state *State) clickMobaEncoding(id gfx.ID) {
 		if id == hitMobaChooseGB18030 {
 			encoding = sessionimport.MobaGB18030
 		}
-		state.readSessionImport(sessionimport.MobaXterm, paths, sessionimport.ParseOptions{MobaEncoding: encoding})
+		state.readSessionImport(sessionimport.MobaXterm, paths, sessionimport.ParseOptions{MobaEncoding: encoding}, false)
 	}
 }
 
@@ -361,6 +387,7 @@ func (state *State) declareImportSessions(c ui.C) {
 	}{
 		{hitImportPuTTY, "PuTTY"},
 		{hitImportXshell, "Xshell"},
+		{hitImportXshellFolder, fmt.Sprintf(m.ImportFolderEntryFmt, "Xshell")},
 		{hitImportMobaXterm, "MobaXterm"},
 		{hitImportWindTerm, "WindTerm"},
 		{hitImportElecterm, "Electerm"},
@@ -370,6 +397,8 @@ func (state *State) declareImportSessions(c ui.C) {
 		{hitImportXterminal, "Xterminal"},
 		{hitImportXPipe, "XPipe"},
 		{hitImportTabby, "Tabby"},
+		{hitImportWinSCP, "WinSCP"},
+		{hitImportRDM, "Remote Desktop Manager"},
 	}
 	const columns = 2
 	gap := theme.Metrics.GapItem
@@ -470,6 +499,10 @@ func (state *State) declareSessionImportPreview(c ui.C) {
 	const width float32 = 550
 	description := fmt.Sprintf(m.ImportPasswordPreviewBodyFmt, len(state.sessionImport.plan.hosts), len(state.sessionImport.passwords), state.sessionImport.eligible)
 	title, saveLabel := m.ImportPasswordPreviewTitle, m.ImportSavePasswords
+	if state.sessionImport.connectionsOnly {
+		title = m.ImportChooserTitle
+		description = fmt.Sprintf(m.ImportConnectionsBodyFmt, len(state.sessionImport.plan.hosts))
+	}
 	if state.sessionImport.tabby != nil {
 		title, saveLabel = m.TabbyImportTitle, m.TabbyImportSave
 		description = m.TabbyImportDescription
@@ -499,7 +532,7 @@ func (state *State) declareSessionImportPreview(c ui.C) {
 		if ui.Button(c, m.ImportConnectionsOnly).Secondary().Shrink(0).AutoFocus().Clicked() {
 			c.After(func() { state.clickSessionImportPreview(hitImportConnectionsOnly) })
 		}
-		if ui.Button(c, saveLabel).Shrink(0).Clicked() {
+		if !state.sessionImport.connectionsOnly && ui.Button(c, saveLabel).Shrink(0).Clicked() {
 			c.After(func() { state.clickSessionImportPreview(hitImportSavePasswords) })
 		}
 	})
@@ -511,23 +544,28 @@ func (state *State) declareSessionImportPreview(c ui.C) {
 func (state *State) sessionImportPasswords(result sessionimport.Result, plan hostImportPlan) ([]sessionImportPassword, int) {
 	hosts := make(map[sessionImportHostKey]Host, len(state.hosts)+len(plan.hosts))
 	for _, host := range state.hosts {
-		if host.isSSH() {
+		if sessionImportKeepsPassword(host) {
 			hosts[sessionImportHostKeyFor(host)] = host
 		}
 	}
 	for _, host := range plan.hosts {
-		if host.isSSH() {
+		if sessionImportKeepsPassword(host) {
 			hosts[sessionImportHostKeyFor(host)] = host
 		}
 	}
 	byName := make(map[string]sessionImportPassword)
 	conflicted := make(map[string]bool)
 	for _, entry := range result.Entries {
-		if entry.Protocol != sessionimport.SSH || entry.Password == "" {
+		protocol, ok := sessionImportPasswordProtocol(entry.Protocol)
+		if !ok || entry.Password == "" {
 			continue
 		}
+		port := uint16(entry.Port)
+		if port == 0 && protocol == protocolRDP {
+			port = defaultRDPPort
+		}
 		host, ok := hosts[sessionImportHostKeyFor(Host{
-			Label: entry.Name, Address: entry.Host, User: entry.User, Port: uint16(entry.Port),
+			Label: entry.Name, Protocol: protocol, Address: entry.Host, User: entry.User, Port: port,
 		})]
 		if !ok {
 			continue
@@ -550,10 +588,11 @@ func (state *State) sessionImportPasswords(result sessionimport.Result, plan hos
 	return passwords, len(conflicted)
 }
 
-// sessionImportHostKey is the identity of an imported SSH host as the user sees
-// it: its name and destination. Two sessions at one address with different
-// names are different hosts, and each keeps its own password.
+// sessionImportHostKey is the identity of an imported session as the user sees
+// it: its protocol, name and destination. Two sessions at one address with
+// different names are different hosts, and each keeps its own password.
 type sessionImportHostKey struct {
+	protocol   hostProtocol
 	label      string
 	connection hostConnection
 	terminal   hostTerminal
@@ -562,11 +601,32 @@ type sessionImportHostKey struct {
 
 func sessionImportHostKeyFor(host Host) sessionImportHostKey {
 	return sessionImportHostKey{
+		protocol:   host.Protocol,
 		label:      strings.ToLower(strings.TrimSpace(host.Label)),
 		connection: connectionKey(host.Address, host.User, host.Port),
 		terminal:   host.Terminal,
 		viaSSH:     host.ViaSSH,
 	}
+}
+
+// sessionImportKeepsPassword reports whether a host of an imported session can
+// keep its saved login password in the vault: an SSH host and an RDP host,
+// whose password always comes from the vault.
+func sessionImportKeepsPassword(host Host) bool {
+	return host.isSSH() || host.Protocol == protocolRDP
+}
+
+// sessionImportPasswordProtocol is the host protocol an imported session's
+// saved password belongs to, and false for a session a password is not read
+// for.
+func sessionImportPasswordProtocol(protocol sessionimport.Protocol) (hostProtocol, bool) {
+	switch protocol {
+	case sessionimport.SSH:
+		return protocolSSH, true
+	case sessionimport.RDP:
+		return protocolRDP, true
+	}
+	return protocolSSH, false
 }
 
 func (state *State) sessionImportPasswordChanges() ([]vault.Change, error) {
@@ -600,6 +660,7 @@ func (state *State) clickSessionImportPreview(id gfx.ID) {
 		state.sessionImport = sessionImportPreview{}
 		state.dialogError = ""
 		state.modal = modalNone
+		state.status = state.messages.Tools.ImportCanceled
 	case hitImportConnectionsOnly, hitImportSavePasswords:
 		if state.saveBlocked || state.config == nil || state.pauseSave > 0 {
 			state.dialogError = state.messages.Tools.ImportHostSaveUnavailable
@@ -706,9 +767,42 @@ func (state *State) sessionImportPlan(result sessionimport.Result) hostImportPla
 		}
 		host.CatalogID = freshCatalogID(builder.usedIDs)
 		builder.plan.nextHostID++
+		if settings := entry.SSHSettings; settings != nil {
+			if proxy := settings.Proxy; proxy != nil {
+				kind := sshconn.ProxySOCKS5
+				if proxy.Kind == sessionimport.ProxyHTTPConnect {
+					kind = sshconn.ProxyHTTPConnect
+				}
+				host.Proxy = &outboundProxy{kind: kind, address: proxy.Address, user: proxy.User}
+			}
+		}
 		builder.plan.hosts = append(builder.plan.hosts, host)
+		if settings := entry.SSHSettings; settings != nil {
+			if jump := settings.Jump; jump != nil {
+				builder.addSessionImportJump(host, *jump)
+			}
+		}
 	}
 	return builder.plan
+}
+
+func (builder *hostImportBuilder) addSessionImportJump(target Host, jump sessionimport.SSHJump) {
+	// Keep the jump's authentication independent of existing saved connections.
+	host := Host{
+		ID: builder.plan.nextHostID, CatalogID: freshCatalogID(builder.usedIDs),
+		Label: target.Label + " → " + jump.Host, Group: target.Group, Address: jump.Host,
+		User: jump.User, Port: jump.Port, Proxy: cloneOutboundProxy(target.Proxy),
+	}
+	if jump.KeyPath != "" {
+		host.SSHOptions = &sshconfig.ConnectionOptions{IdentityFiles: []string{jump.KeyPath}}
+	}
+	host.finish()
+	builder.plan.nextHostID++
+	builder.plan.hosts = append(builder.plan.hosts, host)
+	builder.plan.proxies = append(builder.plan.proxies, proxyRecord{
+		ID: builder.plan.nextProxyID, TargetID: target.ID, JumpID: host.ID,
+	})
+	builder.plan.nextProxyID++
 }
 
 // planHasSameHost reports whether the hosts this import has already made
@@ -739,6 +833,7 @@ func (state *State) planStreamImport(plan *hostImportPlan, usedIDs map[string]st
 	default:
 		host.Protocol = protocolTelnet
 	}
+	host.applyNewHostDefaults()
 	host.normalizeEndpoint()
 	host.finish()
 	if state.hostIndexSameName(host) >= 0 || planHasSameHost(*plan, host) {

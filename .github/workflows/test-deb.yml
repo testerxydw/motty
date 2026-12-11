@@ -1,0 +1,58 @@
+# Builds a Motty Debian test package on a hosted runner and uploads it as an
+# artifact, so the CPU- and memory-hungry packaging never runs on a developer's
+# desktop. It is the exact same tools/test-deb.sh the local flow uses, against
+# the same pinned Viva commit as tests.yml, so the artifact is built from the
+# same source the tests ran on.
+#
+# Run it manually for the branch you want to test (Actions > Test deb > Run
+# workflow), or let it fire on a push to this file's branch. The version is
+# stamped from viva.toml plus the commit short SHA, matching test-deb.sh.
+# Database tags (db-v*) package a fork build without starting the upstream
+# release pipeline, which needs the mirror and signing secrets a fork lacks.
+name: Test deb
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/database-tabs-schema
+    tags:
+      - "db-v*"
+
+permissions:
+  contents: read
+
+env:
+  # Keep the framework pin in lockstep with tests.yml: a package is only a
+  # faithful test candidate if it was built against the Viva the tests used.
+  VIVA_REF: 100a0037b153ecc0f7bc6cab1434f6a4ba5fb57c
+
+jobs:
+  build:
+    name: Build Debian test package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: motty
+      - uses: actions/checkout@v7
+        with:
+          repository: vivaui/viva
+          ref: ${{ env.VIVA_REF }}
+          path: viva
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: motty/go.mod
+          cache-dependency-path: motty/go.sum
+      - name: Build and package the Debian test package
+        working-directory: motty
+        run: |
+          set -euo pipefail
+          ./tools/test-deb.sh
+      - name: Upload the test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: motty-test-deb
+          path: motty/build/test-debs/**
+          if-no-files-found: error

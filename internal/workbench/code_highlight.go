@@ -35,6 +35,10 @@ func words(list string) map[string]bool {
 	return set
 }
 
+// sqlKeywords is the one word list behind the SQL/Markdown highlighter and
+// the database panel's own, built-in result/query highlighting.
+const sqlKeywords = "select from where insert into values update set delete create table drop alter join left right inner outer on group by order having limit as and or not null is in like distinct union all primary key foreign references index"
+
 var codeLanguages = map[string]*codeLanguage{}
 
 func init() {
@@ -68,7 +72,7 @@ func init() {
 		comment:  "//", block: true, quotes: "\"'", calls: true,
 	}, "c", "h", "cpp", "c++", "cc", "hpp", "java", "rust", "rs", "cs", "csharp", "kotlin", "swift")
 	register(&codeLanguage{
-		keywords: words("select from where insert into values update set delete create table drop alter join left right inner outer on group by order having limit as and or not null is in like distinct union all primary key foreign references index"),
+		keywords: words(sqlKeywords),
 		comment:  "--", block: true, quotes: "'\"", calls: true, foldCase: true,
 	}, "sql", "mysql", "postgres", "postgresql")
 	register(&codeLanguage{diff: true}, "diff", "patch")

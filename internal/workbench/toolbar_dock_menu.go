@@ -10,6 +10,7 @@ var toolbarDockHits = tree.Feature("toolbar-dock")
 var (
 	hitToolbarDockDismiss     = tree.ID(toolbarDockHits, "dismiss")
 	hitToolbarDockTop         = tree.ID(toolbarDockHits, "move-top")
+	hitToolbarDockTopLeft     = tree.ID(toolbarDockHits, "move-top-left")
 	hitToolbarDockSideTop     = tree.ID(toolbarDockHits, "move-side-top")
 	hitToolbarDockSideBottom  = tree.ID(toolbarDockHits, "move-side-bottom")
 	hitToolbarDockLeftTop     = tree.ID(toolbarDockHits, "move-left-top")
@@ -36,21 +37,21 @@ func (state *State) declareToolbarDockMenu(c ui.C) {
 	var rows menuRows
 	sftp := !dock.overflow && sftpToolbarMenuSource(dock.menuTool)
 	if dock.overflow {
-		var buffer [maxBarTools]barTool
-		tools := state.toolbarDockTools(toolbarDockTop, &buffer)
-		for _, tool := range tools[min(len(tools), state.toolbarTopLimit()-1):] {
-			label, disabled := tool.hint, tool.disabled
-			if tool.id == hitToolbarLatency {
-				// The overflow is a rare narrow-window fallback; format the reading
-				// only when the menu is actually open.
-				disabled = true
-				if session, ok := state.terminalSideRailSession(); ok {
-					if text, _, ok := state.latencyInfo(session); ok {
-						label = text
+		for _, group := range [...]*toolbarDockTopGroup{&dock.topLeft, &dock.topRight} {
+			for _, tool := range group.tools[group.visible:] {
+				label, disabled := tool.hint, tool.disabled
+				if tool.id == hitToolbarLatency {
+					// The overflow is a rare narrow-window fallback; format the reading
+					// only when the menu is actually open.
+					disabled = true
+					if session, ok := state.terminalSideRailSession(); ok {
+						if text, _, ok := state.latencyInfo(session); ok {
+							label = text
+						}
 					}
 				}
+				rows.add(components.ContextMenuItem{ID: tool.id, Label: label, Icon: lucideIcons[tool.icon], Disabled: disabled})
 			}
-			rows.add(components.ContextMenuItem{ID: tool.id, Label: label, Icon: lucideIcons[tool.icon], Disabled: disabled})
 		}
 	} else if sftp {
 		if _, ok := sftpToolbarSpec(dock.menuTool); ok {
@@ -72,6 +73,7 @@ func (state *State) declareToolbarDockMenu(c ui.C) {
 			}, func(menu *ui.MenuItems) { state.declareToolbarSchemeMenu(c, menu) })
 			rows.separate()
 		}
+		rows.add(components.ContextMenuItem{ID: hitToolbarDockTopLeft, Label: m.MoveTopLeft, Icon: lucideIcons[iconRows2]})
 		rows.add(components.ContextMenuItem{ID: hitToolbarDockTop, Label: m.MoveTop, Icon: lucideIcons[iconRows2]})
 		rows.add(components.ContextMenuItem{ID: hitToolbarDockLeftTop, Label: m.MoveLeftTop, Icon: lucideIcons[iconArrowUp]})
 		rows.add(components.ContextMenuItem{ID: hitToolbarDockLeftBottom, Label: m.MoveLeftBottom, Icon: lucideIcons[iconChevronDown]})
@@ -106,20 +108,22 @@ func (state *State) chooseToolbarDockMenu(id gfx.ID) {
 	source := dock.menuTool
 	sftp := !dock.overflow && sftpToolbarMenuSource(source)
 	switch id {
+	case hitToolbarDockTopLeft:
+		state.moveToolbarDockTool(source, toolbarDockTopLeft, gfx.ID{}, false)
 	case hitToolbarDockTop:
-		state.moveToolbarDockTool(source, toolbarDockTop, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockTop, gfx.ID{}, false)
 	case hitToolbarDockSideTop:
-		state.moveToolbarDockTool(source, toolbarDockSideTop, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockSideTop, gfx.ID{}, false)
 	case hitToolbarDockSideBottom:
-		state.moveToolbarDockTool(source, toolbarDockSideBottom, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockSideBottom, gfx.ID{}, false)
 	case hitToolbarDockLeftTop:
-		state.moveToolbarDockTool(source, toolbarDockLeftTop, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockLeftTop, gfx.ID{}, false)
 	case hitToolbarDockLeftBottom:
-		state.moveToolbarDockTool(source, toolbarDockLeftBottom, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockLeftBottom, gfx.ID{}, false)
 	case hitToolbarDockBottom:
-		state.moveToolbarDockTool(source, toolbarDockBottom, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockBottom, gfx.ID{}, false)
 	case hitToolbarDockBottomRight:
-		state.moveToolbarDockTool(source, toolbarDockBottomRight, gfx.ID{})
+		state.moveToolbarDockTool(source, toolbarDockBottomRight, gfx.ID{}, false)
 	case hitToolbarDockHide:
 		entry, ok := toolbarDockIdentity(source)
 		if sftp {
@@ -155,6 +159,7 @@ func (state *State) chooseToolbarDockMenu(id gfx.ID) {
 		}
 		state.toolbars.dock = nil
 		state.toolbars.layouts[toolbarWindow], state.toolbars.layouts[toolbarTerminal] = nil, nil
+		state.enableNavigationForHiddenSidebar()
 		state.terminalToolbarSize = terminalToolbarSmall
 		state.toolbarDockChanged()
 	default:

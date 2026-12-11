@@ -16,12 +16,41 @@ import (
 
 type databaseBrowserTab uint8
 
+type databaseFilterMode uint8
+
+const (
+	databaseFilterQuick databaseFilterMode = iota
+	databaseFilterColumns
+)
+
+type databaseDataPanel uint8
+
+const (
+	databasePanelNone databaseDataPanel = iota
+	databasePanelConditions
+	databasePanelSorts
+	databasePanelColumns
+)
+
 const (
 	databaseBrowserData databaseBrowserTab = iota
 	databaseBrowserSQL
 	databaseBrowserStructure
 	databaseBrowserSessions
+	databaseBrowserMonitor
 )
+
+type databaseStructureView uint8
+
+const (
+	databaseStructureFields databaseStructureView = iota
+	databaseStructureIndexes
+	databaseStructureDDL
+)
+
+var databaseStructureViews = []databaseStructureView{
+	databaseStructureFields, databaseStructureIndexes, databaseStructureDDL,
+}
 
 type databaseSchemaRow struct {
 	database string
@@ -29,6 +58,9 @@ type databaseSchemaRow struct {
 	depth    int
 	branch   bool
 	expanded bool
+	// Redis 侧栏：dbN 的键数，selected 标记当前库。
+	count    int
+	selected bool
 }
 
 func (w *databaseWindow) initBrowserSchemaTree() {
@@ -41,17 +73,21 @@ func (w *databaseWindow) initBrowserSchemaTree() {
 		row := w.schemaRows[index]
 		return ui.TreeNode{
 			Depth: row.depth, Branch: row.branch, Expanded: row.expanded,
-			Selected: row.database == w.browseDatabase && row.table == w.browseTable,
+			Selected: row.selected || row.database == w.browseDatabase && row.table == w.browseTable,
 		}
 	}
 	w.schemaTree.Label = func(index int) string {
 		if index < 0 || index >= len(w.schemaRows) {
 			return ""
 		}
-		if w.schemaRows[index].table != "" {
-			return w.schemaRows[index].table
+		row := w.schemaRows[index]
+		if row.table != "" {
+			return row.table
 		}
-		return w.schemaRows[index].database
+		if row.count > 0 {
+			return fmt.Sprintf("%s (%d)", row.database, row.count)
+		}
+		return row.database
 	}
 }
 
@@ -62,7 +98,7 @@ func (w *databaseWindow) rebuildBrowserSchemaRows() {
 	}
 	w.schemaRows = w.schemaRows[:0]
 	if w.profile.Kind == dbclient.Redis {
-		w.schemaRows = append(w.schemaRows, databaseSchemaRow{database: w.owner.messages.Database.Keyspace, branch: true, expanded: true})
+		w.rebuildRedisTreeRows()
 		return
 	}
 	for _, database := range w.schemaDatabases {
@@ -84,35 +120,65 @@ func (w *databaseWindow) rebuildBrowserSchemaRows() {
 }
 
 func (w *databaseWindow) refreshBrowserSchema() {
-	if w.client == nil || w.schemaLoading {
+	if w.client == nil || w.running && !w.browseRunning {
+		return
+	}
+	if w.schemaLoading {
+		w.loadBrowserSchema("")
 		return
 	}
 	w.browserTab = databaseBrowserData
 	if w.profile.Kind == dbclient.Redis {
-		w.schemaKind, w.redisCursor = "redis-keys", "0"
-		statement := "SCAN 0 COUNT 200"
-		w.setQuery(statement)
-		w.executeWith(statement, true, runDatabaseCommand, true)
+		w.loadRedisKeyspace("0", true)
 		return
 	}
-	w.loadBrowserSchema(w.browseDatabase)
+	if w.browseTable == "" {
+		w.loadBrowserSchema("")
+		return
+	}
+	w.cancelCommand()
+	w.schemaSerial++
+	w.loadBrowserSchema("")
+	w.browseMySQLData(true)
 }
 
 func (w *databaseWindow) loadBrowserSchema(database string) {
-	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL || w.schemaLoading {
+	if w.closed || w.client == nil {
+		return
+	}
+	// 连接成功回调只调这个 loader；Redis 没有 MySQL 的表结构，这里直接拉起键空间，
+	// 否则首屏要等用户切库或点刷新才有数据。
+	if w.profile.Kind == dbclient.Redis {
+		w.loadRedisKeyspace("0", true)
+		return
+	}
+	if w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	if w.schemaLoading {
+		if !slices.Contains(w.schemaPending, database) {
+			w.schemaPending = append(w.schemaPending, database)
+		}
 		return
 	}
 	w.schemaSerial++
 	serial := w.schemaSerial
 	client, generation := w.client, w.generation
 	w.schemaLoading, w.schemaError = true, ""
+	tableDatabase := database
+	if tableDatabase == "" {
+		tableDatabase = w.profile.Database
+		if w.browseDatabase != "" {
+			tableDatabase = w.browseDatabase
+		}
+	}
 	w.invalidate()
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
 		defer cancel()
 		var result dbclient.Result
 		var databases, tables []string
-		var err error
+		var err, tableErr error
 		if database != "" {
 			result, err = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(database), databaseResultLimit)
 		} else {
@@ -120,9 +186,9 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 			if err == nil {
 				databases = databaseNamesFromResult(result)
 			}
-			if err == nil && w.profile.Database != "" {
-				result, err = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(w.profile.Database), databaseResultLimit)
-				if err == nil {
+			if err == nil && tableDatabase != "" {
+				result, tableErr = client.Query(ctx, "SHOW TABLES FROM "+quoteMySQLIdentifier(tableDatabase), databaseResultLimit)
+				if tableErr == nil {
 					tables = databaseNamesFromResult(result)
 				}
 			}
@@ -132,28 +198,41 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 				return
 			}
 			w.schemaLoading = false
-			if err != nil {
-				w.schemaError = err.Error()
-				w.failAction(err.Error())
-				return
-			}
-			w.schemaError = ""
-			if database != "" {
-				w.schemaTables[database] = databaseNamesFromResult(result)
-				w.schemaLoaded[database] = true
-			} else {
+			if database == "" {
 				w.schemaDatabases = databases
-				if w.profile.Database != "" {
-					w.schemaTables[w.profile.Database] = tables
-					w.schemaLoaded[w.profile.Database] = true
-					w.schemaExpanded[w.profile.Database] = true
+				if tableDatabase != "" && tableErr == nil {
+					w.schemaTables[tableDatabase] = tables
+					w.schemaLoaded[tableDatabase] = true
+					w.schemaExpanded[tableDatabase] = true
 				}
 			}
+			w.schemaError = ""
+			if err != nil {
+				w.schemaError = w.databaseErrorText(err)
+			} else if tableErr != nil {
+				w.schemaError = w.databaseErrorText(tableErr)
+			}
 			w.rebuildBrowserSchemaRows()
+			if w.schemaError != "" {
+				w.failAction(w.schemaError)
+			} else if database != "" {
+				w.schemaTables[database] = databaseNamesFromResult(result)
+				w.schemaLoaded[database] = true
+				w.rebuildBrowserSchemaRows()
+			}
 			if w.profile.Database != "" && w.browseTable == "" && len(w.schemaTables[w.profile.Database]) > 0 {
 				w.selectBrowserTable(w.profile.Database, w.schemaTables[w.profile.Database][0])
 			}
 			w.invalidate()
+			for len(w.schemaPending) > 0 {
+				next := w.schemaPending[0]
+				w.schemaPending = w.schemaPending[1:]
+				if next != "" && w.schemaLoaded[next] {
+					continue
+				}
+				w.loadBrowserSchema(next)
+				break
+			}
 		}, nil)
 	}()
 }
@@ -174,7 +253,9 @@ func (w *databaseWindow) chooseBrowserSchemaRow(index int) {
 	}
 	row := w.schemaRows[index]
 	if w.profile.Kind == dbclient.Redis {
-		w.refreshBrowserSchema()
+		if number, ok := redisDatabaseRowNumber(row.database); ok {
+			w.switchRedisDatabase(number)
+		}
 		return
 	}
 	if row.table != "" {
@@ -193,6 +274,9 @@ func (w *databaseWindow) toggleBrowserSchemaRow(index int) {
 	if index < 0 || index >= len(w.schemaRows) || w.schemaRows[index].table != "" {
 		return
 	}
+	if w.profile.Kind == dbclient.Redis {
+		return
+	}
 	row := w.schemaRows[index]
 	w.schemaExpanded[row.database] = !w.schemaExpanded[row.database]
 	w.rebuildBrowserSchemaRows()
@@ -208,69 +292,114 @@ func (w *databaseWindow) selectBrowserTable(database, table string) {
 	}
 	if w.browseDatabase != database || w.browseTable != table {
 		w.filterApplied = ""
+		w.filterMode, w.filterAppliedMode = databaseFilterQuick, databaseFilterQuick
+		w.filterConditions, w.appliedConditions = nil, nil
+		w.filterValues = nil
+		w.filterError, w.sortError, w.columnError = "", "", ""
+		w.sorts, w.appliedSorts = nil, nil
+		w.dataPanel = databasePanelNone
+		w.designer = databaseTableDesigner{}
 		w.filterText.ReplaceRange(text.Range{Start: 0, End: w.filterText.RuneCount()}, "")
-		w.structureText, w.structureError = "", ""
+		w.clearMySQLStructure()
 		w.table.ClearSort()
-		w.browseSortColumn, w.browseSortDescending = -1, false
+		w.headerSort = databaseGridSort{}
+		w.clearResultProjection()
+		if w.running && !w.browseRunning {
+			w.cancelCommand()
+		}
 	}
 	w.browseDatabase, w.browseTable = database, table
 	w.browserTab = databaseBrowserData
 	w.pagination.Page = 1
-	w.browseMySQLData()
+	w.browseMySQLData(true)
 }
 
-func (w *databaseWindow) browseMySQLData() {
-	if w.closed || w.running || w.client == nil || w.profile.Kind != dbclient.MySQL || w.browseDatabase == "" || w.browseTable == "" {
+func (w *databaseWindow) browseMySQLData(recordHistory bool) {
+	w.closeDatabaseImport()
+	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL || w.browseDatabase == "" || w.browseTable == "" {
 		return
+	}
+	database, table := w.browseDatabase, w.browseTable
+	page, pageSize := w.pagination.Page, w.pagination.PageSize
+	columns := slices.Clone(w.resultColumns)
+	conditions := slices.Clone(w.appliedConditions)
+	sorts := slices.Clone(w.appliedSorts)
+	filterMode, filter := w.filterAppliedMode, w.filterApplied
+	viewKey := databaseColumnViewKey{profileID: w.profile.ID, database: database, table: table}
+	view := w.owner.databaseColumnViewFor(viewKey.profileID, viewKey.database, viewKey.table)
+	qualified := databaseQualifiedMySQLTable(database, table)
+	where := databaseBrowserFilterWhere(columns, filter)
+	if filterMode == databaseFilterColumns {
+		var err error
+		where, err = databaseConditionsWhere(columns, conditions)
+		if err != nil {
+			w.filterError = w.databaseViewErrorMessage(err)
+			w.invalidate()
+			return
+		}
+	}
+	order, err := databaseSortsOrder(columns, sorts)
+	if err != nil {
+		w.sortError = w.databaseViewErrorMessage(err)
+		w.invalidate()
+		return
+	}
+	w.filterError, w.sortError = "", ""
+	if w.running {
+		if !w.browseRunning {
+			return
+		}
+		w.cancelCommand()
 	}
 	w.browseSerial++
 	serial := w.browseSerial
 	client, generation := w.client, w.generation
-	database, table := w.browseDatabase, w.browseTable
-	page, pageSize := w.pagination.Page, w.pagination.PageSize
-	columns, filter := slices.Clone(w.resultColumns), w.filterApplied
-	sortColumn, sortDescending := w.browseSortColumn, w.browseSortDescending
-	qualified := databaseQualifiedMySQLTable(database, table)
-	where := databaseBrowserFilterWhere(columns, filter)
-	order := databaseBrowserOrder(columns, sortColumn, sortDescending)
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running = cancel, true
+	w.commandCancel, w.running, w.browseRunning = cancel, true, true
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
+	w.batchResultError = ""
+	w.clearResultProjection()
 	w.schemaMode, w.schemaKind, w.redisCursor = false, "", ""
 	started := time.Now()
 	w.invalidate()
 	go func() {
-		countResult, err := client.Query(ctx, "SELECT COUNT(*) FROM "+qualified+where, 1)
+		countResult, queryErr := client.Query(ctx, "SELECT COUNT(*) FROM "+qualified+where, 1)
 		total := 0
-		if err == nil {
+		if queryErr == nil {
 			if len(countResult.Rows) == 0 || len(countResult.Rows[0]) == 0 {
-				err = fmt.Errorf("dbclient: MySQL count returned no rows")
+				queryErr = fmt.Errorf("dbclient: MySQL count returned no rows")
 			} else {
-				total, err = strconv.Atoi(countResult.Rows[0][0])
-				if err != nil {
-					err = fmt.Errorf("dbclient: MySQL count: %w", err)
+				total, queryErr = strconv.Atoi(countResult.Rows[0][0])
+				if queryErr != nil {
+					queryErr = fmt.Errorf("dbclient: MySQL count: %w", queryErr)
 				}
 			}
 		}
-		if err == nil && pageSize > 0 {
+		if queryErr == nil && pageSize > 0 {
 			pages := max((total+pageSize-1)/pageSize, 1)
 			page = min(max(page, 1), pages)
 		}
 		var result dbclient.Result
 		var statement string
-		if err == nil {
+		if queryErr == nil {
 			offset := max(page-1, 0) * pageSize
 			statement = "SELECT * FROM " + qualified + where + order + " LIMIT " + strconv.Itoa(pageSize+1) + " OFFSET " + strconv.Itoa(offset)
-			result, err = client.Query(ctx, statement, pageSize+1)
+			result, queryErr = client.Query(ctx, statement, pageSize+1)
+		}
+		discard := func() {
+			if !w.closed && serial == w.browseSerial {
+				w.running, w.commandCancel, w.browseRunning = false, nil, false
+			}
 		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.browseSerial {
 				return
 			}
-			w.running, w.commandCancel = false, nil
+			w.running, w.commandCancel, w.browseRunning = false, nil, false
 			w.elapsed = time.Since(started)
-			if err != nil {
-				w.resultError = err.Error()
+			if queryErr != nil {
+				w.resultError = w.databaseErrorText(queryErr)
 				w.invalidate()
 				return
 			}
@@ -286,13 +415,22 @@ func (w *databaseWindow) browseMySQLData() {
 				result.Notice = ""
 			}
 			w.result, w.resultColumns = result, slices.Clone(result.Columns)
+			w.rememberMySQLColumns(database, table, result.Columns)
 			w.resultTotal = total
 			w.pagination.Page = page
-			w.owner.recordDatabaseHistory(w.profile.ID, dbclient.MySQL, statement, true, time.Now())
-			w.syncDatabaseLibraryChoices()
+			w.appliedSorts = databaseNormalizeSorts(w.resultColumns, sorts)
+			w.sorts = databaseNormalizeSorts(w.resultColumns, w.sorts)
+			w.resultView = databaseNormalizeColumnView(w.resultColumns, view)
+			w.resultFromBrowser = true
+			w.syncColumnWidthSliders(true)
+			if recordHistory {
+				w.owner.recordDatabaseHistory(w.profile.ID, dbclient.MySQL, statement, true, time.Now())
+				w.syncDatabaseLibraryChoices()
+			}
 			w.rebuildResultColumns()
+			w.owner.saveDatabaseColumnView(viewKey.profileID, viewKey.database, viewKey.table, w.resultView, time.Now().Unix())
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
 }
 
@@ -314,37 +452,171 @@ func databaseBrowserFilterWhere(columns []string, filter string) string {
 	return " WHERE CONCAT_WS(' ', " + strings.Join(quoted, ", ") + ") LIKE CONCAT('%', " + value + ", '%')"
 }
 
-func databaseBrowserOrder(columns []string, column int, descending bool) string {
-	if column < 0 || column >= len(columns) || columns[column] == "" {
-		return ""
+// browserFilterDirty reports whether the filter draft differs from the filter
+// the shown rows were loaded with, so the toolbar can mark it as not applied.
+func (w *databaseWindow) browserFilterDirty() bool {
+	if w.filterMode == databaseFilterColumns || w.filterAppliedMode == databaseFilterColumns {
+		return !slices.EqualFunc(w.filterConditions, w.appliedConditions, func(draft, applied databaseFilterCondition) bool {
+			return draft == applied
+		})
 	}
-	direction := " ASC"
-	if descending {
-		direction = " DESC"
-	}
-	return " ORDER BY " + quoteMySQLIdentifier(columns[column]) + direction
+	return strings.TrimSpace(w.filterText.String()) != w.filterApplied
 }
 
 func (w *databaseWindow) applyBrowserFilter() {
 	if w.browseTable == "" {
 		return
 	}
-	w.filterApplied = strings.TrimSpace(w.filterText.String())
+	if w.filterMode == databaseFilterColumns {
+		w.applyFilterConditionValues()
+		if _, err := databaseConditionsWhere(w.resultColumns, w.filterConditions); err != nil {
+			w.filterError = w.databaseViewErrorMessage(err)
+			w.invalidate()
+			return
+		}
+		w.appliedConditions = slices.Clone(w.filterConditions)
+		w.filterAppliedMode = databaseFilterColumns
+		w.filterApplied = ""
+		w.filterText.ReplaceRange(text.Range{Start: 0, End: w.filterText.RuneCount()}, "")
+	} else {
+		w.filterApplied = strings.TrimSpace(w.filterText.String())
+		w.filterAppliedMode = databaseFilterQuick
+		w.appliedConditions = nil
+	}
+	w.filterError = ""
 	w.pagination.Page = 1
-	w.browseMySQLData()
+	w.browseMySQLData(true)
 }
 
 func (w *databaseWindow) resetBrowserFilter() {
 	w.filterApplied = ""
+	w.filterMode, w.filterAppliedMode = databaseFilterQuick, databaseFilterQuick
+	w.filterConditions, w.appliedConditions = nil, nil
+	w.filterValues = nil
+	w.filterError = ""
 	w.filterText.ReplaceRange(text.Range{Start: 0, End: w.filterText.RuneCount()}, "")
 	w.pagination.Page = 1
 	if w.browseTable != "" {
-		w.browseMySQLData()
+		w.browseMySQLData(true)
 	}
+}
+
+func (w *databaseWindow) applyBrowserSorts() {
+	if _, err := databaseSortsOrder(w.resultColumns, w.sorts); err != nil {
+		w.sortError = w.databaseViewErrorMessage(err)
+		w.invalidate()
+		return
+	}
+	w.appliedSorts = slices.Clone(w.sorts)
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.syncHeaderSortState()
+	w.browseMySQLData(true)
+}
+
+func (w *databaseWindow) resetBrowserSorts() {
+	w.sorts, w.appliedSorts = nil, nil
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.syncHeaderSortState()
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// removeAppliedBrowserCondition drops one applied condition and reruns the
+// browse. It also drops the draft row so Apply cannot bring the condition back.
+func (w *databaseWindow) removeAppliedBrowserCondition(index int) {
+	if index < 0 || index >= len(w.appliedConditions) {
+		return
+	}
+	w.appliedConditions = slices.Delete(w.appliedConditions, index, index+1)
+	if index < len(w.filterConditions) {
+		w.syncFilterConditionValues(false)
+		w.filterConditions = slices.Delete(w.filterConditions, index, index+1)
+		w.syncFilterConditionValues(true)
+	}
+	w.pagination.Page = 1
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// removeAppliedBrowserSort drops one applied sort and reruns the browse,
+// keeping the draft sort list in step with the applied list.
+func (w *databaseWindow) removeAppliedBrowserSort(index int) {
+	if index < 0 || index >= len(w.appliedSorts) {
+		return
+	}
+	w.appliedSorts = slices.Delete(w.appliedSorts, index, index+1)
+	if index < len(w.sorts) {
+		w.sorts = slices.Delete(w.sorts, index, index+1)
+	}
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.syncHeaderSortState()
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// toggleAppliedBrowserSort flips one applied sort between ascending and
+// descending; the chip shows the direction and a click on it changes it.
+func (w *databaseWindow) toggleAppliedBrowserSort(index int) {
+	if index < 0 || index >= len(w.appliedSorts) {
+		return
+	}
+	w.appliedSorts[index].descending = !w.appliedSorts[index].descending
+	if index < len(w.sorts) {
+		w.sorts[index].descending = w.appliedSorts[index].descending
+	}
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.syncHeaderSortState()
+	if w.browseTable != "" {
+		w.browseMySQLData(true)
+	}
+}
+
+// applyHeaderSort turns a click on a column header into the primary sort. The
+// header's own indicator was set by the grid before this ran, so the change is
+// recorded as handled and will not be applied a second time on the next paint.
+func (w *databaseWindow) applyHeaderSort(column string, descending bool) {
+	if column == "" || !slices.Contains(w.resultColumns, column) {
+		return
+	}
+	w.sorts = []databaseSortSpec{{column: column, descending: descending}}
+	w.appliedSorts = slices.Clone(w.sorts)
+	w.sortError = ""
+	w.pagination.Page = 1
+	w.browseMySQLData(true)
+}
+
+// syncHeaderSortState points the grid's indicator at the first applied sort so
+// chips and panel changes agree with the header arrows, and records the state
+// as already reported.
+func (w *databaseWindow) syncHeaderSortState() {
+	w.table.ClearSort()
+	w.headerSort = databaseGridSort{}
+	if len(w.appliedSorts) > 0 {
+		if index := slices.Index(w.displayColumns, w.appliedSorts[0].column); index >= 0 {
+			// 行号列占第 0 列，表头索引需要 +1。
+			w.table.SortBy(index + 1)
+			if w.appliedSorts[0].descending {
+				w.table.SortBy(index + 1)
+			}
+		}
+	}
+	column, descending, active := w.table.Sort()
+	w.headerSort = databaseGridSort{active: active, column: column, descending: descending}
 }
 
 func (w *databaseWindow) showBrowserStructure() {
 	if w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	if w.browserTab == databaseBrowserStructure && w.structureTable != "" {
+		w.showMySQLStructure(w.structureDatabase, w.structureTable)
 		return
 	}
 	database, table := w.browseDatabase, w.browseTable
@@ -362,42 +634,217 @@ func (w *databaseWindow) showBrowserStructure() {
 	w.showMySQLStructure(database, table)
 }
 
+func (w *databaseWindow) clearMySQLStructure() {
+	w.structureView = databaseStructureFields
+	w.structureDatabase, w.structureTable = "", ""
+	w.structureCompleted = false
+	w.structureElapsed = 0
+	w.structureFieldRows, w.structureIndexRows = nil, nil
+	w.structureColumnError, w.structureIndexError = "", ""
+	w.structureText, w.structureError = "", ""
+	w.structureTableState = ui.TableState{}
+	w.syncStructureRows()
+}
+
+func (w *databaseWindow) syncStructureRows() {
+	rows := &w.structureFieldRows
+	if w.structureView == databaseStructureIndexes {
+		rows = &w.structureIndexRows
+	}
+	w.structureRows.rows = rows
+}
+
 func (w *databaseWindow) showMySQLStructure(database, table string) {
 	if w.closed || w.running || w.client == nil || database == "" || table == "" {
 		return
 	}
+	if w.structureDatabase != database || w.structureTable != table {
+		w.clearMySQLStructure()
+	}
 	w.browserTab = databaseBrowserStructure
+	w.structureDatabase, w.structureTable = database, table
+	w.structureCompleted = false
+	w.structureElapsed = 0
 	client, generation := w.client, w.generation
 	w.commandSerial++
 	serial := w.commandSerial
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.commandCancel, w.running = cancel, true
-	statement := "SHOW CREATE TABLE " + databaseQualifiedMySQLTable(database, table)
-	w.setQuery(statement)
-	w.actionError = ""
-	w.structureText, w.structureError = "", ""
+	qualified := databaseQualifiedMySQLTable(database, table)
+	columnsStatement := "SHOW FULL COLUMNS FROM " + qualified
+	indexesStatement := "SHOW INDEX FROM " + qualified
+	ddlStatement := "SHOW CREATE TABLE " + qualified
 	started := time.Now()
 	w.invalidate()
 	go func() {
-		result, err := client.Query(ctx, statement, 2)
+		columns, columnErr := client.Query(ctx, columnsStatement, 10000)
+		var indexes, ddl dbclient.Result
+		var indexErr, ddlErr error
+		if ctx.Err() == nil {
+			indexes, indexErr = client.Query(ctx, indexesStatement, 10000)
+		} else {
+			indexErr = ctx.Err()
+		}
+		if ctx.Err() == nil {
+			ddl, ddlErr = client.Query(ctx, ddlStatement, 2)
+		} else {
+			ddlErr = ctx.Err()
+		}
 		w.post(generation, func() {
 			if w.closed || generation != w.generation || serial != w.commandSerial {
 				return
 			}
 			w.running, w.commandCancel = false, nil
-			w.elapsed = time.Since(started)
-			if err != nil {
-				w.structureError = err.Error()
-			} else if len(result.Rows) > 0 {
+			w.structureElapsed = time.Since(started)
+			w.structureCompleted = true
+			if columnErr == nil {
+				w.structureFieldRows, columnErr = databaseStructureFieldRows(columns, w.owner.messages.Database.NullValue)
+				if columnErr == nil {
+					names := make([]string, 0, len(w.structureFieldRows))
+					for _, row := range w.structureFieldRows {
+						if len(row) > 0 {
+							names = append(names, row[0])
+						}
+					}
+					w.rememberMySQLColumns(database, table, names)
+				}
+				if columnErr == nil && columns.Truncated {
+					columnErr = fmt.Errorf("dbclient: MySQL structure fields were truncated")
+				}
+			}
+			if indexErr == nil {
+				w.structureIndexRows, indexErr = databaseStructureIndexRows(indexes, w.owner.messages.Database.Yes, w.owner.messages.Database.No)
+				if indexErr == nil && indexes.Truncated {
+					indexErr = fmt.Errorf("dbclient: MySQL structure indexes were truncated")
+				}
+			}
+			if ddlErr == nil && len(ddl.Rows) > 0 {
 				column := 1
-				if len(result.Rows[0]) == 1 {
+				if len(ddl.Rows[0]) == 1 {
 					column = 0
 				}
-				w.structureText = databaseResultCell(result, 0, column)
+				w.structureText = databaseResultCell(ddl, 0, column)
 			}
-			w.owner.recordDatabaseHistory(w.profile.ID, dbclient.MySQL, statement, err == nil, time.Now())
-			w.syncDatabaseLibraryChoices()
+			w.structureColumnError = databaseStructureError(columnErr)
+			w.structureIndexError = databaseStructureError(indexErr)
+			w.structureError = databaseStructureError(ddlErr)
+			w.structureTableState = ui.TableState{}
+			w.syncStructureRows()
 			w.invalidate()
 		}, nil)
 	}()
+}
+
+func databaseStructureError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func databaseStructureColumn(result dbclient.Result, name string) (int, error) {
+	for index, column := range result.Columns {
+		if strings.EqualFold(column, name) {
+			return index, nil
+		}
+	}
+	return -1, fmt.Errorf("dbclient: MySQL structure result is missing %s", name)
+}
+
+func databaseStructureValue(result dbclient.Result, row int, columns []int, offset int, nullValue string) string {
+	column := columns[offset]
+	if databaseResultIsNull(result, row, column) {
+		return nullValue
+	}
+	return databaseResultCell(result, row, column)
+}
+
+func databaseStructureFieldRows(result dbclient.Result, nullValue string) ([][]string, error) {
+	names := []string{"Field", "Type", "Null", "Key", "Default", "Extra", "Comment"}
+	columns := make([]int, len(names))
+	for index, name := range names {
+		column, err := databaseStructureColumn(result, name)
+		if err != nil {
+			return nil, err
+		}
+		columns[index] = column
+	}
+	rows := make([][]string, 0, len(result.Rows))
+	for row := range result.Rows {
+		values := make([]string, len(columns))
+		for index := range values {
+			values[index] = databaseStructureValue(result, row, columns, index, nullValue)
+		}
+		rows = append(rows, values)
+	}
+	return rows, nil
+}
+
+func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]string, error) {
+	names := []string{"Key_name", "Non_unique", "Seq_in_index", "Column_name", "Sub_part", "Index_type", "Comment"}
+	columns := make([]int, len(names))
+	for index, name := range names {
+		column, err := databaseStructureColumn(result, name)
+		if err != nil {
+			return nil, err
+		}
+		columns[index] = column
+	}
+	type indexRow struct {
+		sequence int
+		order    int
+		column   string
+		prefix   string
+	}
+	type indexGroup struct {
+		name    string
+		unique  string
+		kind    string
+		comment string
+		rows    []indexRow
+	}
+	groups := make([]indexGroup, 0)
+	positions := make(map[string]int)
+	for row := range result.Rows {
+		name := databaseResultCell(result, row, columns[0])
+		sequence, err := strconv.Atoi(databaseResultCell(result, row, columns[2]))
+		if err != nil {
+			return nil, fmt.Errorf("dbclient: invalid MySQL index sequence: %w", err)
+		}
+		position, ok := positions[name]
+		if !ok {
+			position = len(groups)
+			positions[name] = position
+			unique := no
+			if value := databaseResultCell(result, row, columns[1]); value == "0" {
+				unique = yes
+			} else if value != "" && value != "1" {
+				unique = value
+			}
+			groups = append(groups, indexGroup{
+				name: name, unique: unique,
+				kind: databaseResultCell(result, row, columns[5]), comment: databaseResultCell(result, row, columns[6]),
+			})
+		}
+		groups[position].rows = append(groups[position].rows, indexRow{sequence: sequence, order: row, column: databaseResultCell(result, row, columns[3]), prefix: databaseResultCell(result, row, columns[4])})
+	}
+	rows := make([][]string, 0, len(groups))
+	for _, group := range groups {
+		slices.SortStableFunc(group.rows, func(left, right indexRow) int {
+			if left.sequence != right.sequence {
+				return left.sequence - right.sequence
+			}
+			return left.order - right.order
+		})
+		names := make([]string, 0, len(group.rows))
+		for _, row := range group.rows {
+			name := row.column
+			if row.prefix != "" && row.prefix != "0" {
+				name += "(" + row.prefix + ")"
+			}
+			names = append(names, name)
+		}
+		rows = append(rows, []string{group.name, group.unique, strings.Join(names, ", "), group.kind, group.comment})
+	}
+	return rows, nil
 }

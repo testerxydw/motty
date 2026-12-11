@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func externalEditSetup(t *testing.T) (*State, *Session, *workbenchSFTPRemote, *o
 		opened.paths = append(opened.paths, path)
 		return opened.err
 	}
-	state.options.EditPollInterval = 5 * time.Millisecond
+	state.options.EditQuietPeriod = 5 * time.Millisecond
 	return state, session, remote, opened
 }
 
@@ -48,6 +49,65 @@ func remoteText(remote *workbenchSFTPRemote, name string) string {
 	remote.mu.Lock()
 	defer remote.mu.Unlock()
 	return string(remote.files[name])
+}
+
+func TestExternalEditSelectedFiles(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unreadable=%t", broken), func(t *testing.T) {
+			state, session, remote, opened := externalEditSetup(t)
+			view := session.files
+			remote.mu.Lock()
+			for _, name := range []string{"alpha.conf", "worker.conf"} {
+				remote.entries[view.path] = append(remote.entries[view.path], workbenchFileInfo{name: name, mode: 0o644})
+				remote.files[view.path+"/"+name] = []byte(name)
+			}
+			if broken {
+				delete(remote.files, view.path+"/alpha.conf")
+			}
+			remote.mu.Unlock()
+			state.listSFTP(view, view.path)
+			waitSFTP(t, state, session, func(v *sftpView) bool { return !v.busy && len(v.rows) == 4 })
+			for i := range view.rows {
+				view.rows[i].selected = !view.rows[i].entry.IsDir()
+			}
+			if !sftpMenuRowIDs(state.sftpMenuRows(session, view))[hitSFTPMenuEdit] {
+				t.Fatal("Edit is missing for multiple remote files")
+			}
+			state.chooseSFTPMenu(hitSFTPMenuEdit)
+			menu := state.sftpMenuRows(session, view)
+			for _, row := range menu.entries[:menu.count] {
+				if row.item.ID == hitSFTPMenuEdit && !row.item.Disabled {
+					t.Fatal("Edit accepted another batch while the reader was busy")
+				}
+			}
+			// Subsequent reads must still belong to the selection that was opened.
+			for i := range view.rows {
+				view.rows[i].selected = false
+			}
+			names := []string{"alpha.conf", "notes.txt", "worker.conf"}
+			if broken {
+				names = names[1:]
+			}
+			waitFor(t, state, func() bool { return len(opened.paths) == len(names) })
+			for _, name := range names {
+				edit := state.editForRemote(session.ID, "/home/test/"+name)
+				if edit == nil {
+					t.Fatalf("missing edit for %s", name)
+				}
+				if err := os.WriteFile(edit.local, []byte("saved "+name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitFor(t, state, func() bool {
+				for _, name := range names {
+					if remoteText(remote, "/home/test/"+name) != "saved "+name {
+						return false
+					}
+				}
+				return true
+			})
+		})
+	}
 }
 
 func TestEditingInTheSystemEditorSendsEverySaveBack(t *testing.T) {
@@ -131,14 +191,58 @@ func TestAFileThatChangedOnTheServerIsNotReplacedUnasked(t *testing.T) {
 	waitFor(t, state, func() bool { return remoteText(remote, "/home/test/notes.txt") == "mine again\n" })
 }
 
+func TestExternalEditConflictWaitsForTheNextFileInTheBatch(t *testing.T) {
+	state, session, remote, _ := externalEditSetup(t)
+	view := session.files
+	first, next := "/home/test/notes.txt", "/home/test/docs/guide.md"
+	state.openNextExternalEdit(session, view, []string{first, next})
+	// Deliver the first file and leave the second read pending in the UI.
+	timer := time.NewTimer(waitBudget())
+	defer timer.Stop()
+	for state.editForRemote(session.ID, first) == nil {
+		select {
+		case result := <-view.worker.Results():
+			state.externalEditResult(session, view, result)
+		case <-timer.C:
+			t.Fatal("the first file did not open")
+		}
+	}
+	if !state.edits.opening.active || state.edits.opening.remote != next {
+		t.Fatal("the second file should still be opening")
+	}
+
+	edit := state.editForRemote(session.ID, first)
+	if err := os.WriteFile(edit.local, []byte("local changes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	remote.mu.Lock()
+	remote.files[first] = []byte("remote changes")
+	remote.mu.Unlock()
+	edit.saving = true
+	state.externalEditResult(session, view, sftpclient.Result{
+		Operation: sftpclient.OperationSaveText, Path: first, Err: sftpclient.ErrRemoteChanged,
+	})
+	state.askExternalConflict()
+	state.Click(hitFormSubmit)
+	if state.modal != modalForm || state.form.dialogError == "" || !edit.conflicted || !edit.asking {
+		t.Fatalf("Replace during the batch should keep the conflict visible with feedback: modal=%v, error=%q", state.modal, state.form.dialogError)
+	}
+	if got := remoteText(remote, first); got != "remote changes" {
+		t.Fatalf("remote file changed while the reader was occupied: %q", got)
+	}
+	waitFor(t, state, func() bool { return state.editForRemote(session.ID, next) != nil })
+	state.Click(hitFormSubmit)
+	waitFor(t, state, func() bool { return remoteText(remote, first) == "local changes" })
+}
+
 func TestAFileTheSystemWouldRunIsNotOpenedAsAnEdit(t *testing.T) {
 	state, session, _, opened := externalEditSetup(t)
 	opened.err = fmt.Errorf("%w: notes.txt", app.ErrExecutablePath)
 	clickSFTPRow(t, state, session.files, "notes.txt")
 	state.Click(hitSFTPEditExternal)
 	waitFor(t, state, func() bool { return session.files.errorText != "" })
-	if session.files.errorText != state.messages.Tools.ExtEditRefused || len(state.edits.list) != 0 || state.edits.watching {
-		t.Fatalf("error %q, %d edits, watching %v", session.files.errorText, len(state.edits.list), state.edits.watching)
+	if session.files.errorText != state.messages.Tools.ExtEditRefused || len(state.edits.list) != 0 {
+		t.Fatalf("error %q, %d edits", session.files.errorText, len(state.edits.list))
 	}
 	if len(opened.paths) != 1 {
 		t.Fatalf("opened %v", opened.paths)
@@ -164,15 +268,16 @@ func TestClosingTheSessionRemovesTheTemporaryCopyAndStopsLooking(t *testing.T) {
 	state, session, _, _ := externalEditSetup(t)
 	edit := startExternalEditOf(t, state, session, "notes.txt")
 	dir := edit.dir
-	if !state.edits.watching {
+	watch := edit.watch
+	if watch == nil {
 		t.Fatal("nothing is watching the open edit")
 	}
 	state.closeSession(session.ID)
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the folder stays: %v", err)
 	}
-	if len(state.edits.list) != 0 || state.edits.watching {
-		t.Fatalf("%d edits, watching %v", len(state.edits.list), state.edits.watching)
+	if len(state.edits.list) != 0 {
+		t.Fatalf("%d edits", len(state.edits.list))
 	}
 }
 
@@ -180,9 +285,74 @@ func TestAnEditOfTheSameFileIsNotOpenedTwice(t *testing.T) {
 	state, session, _, opened := externalEditSetup(t)
 	startExternalEditOf(t, state, session, "notes.txt")
 	state.Click(hitSFTPEditExternal)
-	if len(state.edits.list) != 1 || len(opened.paths) != 2 || opened.paths[0] != opened.paths[1] {
+	waitFor(t, state, func() bool { return len(opened.paths) == 2 })
+	if len(state.edits.list) != 1 || opened.paths[0] != opened.paths[1] {
 		t.Fatalf("%d edits, opened %v", len(state.edits.list), opened.paths)
 	}
+}
+
+// Asking for a file again reads it again: the copy made earlier is only what the
+// server had then. The copy being replaced is not a save, so nothing goes back.
+func TestOpeningAnIdleEditAgainBringsItUpToDate(t *testing.T) {
+	state, session, remote, opened := externalEditSetup(t)
+	edit := startExternalEditOf(t, state, session, "notes.txt")
+	local := edit.local
+	remote.mu.Lock()
+	remote.files["/home/test/notes.txt"] = []byte("changed on the server\n")
+	remote.mu.Unlock()
+
+	state.Click(hitSFTPEditExternal)
+	waitFor(t, state, func() bool { return len(opened.paths) == 2 })
+	if len(state.edits.list) != 1 || opened.paths[1] != local {
+		t.Fatalf("%d edits, opened %v", len(state.edits.list), opened.paths)
+	}
+	if data, err := os.ReadFile(local); err != nil || string(data) != "changed on the server\n" {
+		t.Fatalf("the copy was not refreshed: %q, %v", data, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	state.Wake()
+	if state.modal != modalNone || state.edits.list[0].saving || state.edits.list[0].dirty ||
+		remoteText(remote, "/home/test/notes.txt") != "changed on the server\n" {
+		t.Fatalf("refreshing was taken for a save: modal %d, remote %q", state.modal, remoteText(remote, "/home/test/notes.txt"))
+	}
+
+	// The refreshed copy is the base of the next save.
+	if err := os.WriteFile(local, []byte("after refresh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, state, func() bool { return remoteText(remote, "/home/test/notes.txt") == "after refresh\n" })
+	if state.modal != modalNone {
+		t.Fatalf("modal %d", state.modal)
+	}
+}
+
+// A copy the user deleted must not leave the file unopenable: asking again
+// downloads it again instead of handing the editor a path that is gone.
+func TestOpeningAnEditWhoseCopyWasDeletedDownloadsItAgain(t *testing.T) {
+	state, session, remote, opened := externalEditSetup(t)
+	edit := startExternalEditOf(t, state, session, "notes.txt")
+	if err := os.Remove(edit.local); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	state.Wake()
+
+	state.Click(hitSFTPEditExternal)
+	waitFor(t, state, func() bool { return len(opened.paths) == 2 || session.files.errorText != "" })
+	if session.files.errorText != "" || len(state.edits.list) != 1 {
+		t.Fatalf("error %q, %d edits", session.files.errorText, len(state.edits.list))
+	}
+	local := state.edits.list[0].local
+	if opened.paths[1] != local {
+		t.Fatalf("opened %v, edit at %q", opened.paths, local)
+	}
+	if data, err := os.ReadFile(local); err != nil || string(data) != "hello world" {
+		t.Fatalf("downloaded copy %q, %v", data, err)
+	}
+	if err := os.WriteFile(local, []byte("saved again\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, state, func() bool { return remoteText(remote, "/home/test/notes.txt") == "saved again\n" })
 }
 
 func TestLocalNamesKeepTheExtensionAndDropTheDangerousCharacters(t *testing.T) {
@@ -455,20 +625,42 @@ func TestKeepingARevertedCopyStillReportsTheServerConflict(t *testing.T) {
 	}
 }
 
-func TestAnOldExternalEditWatcherCannotStopItsReplacement(t *testing.T) {
-	state, session, _, _ := externalEditSetup(t)
-	startExternalEditOf(t, state, session, "notes.txt")
-	old := state.edits.stop
-	state.stopWatchingExternalEdits()
-	state.watchExternalEdits()
-	current := state.edits.stop
-	state.finishExternalEditWatch(old)
-	state.stopWatchingExternalEdits()
-	select {
-	case <-current:
-	default:
-		t.Fatal("the replacement watcher lost its stop signal")
+// An open edit the editor leaves alone costs nothing: no wake is asked for and
+// no read runs until the folder reports a write, and one write asks for the read
+// and the quiet-period look that sends it, no more.
+func TestAnUntouchedExternalEditSchedulesNothing(t *testing.T) {
+	state, session, remote, _ := externalEditSetup(t)
+	var mu sync.Mutex
+	var asked []time.Duration
+	state.options.PostAfter = func(d time.Duration, fn func()) func() {
+		mu.Lock()
+		asked = append(asked, d)
+		mu.Unlock()
+		return func() {}
 	}
+	edit := startExternalEditOf(t, state, session, "notes.txt")
+	settle := func() int {
+		for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); {
+			state.Wake()
+			time.Sleep(5 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return len(asked)
+	}
+	// A platform may report the copy's own creation once, just after the watch
+	// opens; reading it finds nothing new. What must not happen is a wake that
+	// comes back on its own.
+	opened := settle()
+	if idle := settle(); idle != opened || edit.looking || !edit.lookAt.IsZero() {
+		t.Fatalf("an untouched edit kept asking for wakes: %d then %d, looking=%v lookAt=%v", opened, idle, edit.looking, edit.lookAt)
+	}
+	if err := os.WriteFile(edit.local, []byte("written once"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, state, func() bool {
+		return remoteText(remote, "/home/test/notes.txt") == "written once" && !state.edits.list[0].saving
+	})
 }
 
 func TestOversizedExternalEditIsReportedAndCanBeCorrected(t *testing.T) {

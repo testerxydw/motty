@@ -20,6 +20,7 @@ const (
 	windowTabStart
 	windowTabWorkspace
 	windowTabFile
+	windowTabDatabase
 	windowTabSettings
 )
 
@@ -30,9 +31,9 @@ type windowTab struct {
 }
 
 // baseTabCount is how many tabs the bar has before the settings page is put
-// where it belongs: the workspace tabs, then the file managers.
+// where it belongs: workspace, file-manager and database tabs.
 func (state *State) baseTabCount() int {
-	count := len(state.workspaceTabs)
+	count := len(state.workspaceTabs) + state.databaseTabCount()
 	for _, tab := range state.sftpTabs {
 		if tab != nil && !tab.closed {
 			count++
@@ -41,8 +42,7 @@ func (state *State) baseTabCount() int {
 	return count
 }
 
-// baseTabAt names the tab at index among the workspace and file tabs, in the
-// order the bar shows them.
+// baseTabAt names the tab at index before the settings page is placed.
 func (state *State) baseTabAt(index int) (windowTab, bool) {
 	if index < 0 {
 		return windowTab{}, false
@@ -51,6 +51,10 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 		return windowTab{kind: windowTabWorkspace, id: uint32(state.workspaceTabs[index].ID)}, true
 	}
 	index -= len(state.workspaceTabs)
+	if id, ok := state.databaseWindowIDAt(index); ok {
+		return windowTab{kind: windowTabDatabase, id: id}, true
+	}
+	index -= state.databaseTabCount()
 	for _, tab := range state.sftpTabs {
 		if tab == nil || tab.closed {
 			continue
@@ -63,7 +67,7 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 	return windowTab{}, false
 }
 
-// baseTabIndex is where a workspace or file tab stands before the settings
+// baseTabIndex is where a runtime or workspace tab stands before the settings
 // page is placed, or -1 when the tab is not on the bar.
 func (state *State) baseTabIndex(tab windowTab) int {
 	switch tab.kind {
@@ -73,8 +77,20 @@ func (state *State) baseTabIndex(tab windowTab) int {
 				return index
 			}
 		}
-	case windowTabFile:
+	case windowTabDatabase:
 		index := len(state.workspaceTabs)
+		for id := 0; id < state.databaseTabCount(); id++ {
+			candidate, ok := state.databaseWindowIDAt(id)
+			if !ok {
+				break
+			}
+			if candidate == tab.id {
+				return index
+			}
+			index++
+		}
+	case windowTabFile:
+		index := len(state.workspaceTabs) + state.databaseTabCount()
 		for _, candidate := range state.sftpTabs {
 			if candidate == nil || candidate.closed {
 				continue
@@ -159,6 +175,10 @@ func (state *State) activeWindowTab() (windowTab, bool) {
 		if state.sftpTabIndex(state.activeSFTPTab) >= 0 {
 			return windowTab{kind: windowTabFile, id: state.activeSFTPTab}, true
 		}
+	case sectionDatabaseView:
+		if state.databaseTabIndex(state.databaseActiveTabID()) >= 0 {
+			return windowTab{kind: windowTabDatabase, id: state.databaseActiveTabID()}, true
+		}
 	case sectionSettings:
 		if state.settingsTabShown() {
 			return windowTab{kind: windowTabSettings}, true
@@ -178,6 +198,8 @@ func (state *State) activateWindowTab(tab windowTab) bool {
 		return true
 	case windowTabFile:
 		return state.activateSFTPTab(tab.id)
+	case windowTabDatabase:
+		return state.activateDatabaseTab(tab.id)
 	case windowTabSettings:
 		return state.activateSettingsTab()
 	}
@@ -200,6 +222,55 @@ func (state *State) workspaceInsertIndex(slot int, source layoutcore.WorkspaceID
 	return index
 }
 
+// settingsPlaceAfterWorkspaceDrop returns the settings tab's display index
+// after a workspace drop on the horizontal bar moves source (or inserts a new
+// workspace tab when source is zero) to drop.slot.
+func (state *State) settingsPlaceAfterWorkspaceDrop(drop tabDrop, source layoutcore.WorkspaceID) (int, bool) {
+	if drop.kind != dropReorder || !drop.hasSlot {
+		return -1, false
+	}
+	place := state.settingsTabPlace()
+	if place < 0 {
+		return -1, false
+	}
+	if source == 0 {
+		if drop.slot <= place {
+			place++
+		}
+		return place, true
+	}
+	sourceSlot := state.windowTabIndex(windowTab{kind: windowTabWorkspace, id: uint32(source)})
+	if sourceSlot < 0 {
+		return -1, false
+	}
+	switch {
+	case sourceSlot < place && drop.slot > place:
+		place--
+	case sourceSlot > place && drop.slot <= place:
+		place++
+	}
+	return place, true
+}
+
+// placeSettingsTab anchors the settings tab so it sits at gap place among
+// the current base tabs.
+func (state *State) placeSettingsTab(place int) bool {
+	if place <= 0 {
+		state.settingsTabAnchor = windowTab{kind: windowTabStart}
+		return true
+	}
+	// Preserve an unanchored settings tab when it stays at the very end.
+	if state.settingsTabAnchor.kind == windowTabNone && place == state.baseTabCount() {
+		return true
+	}
+	anchor, ok := state.baseTabAt(place - 1)
+	if !ok {
+		return false
+	}
+	state.settingsTabAnchor = anchor
+	return true
+}
+
 // moveSettingsTab puts the settings tab at gap slot in the bar.
 func (state *State) moveSettingsTab(slot int) bool {
 	place := state.settingsTabPlace()
@@ -210,16 +281,7 @@ func (state *State) moveSettingsTab(slot int) bool {
 	if at > place {
 		at--
 	}
-	if at == 0 {
-		state.settingsTabAnchor = windowTab{kind: windowTabStart}
-		return true
-	}
-	anchor, ok := state.baseTabAt(at - 1)
-	if !ok {
-		return false
-	}
-	state.settingsTabAnchor = anchor
-	return true
+	return state.placeSettingsTab(at)
 }
 
 // windowTabOptions lists the bar's tabs in display order, for the arrow keys
@@ -247,6 +309,10 @@ func (state *State) windowTabOptionsOrdered() []components.TabOption {
 					options = append(options, option)
 					break
 				}
+			}
+		case windowTabDatabase:
+			if window := state.databaseWindowByID(tab.id); window != nil {
+				options = append(options, components.TabOption{ID: databaseTabID(tab.id), Label: state.databaseTabTitle(window)})
 			}
 		case windowTabSettings:
 			options = append(options, components.TabOption{ID: hitSettingsTab, Label: state.messages.NavSettings})

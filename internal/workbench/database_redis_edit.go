@@ -346,13 +346,19 @@ func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor str
 	w.invalidate()
 	go func() {
 		data, err := loadRedisEditorData(ctx, client, editor.key, editor.kind, cursor, offset)
+		discard := func() {
+			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
+				w.running, w.commandCancel, editor.loading = false, nil, false
+			}
+		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
 				return
 			}
 			w.running, w.commandCancel, editor.loading = false, nil, false
 			if err != nil {
-				editor.error = err.Error()
+				editor.error = w.databaseErrorText(err)
 			} else {
 				editor.pageCursor = cursor
 				editor.apply(data)
@@ -361,7 +367,7 @@ func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor str
 				}
 			}
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
 }
 
@@ -559,10 +565,14 @@ func (w *databaseWindow) submitRedisEditor(action databaseRedisEditAction) {
 	w.pendingWrite.redisEditor = true
 }
 
-func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
+func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) bool {
 	editor := w.redisEditor
 	if editor == nil || w.client == nil {
-		return
+		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		return false
+	}
+	if w.rejectReadOnlyWrite() {
+		return false
 	}
 	client, generation := w.client, w.generation
 	w.commandSerial++
@@ -589,28 +599,35 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 				detail, detailErr = loadRedisEditorData(ctx, client, editor.key, editor.kind, reloadCursor, editor.offset)
 			}
 		}
+		discard := func() {
+			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
+				w.running, w.commandCancel, editor.loading = false, nil, false
+			}
+		}
 		w.post(generation, func() {
+			defer w.drainWriteQueue()
 			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
 				return
 			}
 			w.running, w.commandCancel, editor.loading = false, nil, false
 			w.elapsed = time.Since(started)
 			if writeErr != nil {
-				w.resultError, editor.error = writeErr.Error(), writeErr.Error()
+				message := w.databaseErrorText(writeErr)
+				w.resultError, editor.error = message, message
 				w.invalidate()
 				return
 			}
 			w.result, w.resultColumns = inspection, append([]string(nil), inspection.Columns...)
 			w.resultError = ""
 			if inspectionErr != nil {
-				w.resultError = inspectionErr.Error()
+				w.resultError = w.databaseErrorText(inspectionErr)
 			}
 			if detailErr != nil {
 				if strings.EqualFold(databaseResultCell(inspection, 0, 1), "none") {
 					w.result.Notice = w.owner.messages.Database.RedisKeyGone
 					w.redisEditor, w.editDialog = nil, false
 				} else {
-					editor.error = detailErr.Error()
+					editor.error = w.databaseErrorText(detailErr)
 				}
 			} else {
 				editor.apply(detail)
@@ -621,8 +638,9 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) {
 			}
 			w.rebuildResultColumns()
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
+	return true
 }
 
 func (w *databaseWindow) declareRedisEditor(c ui.C) {
@@ -657,6 +675,7 @@ func (w *databaseWindow) declareRedisEditor(c ui.C) {
 				ui.Table(c, &editor.table, ui.TableSpec{
 					Rows: hitDatabaseWindowRedisRows, Columns: columns, Source: &editor.source,
 					Scrollbar: hitDatabaseWindowRedisScrollbar, ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
+					HorizontalScrollbar: hitDatabaseWindowRedisHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
 				}).Grow(1).Shrink(1)
 				if editor.table.Changed() {
 					w.selectRedisEditorRow()

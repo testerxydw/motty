@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Motty 数据库浏览器 · 单元格交互草图（第2/3点）</title>
+<style>
+:root{
+  --bg:#080a0d; --bg2:#0b0e13; --panel:#10141a; --line:#202832; --line2:#2c3643;
+  --ink:#e6edf3; --muted:#8b98a9; --dim:#5b6777;
+  --green:#3fb950; --green2:#7ee787; --blue:#58a6ff; --amber:#d29922; --red:#f85149;
+  --sel:#122136; --sel2:#1a3352; --cell:#0b2a4a; --cellline:#3b82f6;
+  --mono:"JetBrains Mono","IBM Plex Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --r:7px;
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.6;background:
+  radial-gradient(1100px 520px at 18% -8%,rgba(88,166,255,.09),transparent 60%),
+  radial-gradient(900px 500px at 92% 0%,rgba(126,231,135,.055),transparent 55%),
+  linear-gradient(180deg,#090b0f 0%,#080a0d 100%);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+.hidden{display:none!important}
+.mono{font-family:var(--mono)}
+.board{max-width:1560px;margin:0 auto;padding:28px 28px 70px}
+.masthead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:start;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--blue);display:flex;align-items:center;gap:9px}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--blue)}
+h1{font-size:clamp(23px,2.1vw,30px);line-height:1.24;letter-spacing:-.02em;margin:9px 0 7px;font-weight:650}
+h1 em{font-style:normal;color:var(--blue)}
+.lede{max-width:880px;color:var(--muted);font-size:13.5px;margin:0}
+.lede b{color:var(--ink);font-weight:550}
+.meta{display:flex;flex-direction:column;gap:8px;align-items:flex-end;font-family:var(--mono);font-size:11px;color:var(--dim);white-space:nowrap}
+.meta .status{border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.08);color:var(--blue);border-radius:999px;padding:4px 12px;letter-spacing:.06em}
+.switcher{display:flex;align-items:center;gap:12px;margin:18px 0 14px;flex-wrap:wrap}
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:#0d1116}
+.seg button{padding:8px 16px;font-size:12.5px;color:var(--muted);border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:#17202b;color:var(--ink);box-shadow:inset 0 -2px 0 var(--blue)}
+.seg button .k{font-family:var(--mono);font-size:10px;color:var(--dim);margin-right:6px}
+.hintline{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+
+.app{position:relative;border:1px solid var(--line2);border-radius:11px;overflow:hidden;background:var(--bg2);
+  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.025) inset;height:660px;display:flex;flex-direction:column;min-width:0}
+.titlebar{height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;background:#0d1116;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);flex:0 0 auto}
+.brand{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--dim)}
+.brand b{color:var(--green2);font-weight:600}
+.win-actions{margin-left:auto;display:flex;gap:12px;color:var(--dim);font-family:var(--mono);font-size:10.5px}
+.app-body{display:grid;grid-template-columns:210px minmax(0,1fr);flex:1;min-height:0}
+.objs{border-right:1px solid var(--line);background:#0b0f14;padding:9px 8px;display:flex;flex-direction:column;min-height:0}
+.objs-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ink);padding:0 2px 7px;font-weight:550}
+.obj-search{height:27px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;gap:6px;padding:0 7px;color:var(--dim);font-size:11px;background:#0e1218}
+.obj-list{margin-top:7px;flex:1;overflow:auto;font-size:11.5px}
+.tree-db{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:4px;color:var(--ink)}
+.tree-db .ico{color:var(--amber)}
+.tree-table{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 26px;border-radius:4px;color:var(--muted);white-space:nowrap;border-left:2px solid transparent}
+.tree-table.on{background:var(--sel);color:var(--ink);border-left-color:var(--green2)}
+.tree-table .ico{color:var(--blue);opacity:.8}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+.tabline{height:36px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line)}
+.dbtab{position:relative;height:100%;display:flex;align-items:center;gap:8px;padding:0 4px;margin-right:16px;font-size:12px;color:var(--muted);white-space:nowrap}
+.dbtab.on{color:var(--ink)}
+.dbtab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--green2)}
+.tbadge{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:-.03em;border:1px solid}
+.tbadge.mysql{background:rgba(210,153,34,.14);border-color:rgba(210,153,34,.5);color:#e3b341}
+.tbadge.redis{background:rgba(248,81,73,.12);border-color:rgba(248,81,73,.5);color:#ffa198}
+.tabline .right{margin-left:auto;display:flex;align-items:center;gap:9px}
+.conn{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);white-space:nowrap}
+.conn .dot{width:6px;height:6px;border-radius:50%;background:var(--green)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border-radius:5px;border:1px solid var(--line2);background:#141a22;color:var(--ink);font-size:11.5px;white-space:nowrap}
+.btn:hover{background:#1a222c;border-color:#3a4757}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.default{background:#1f6feb;border-color:#2f81f7;color:#fff}
+.btn.sm{height:23px;padding:0 8px;font-size:11px}
+.btn[disabled]{opacity:.35;cursor:not-allowed}
+.divider-v{width:1px;height:16px;background:var(--line);margin:0 2px}
+.page{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px 12px 6px;gap:6px}
+.crumb{font-family:var(--mono);font-size:12px;color:var(--ink);font-weight:600}
+.crumb .sep{color:var(--dim);margin:0 4px;font-weight:400}
+.stats{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.stats b{color:var(--muted)}
+.filterbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border:1px solid var(--line);background:#0d1218;border-radius:6px;padding:5px 7px}
+.filterbar .fl{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--blue)}
+.filterbar input{height:24px;border:1px solid var(--line2);border-radius:4px;background:#0a0e13;color:var(--ink);font-family:var(--mono);font-size:11px;padding:0 8px;outline:0;min-width:190px}
+.filterbar select{height:24px;border:1px solid var(--line2);border-radius:4px;background:#0a0e13;color:var(--muted);font-size:11px;padding:0 6px;outline:0}
+.chips{display:flex;align-items:center;gap:5px;height:22px;overflow:hidden}
+.chip{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 7px;border:1px solid rgba(88,166,255,.35);border-radius:999px;background:rgba(88,166,255,.08);font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+.chip b{color:var(--blue);font-weight:500}
+.chip .x{color:var(--dim);cursor:pointer}
+.tblwrap{flex:1;min-height:0;border:1px solid var(--line2);border-radius:7px;overflow:hidden;position:relative;background:#0d1218}
+table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px}
+thead th{position:sticky;top:0;background:#121922;text-align:left;padding:6px 9px;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line2);white-space:nowrap}
+thead th .f{color:var(--blue);font-size:9px;margin-left:5px}
+tbody td{padding:5px 9px;border-bottom:1px solid #161d26;color:var(--muted);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:nth-child(even){background:rgba(255,255,255,.012)}
+tbody tr.sel td{background:var(--sel2)}
+td.cell-active{background:var(--cell)!important;box-shadow:inset 0 0 0 1.5px var(--cellline);color:var(--ink)}
+td .lng{color:var(--muted)}
+.inspector{border:1px solid var(--line2);border-radius:7px;background:#0d1218;flex:0 0 auto;overflow:hidden}
+.inspector .ihead{height:30px;display:flex;align-items:center;gap:8px;padding:0 9px;border-bottom:1px solid var(--line);font-size:11.5px}
+.inspector .ihead .tag{font-family:var(--mono);font-size:9px;letter-spacing:.08em;color:var(--blue);border:1px solid rgba(88,166,255,.35);background:rgba(88,166,255,.08);padding:2px 7px;border-radius:999px}
+.inspector .ihead .meta{margin-left:auto;display:flex;gap:9px;font-family:var(--mono);font-size:9.5px;color:var(--dim)}
+.inspector .itools{display:flex;align-items:center;gap:5px;padding:6px 9px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.inspector .ival{padding:7px 10px;font-family:var(--mono);font-size:11px;color:var(--ink);max-height:64px;overflow:auto;line-height:1.55;white-space:pre-wrap}
+
+/* 右键菜单 */
+.ctxmenu{position:absolute;z-index:30;width:214px;background:#111820;border:1px solid var(--line2);border-radius:8px;box-shadow:0 18px 50px rgba(0,0,0,.6);padding:5px;display:none}
+.ctxmenu.show{display:block}
+.ctxmenu .mi{display:flex;align-items:center;gap:9px;height:29px;padding:0 9px;border-radius:5px;font-size:11.5px;color:var(--ink)}
+.ctxmenu .mi:hover{background:#1a2431}
+.ctxmenu .mi.dim{color:var(--dim)}
+.ctxmenu .mi .ic{width:15px;font-family:var(--mono);font-size:11px;color:var(--blue);text-align:center}
+.ctxmenu .mi .sc{margin-left:auto;font-family:var(--mono);font-size:9px;color:var(--dim)}
+.ctxmenu .mi.hl{background:rgba(88,166,255,.12)}
+.ctxmenu .sep{height:1px;background:var(--line);margin:5px 4px}
+.ctxmenu .hint{font-size:9.5px;color:var(--dim);padding:4px 9px 2px;font-family:var(--mono)}
+.ctxmenu .new{color:var(--green2)}
+.ctxmenu .new .ic{color:var(--green2)}
+.ctxmenu .old{color:var(--dim);text-decoration:line-through}
+.ctxmenu .old .ic{color:var(--dim)}
+
+/* 弹窗 */
+.overlay{position:absolute;inset:0;z-index:40;background:rgba(3,5,8,.66);display:none;align-items:center;justify-content:center}
+.overlay.show{display:flex}
+.dlg{width:520px;background:#111820;border:1px solid var(--line2);border-radius:10px;box-shadow:0 24px 70px rgba(0,0,0,.65);overflow:hidden}
+.dlg .dh{padding:13px 16px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.dlg .dh .sub{font-size:10.5px;color:var(--dim);font-weight:400;margin-top:3px;font-family:var(--mono)}
+.dlg .db{padding:14px 16px;display:flex;flex-direction:column;gap:11px}
+.fld label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:5px}
+.fld input,.fld textarea{width:100%;border:1px solid var(--line2);border-radius:5px;background:#0a0e13;color:var(--ink);font-family:var(--mono);font-size:11.5px;padding:8px 9px;outline:0}
+.fld textarea{min-height:62px;resize:vertical;line-height:1.55}
+.note{font-size:10.5px;color:var(--amber);background:rgba(210,153,34,.08);border:1px solid rgba(210,153,34,.3);border-radius:6px;padding:8px 10px;line-height:1.5}
+.note b{color:#e3b341}
+.sql{font-family:var(--mono);font-size:10px;color:var(--muted);background:#0a0e13;border:1px solid var(--line);border-radius:5px;padding:8px 9px;white-space:pre-wrap;line-height:1.5}
+.sql .kw{color:var(--blue)} .sql .val{color:var(--green2)}
+.dlg .df{padding:11px 16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+
+/* 批注 */
+.callout{margin-top:14px;border:1px solid var(--line2);border-radius:8px;background:#0c1117;padding:13px 15px}
+.callout h3{margin:0 0 8px;font-size:12px;color:var(--blue);font-family:var(--mono);letter-spacing:.04em}
+.callout ul{margin:0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.8}
+.callout ul b{color:var(--ink)}
+.callout code{font-family:var(--mono);font-size:11px;color:var(--green2)}
+.legend{display:flex;gap:14px;font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:10px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="masthead">
+    <div>
+      <div class="eyebrow">Design Sketch · Batch 6 · Points 2 &amp; 3</div>
+      <h1>筛选态单元格预览 + <em>单元格级</em>复制/编辑</h1>
+      <p class="lede">复用现有单元格检查器，修复筛选后预览失效；右键菜单新增 <b>复制单元格</b> 与 <b>编辑单元格</b>，与整行操作并存。草图基于真实代码结构，非最终实现。</p>
+    </div>
+    <div class="meta">
+      <span class="status">DRAFT · 待确认</span>
+      <span>docs/specs/006-database-browser/batch6/</span>
+      <span>主题：模拟 motty 深色应用</span>
+    </div>
+  </div>
+
+  <div class="switcher">
+    <div class="seg" id="seg">
+      <button class="on" data-s="s1"><span class="k">S1</span>筛选态 + 预览框</button>
+      <button data-s="s2"><span class="k">S2</span>右键菜单（新/旧）</button>
+      <button data-s="s3"><span class="k">S3</span>单元格编辑弹窗</button>
+    </div>
+    <div class="hintline" id="hint">筛选应用后，预览框仍应可用（修复 rebuildResultColumns 清空 previewRow）</div>
+  </div>
+
+  <div class="app">
+    <div class="titlebar">
+      <span class="brand">MOTTY · <b>WORKBENCH</b></span>
+      <span class="mono" style="color:var(--dim)">tgfsom @ 192.168.115.68</span>
+      <span class="win-actions">—&nbsp; □&nbsp; ×</span>
+    </div>
+    <div class="app-body">
+      <aside class="objs">
+        <div class="objs-head"><span>数据库对象</span><span style="color:var(--dim)">⋯</span></div>
+        <div class="obj-search">⌕ 搜索表 / 字段</div>
+        <div class="obj-list">
+          <div class="tree-db"><span class="ico">▣</span> tgfsom</div>
+          <div class="tree-table on"><span class="ico">▤</span> t_gfs_volume</div>
+          <div class="tree-table"><span class="ico">▤</span> t_gfs_node</div>
+          <div class="tree-table"><span class="ico">▤</span> t_order</div>
+          <div class="tree-table"><span class="ico">▤</span> t_user</div>
+        </div>
+      </aside>
+      <main class="main">
+        <div class="tabline">
+          <div class="dbtab on"><span class="tbadge mysql">MY</span> tgfsom — MySQL <span style="color:var(--dim)">×</span></div>
+          <div class="dbtab"><span class="tbadge redis">RE</span> cache — Redis <span style="color:var(--dim)">×</span></div>
+          <div class="right"><span class="conn"><i class="dot"></i>已连接</span></div>
+        </div>
+        <div class="page">
+          <div class="crumb">tgfsom <span class="sep">›</span> t_gfs_volume <span class="sep">›</span> 数据</div>
+          <div class="stats">共 <b>1,284</b> 行 · 当前页 51–100 · 已应用筛选</div>
+
+          <div class="filterbar">
+            <span class="fl">筛选</span>
+            <select><option>快速筛选</option><option>列条件</option></select>
+            <input value="volume" placeholder="输入筛选值…">
+            <button class="btn sm default">应用</button>
+            <button class="btn sm ghost">重置</button>
+            <div class="divider-v"></div>
+            <span style="font-family:var(--mono);font-size:10px;color:var(--dim)">12 条匹配</span>
+          </div>
+          <div class="chips">
+            <span class="chip">快速筛选 <b>“volume”</b> <span class="x">×</span></span>
+          </div>
+
+          <div class="tblwrap" id="tblwrap">
+            <table>
+              <thead><tr><th style="width:38px">#</th><th>id <span class="f">▾</span></th><th>name <span class="f">▾</span></th><th>volume</th><th>remark</th><th>updated_at</th></tr></thead>
+              <tbody>
+                <tr><td>51</td><td>1051</td><td>vol-alpha</td><td>volume-a-01</td><td class="lng">常规卷</td><td>2026-12-01 09:12</td></tr>
+                <tr class="sel"><td>52</td><td>1052</td><td>vol-bravo</td><td class="cell-active" id="activeCell">volume-b-02 ␣</td><td class="lng">包含一段较长的备注文本，用于演示下方预览框…</td><td>2026-12-02 14:33</td></tr>
+                <tr><td>53</td><td>1053</td><td>vol-charlie</td><td>volume-c-03</td><td class="lng">—</td><td>2026-12-03 11:08</td></tr>
+                <tr><td>54</td><td>1054</td><td>vol-delta</td><td>volume-d-04</td><td class="lng">NULL</td><td>2026-12-04 16:41</td></tr>
+                <tr><td>55</td><td>1055</td><td>vol-echo</td><td>volume-e-05</td><td class="lng">常规卷</td><td>2026-12-05 08:27</td></tr>
+              </tbody>
+            </table>
+
+            <!-- 场景2：右键菜单 -->
+            <div class="ctxmenu" id="ctxmenu" style="left:290px;top:150px">
+              <div class="hint">单元格 "volume-b-02"（第52行 · volume 列）</div>
+              <div class="mi new hl"><span class="ic">⧉</span> 复制单元格 <span class="sc">NEW</span></div>
+              <div class="mi new"><span class="ic">✎</span> 编辑单元格 <span class="sc">NEW</span></div>
+              <div class="sep"></div>
+              <div class="mi"><span class="ic">▤</span> 复制整行</div>
+              <div class="mi"><span class="ic">✎</span> 编辑整行</div>
+              <div class="mi"><span class="ic">{ }</span> 复制为 INSERT</div>
+              <div class="sep"></div>
+              <div class="mi dim" style="color:#ffa198"><span class="ic" style="color:#ffa198">✕</span> 删除该行</div>
+            </div>
+          </div>
+
+          <!-- 场景1：预览检查器 -->
+          <div class="inspector" id="inspector">
+            <div class="ihead">
+              <span class="tag">单元格预览</span>
+              <span>第 52 行 · volume 列</span>
+              <span class="meta"><span>长度 13</span><span>·</span><span>值类型 VARCHAR</span></span>
+            </div>
+            <div class="itools">
+              <button class="btn sm">{ } 格式化 JSON</button>
+              <button class="btn sm">⧉ 复制单元格</button>
+              <button class="btn sm default">✎ 编辑单元格</button>
+              <div class="divider-v"></div>
+              <button class="btn sm ghost">✎ 编辑整行</button>
+              <span style="margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--dim)">筛选态保持可用</span>
+            </div>
+            <div class="ival" id="ival">volume-b-02</div>
+          </div>
+        </div>
+
+        <!-- 场景3：单元格编辑弹窗 -->
+        <div class="overlay" id="overlay">
+          <div class="dlg">
+            <div class="dh">编辑单元格<div class="sub">t_gfs_volume · 第52行 · 列 volume</div></div>
+            <div class="db">
+              <div class="fld">
+                <label>原值</label>
+                <div class="sql">volume-b-02</div>
+              </div>
+              <div class="fld">
+                <label>新值</label>
+                <textarea>volume-b-02-updated</textarea>
+              </div>
+              <div class="note">仅更新该单元格。WHERE 仍按原始行值定位；<b>若表内存在完全相同的行，会一并更新</b>，请先确认唯一性。影响行数将在保存后回报。</div>
+              <div class="fld">
+                <label>将要执行的语句</label>
+                <div class="sql"><span class="kw">UPDATE</span> `tgfsom`.`t_gfs_volume`
+  <span class="kw">SET</span> `volume` = <span class="val">?</span>
+  <span class="kw">WHERE</span> `id` &lt;=&gt; <span class="val">?</span> <span class="kw">AND</span> …</div>
+              </div>
+            </div>
+            <div class="df">
+              <button class="btn" onclick="document.getElementById('overlay').classList.remove('show')">取消</button>
+              <button class="btn default">确认写入</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><i style="background:var(--cell);border:1px solid var(--cellline)"></i>当前选中单元格（蓝色描边）</span>
+    <span><i style="background:var(--sel2)"></i>选中行</span>
+    <span style="color:var(--green2)">NEW = 本次新增项</span>
+  </div>
+
+  <div class="callout">
+    <h3>设计要点（对应探查事实）</h3>
+    <ul>
+      <li><b>第2点根因</b>：<code>rebuildResultColumns()</code>（database_window.go:1053-1055）在筛选重载时把 <code>previewRow=-1</code>，导致检查器禁用。修复点为筛选后保留首行命中或在结果非空时不重置。</li>
+      <li><b>单元格命中已具备</b>：<code>pointer()</code>（database_window.go:1651-1672）已用 <code>CellRect</code> 定位；右键当前只 <code>w.table.Select(row)</code>，需补一次同样的坐标命中来设置 <code>previewColumn</code>。</li>
+      <li><b>复制单元格已存在</b>：<code>copyPreviewCell()</code>（database_browser_page.go:877-884）仅在检查器工具栏；右键菜单（:399-422）缺此项，加一个新 hit ID 即可复用。</li>
+      <li><b>编辑整行 vs 单元格</b>：<code>openResultEditor()</code>（database_edit.go:232-269）当前为全列字段；单元格模式只 SET 单列，WHERE 保留原值定位并回报 Affected 行数。</li>
+      <li><b>去耦合</b>：新 hit ID 放 database_hits.go；菜单项在 database_browser_page.go；文案仅加 internal/i18n/database.go；不触碰 viva，不改共享结构体。</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+const hints={s1:"筛选应用后，预览框仍应可用（修复 rebuildResultColumns 清空 previewRow）",
+ s2:"右键菜单：新增“复制单元格 / 编辑单元格”，与整行操作并存",
+ s3:"单元格编辑弹窗：只 SET 目标列，WHERE 按原值定位并回报影响行数"};
+document.querySelectorAll('#seg button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('#seg button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');const s=b.dataset.s;
+  document.getElementById('inspector').classList.toggle('hidden',s!=='s1');
+  document.getElementById('ctxmenu').classList.toggle('show',s==='s2');
+  document.getElementById('overlay').classList.toggle('show',s==='s3');
+  document.querySelectorAll('#tblwrap table tbody tr').forEach(r=>r.classList.toggle('sel',r.children[1].textContent==='1052'));
+  document.getElementById('hint').textContent=hints[s];
+}));
+</script>
+</body>
+</html>

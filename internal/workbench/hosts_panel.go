@@ -14,6 +14,7 @@ var (
 	hitHostsPanel         = tree.ID(hostsPanelHits, "toggle")
 	hitHostsPanelClose    = tree.ID(hostsPanelHits, "close")
 	hitHostsPanelNew      = tree.ID(hostsPanelHits, "new-host")
+	hitHostsPanelNewGroup = tree.ID(hostsPanelHits, "new-group")
 	hitHostsPanelManage   = tree.ID(hostsPanelHits, "manage")
 	hitHostsPanelSearch   = tree.ID(hostsPanelHits, "search")
 	hitHostsPanelDivider  = tree.ID(hostsPanelHits, "divider")
@@ -42,8 +43,6 @@ const (
 	hostsPanelIndent   = float32(20)
 	hostsPanelBadge    = float32(16)
 	hostsPanelLight    = float32(10)
-	// hostsPanelEdge is the strip the divider takes beside the panel's own line.
-	hostsPanelEdge = float32(6)
 )
 
 // hostsPanel is the session manager's state. The rows are the group hierarchy
@@ -55,18 +54,21 @@ type hostsPanel struct {
 	resizing bool
 	// selected is the host row last chosen; it is the panel's own, as the hosts
 	// page keeps its selection for its own list.
-	selected uint32
-	search   ui.Field
+	selected                      uint32
+	batch                         hostsPanelBatch
+	batchDelete, batchGroupAction bool
+	search                        ui.Field
+	kind                          hostConnectionType
 	// body is the room below the header and search box; bounds is the whole
 	// panel, where a secondary press off a row offers the catalog's top-level
 	// actions.
 	body   gfx.Rect
 	bounds gfx.Rect
 	// stale says the rows no longer follow the catalog or the search.
-	stale     bool
-	filtering bool
-	hosts     []int
-	rows      []hostTreeRow
+	stale  bool
+	groups hostSearchGroups
+	hosts  []int
+	rows   []hostTreeRow
 
 	tree    ui.TreeState
 	node    func(int) ui.TreeNode
@@ -91,17 +93,6 @@ type hostsPanelRowDrawer struct {
 
 func (d *hostsPanelRowDrawer) paint(ctx *ui.DrawContext) { d.owner.paintHostsPanelRow(ctx, d.index) }
 
-// hostsPanelExtent is the width the panel takes from a content area of the
-// given width, its edge included; zero when it is closed or the area is too
-// narrow to share.
-func (state *State) hostsPanelExtent(frameWidth float32) float32 {
-	panel := &state.hostsPanel
-	if !panel.open || frameWidth < hostsPanelMinFrame {
-		return 0
-	}
-	return state.hostsPanelWidth(frameWidth) + 1
-}
-
 // hostsPanelWidth is the panel's width inside a content area of the given width.
 func (state *State) hostsPanelWidth(frameWidth float32) float32 {
 	width := state.hostsPanel.width
@@ -113,7 +104,7 @@ func (state *State) hostsPanelWidth(frameWidth float32) float32 {
 
 // hostsPanelVisible reports whether the window shows the panel now.
 func (state *State) hostsPanelVisible() bool {
-	return state.terminalPage() && state.hostsPanelExtent(state.toolbarDockFrame(state.viewport, true).Width) > 0
+	return state.terminalPage() && state.windowDockPlan(state.viewport).docked(sidePanelHosts)
 }
 
 func (state *State) toggleHostsPanel() {
@@ -144,6 +135,9 @@ func (state *State) clickHostsPanel(id gfx.ID) bool {
 // paint allocates, and the Tree asks for each row.
 func (state *State) hostsPanelFns() *hostsPanel {
 	panel := &state.hostsPanel
+	if state.initDatabaseSidebar() {
+		panel.stale = true
+	}
 	if panel.node != nil {
 		return panel
 	}
@@ -160,35 +154,96 @@ func (state *State) hostsPanelFns() *hostsPanel {
 }
 
 // rebuildHostsPanelRows lists the rows the panel shows: the hosts the panel's
-// search lets through, in the order the user chose for the hosts page, under the
-// groups the page has open.
+// search lets through, under the groups the page has open, then the database
+// virtual group and its matching profiles.
 func (state *State) rebuildHostsPanelRows() {
 	panel := &state.hostsPanel
 	panel.stale = false
-	words := strings.Fields(strings.ToLower(panel.search.Text()))
-	panel.filtering = len(words) != 0
+	panel.groups.setQuery(panel.search.Text(), panel.kind)
 	panel.hosts = panel.hosts[:0]
-	for index, host := range state.hosts {
-		if !panel.filtering || matchesHost(host, words) {
-			panel.hosts = append(panel.hosts, index)
+	if state.databaseSidebarShowsHosts() {
+		for index, host := range state.hosts {
+			if panel.groups.matches(host) {
+				panel.hosts = append(panel.hosts, index)
+			}
 		}
+	} else {
+		panel.rows = panel.rows[:0]
 	}
 	state.sortHostIndexes(panel.hosts)
-	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, words, state.namedHostGroups() == 0, false, "")
+	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded, true)
+	// Database rows are built from the same search words, but keep the profile
+	// index so a hit always names the bookmark the row was built from.
+	state.appendDatabaseHostsPanelRows(panel, panel.groups.words)
+	state.pruneHostsPanelBatch()
 }
 
 // hostsPanelExpansionActions says which of expand-all and collapse-all would
-// change the panel. A search opens every group it finds a host in, and a catalog
-// without named groups lists no group headers, so neither has anything to do.
+// change the panel. A text search keeps its matches visible, so the controls
+// stay disabled there. A protocol filter uses the panel's temporary folded paths
+// and leaves the catalog's saved expansion alone.
 func (state *State) hostsPanelExpansionActions() (expand, collapse bool) {
-	if state.hostsPanel.filtering || state.namedHostGroups() == 0 {
+	panel := &state.hostsPanel
+	if panel.groups.query != "" || state.namedHostGroups() == 0 {
 		return false, false
 	}
-	for _, group := range state.hostGroups {
-		expand = expand || !group.Expanded
-		collapse = collapse || group.Expanded
+	if panel.groups.kind == connectionAll {
+		for _, group := range state.hostGroups {
+			expand = expand || !group.Expanded
+			collapse = collapse || group.Expanded
+		}
+		return expand, collapse
+	}
+	for _, row := range panel.rows {
+		if row.Kind != hostTreeGroup {
+			continue
+		}
+		if panel.groups.expanded(state.hostGroups[row.GroupIndex]) {
+			collapse = true
+		} else {
+			expand = true
+		}
 	}
 	return expand, collapse
+}
+
+// setHostsPanelGroupsExpanded expands or collapses the groups in the session
+// manager. Without a protocol filter this is the saved catalog layout; with one
+// it is a temporary view of the filtered rows, just like a single disclosure.
+func (state *State) setHostsPanelGroupsExpanded(expanded bool) {
+	panel := &state.hostsPanel
+	if panel.groups.query != "" {
+		return
+	}
+	if !expanded {
+		panel.batch.includesHidden = false
+	}
+	if panel.groups.kind == connectionAll {
+		state.setHostGroupsExpanded(expanded)
+		return
+	}
+	changed := false
+	if expanded {
+		changed = len(panel.groups.folded) != 0
+		panel.groups.folded = nil
+	} else {
+		if panel.groups.folded == nil {
+			panel.groups.folded = make(map[string]bool)
+		}
+		for _, row := range panel.rows {
+			if row.Kind != hostTreeGroup {
+				continue
+			}
+			name := state.hostGroups[row.GroupIndex].Name
+			if !panel.groups.folded[name] {
+				panel.groups.folded[name] = true
+				changed = true
+			}
+		}
+	}
+	if changed {
+		state.rebuildHostsPanelRows()
+	}
 }
 
 // hostsPanelEntry is row i of the panel, or false for a row the catalog no
@@ -199,8 +254,11 @@ func (state *State) hostsPanelEntry(i int) (hostTreeRow, bool) {
 		return hostTreeRow{}, false
 	}
 	entry := rows[i]
-	if entry.Kind == hostTreeGroup {
+	switch entry.Kind {
+	case hostTreeGroup:
 		return entry, entry.GroupIndex < len(state.hostGroups)
+	case hostTreeDatabase:
+		return entry, state.databaseSidebarEntryOK(i)
 	}
 	return entry, entry.HostIndex < len(state.hosts)
 }
@@ -212,6 +270,8 @@ func (state *State) hostsPanelKey(i int) int {
 	switch {
 	case !ok:
 		return -1 - i
+	case entry.Kind == hostTreeDatabase:
+		return state.databaseSidebarRowKey(i)
 	case entry.Kind == hostTreeGroup:
 		return 2*entry.GroupIndex + 1
 	}
@@ -226,9 +286,12 @@ func (state *State) hostsPanelNode(i int) ui.TreeNode {
 	panel := &state.hostsPanel
 	if entry.Kind == hostTreeGroup {
 		group := state.hostGroups[entry.GroupIndex]
-		return ui.TreeNode{Depth: int(entry.Depth), Branch: true, Expanded: group.Expanded || panel.filtering, Height: hostsPanelGroupRow}
+		return ui.TreeNode{Depth: int(entry.Depth), Branch: true, Expanded: panel.groups.expanded(group), Height: hostsPanelGroupRow}
 	}
-	return ui.TreeNode{Depth: int(entry.Depth), Height: hostsPanelHostRow, Selected: state.hosts[entry.HostIndex].ID == panel.selected}
+	if entry.Kind == hostTreeDatabase {
+		return state.databaseSidebarRowNode(i)
+	}
+	return ui.TreeNode{Depth: int(entry.Depth), Height: hostsPanelHostRow, Selected: panel.highlights(state.hosts[entry.HostIndex].ID)}
 }
 
 func (state *State) hostsPanelLabel(i int) string {
@@ -238,6 +301,8 @@ func (state *State) hostsPanelLabel(i int) string {
 		return ""
 	case entry.Kind == hostTreeGroup:
 		return state.hostGroupLabel(state.hostGroups[entry.GroupIndex])
+	case entry.Kind == hostTreeDatabase:
+		return state.databaseSidebarRowLabel(i)
 	}
 	return state.hostPrivacySemanticLabel(state.hosts[entry.HostIndex])
 }
@@ -261,13 +326,17 @@ func (state *State) hostsPanelDeclareRow(i int) {
 		}
 		ui.Row(c).Fill().Gap(6).Items(ui.Center).Children(func() {
 			folder := lucideIcons[iconFolderSolid]
-			if group.Expanded || panel.filtering {
+			if panel.groups.expanded(group) {
 				folder = lucideIcons[iconFolderSolidOpen]
 			}
 			ui.Icon(c, folder).Size(16, 16).Shrink(0)
 			ui.Text(c, label).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
 			ui.Text(c, group.Digits).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
 		})
+		return
+	}
+	if entry.Kind == hostTreeDatabase {
+		state.declareDatabaseSidebarRow(c, i)
 		return
 	}
 	host := state.hosts[entry.HostIndex]
@@ -296,10 +365,20 @@ func (panel *hostsPanel) drawer(state *State, index int) *hostsPanelRowDrawer {
 // row's room.
 func (state *State) paintHostsPanelRow(d *ui.DrawContext, index int) {
 	entry, ok := state.hostsPanelEntry(index)
-	if !ok || entry.Kind != hostTreeHost {
+	if !ok {
+		return
+	}
+	if entry.Kind == hostTreeDatabase {
+		state.paintDatabaseHostsPanelRow(d, index)
+		return
+	}
+	if entry.Kind != hostTreeHost {
 		return
 	}
 	host := state.hosts[entry.HostIndex]
+	if tip := state.hostNotesTooltip(host); tip != "" {
+		d.Canvas.HintSince(gfx.Mark{}, state.hostsPanel.tree.RowID(index), tip)
+	}
 	room := d.Rect
 	pal := state.pal
 	badge := gfx.Rect{X: room.X + 4, Y: room.Y + (room.Height-hostsPanelBadge)/2, Width: hostsPanelBadge, Height: hostsPanelBadge}
@@ -309,26 +388,48 @@ func (state *State) paintHostsPanelRow(d *ui.DrawContext, index int) {
 	}
 }
 
-// declareHostsPanel declares the session manager at the window's left edge of
-// the terminals: a header with its actions, the search box and the host tree,
+// declareHostsPanel declares the session manager at the edge of the terminals
+// its tool is on: a header with its actions, the search box and the host tree,
 // then the divider the user drags to size it. The terminals are declared before
 // it, so the divider's strip takes the presses that fall on it.
 func (state *State) declareHostsPanel(c ui.C) {
-	panel := state.hostsPanelFns()
-	frame := state.toolbarDockFrame(state.viewport, true)
-	extent := state.hostsPanelExtent(frame.Width)
-	if extent <= 0 || frame.Height <= 0 {
+	if state.hostsPanel.open && state.rdpWorkspaceHostsOverlay() {
+		ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: c.Bounds()}).Children(func() {
+			state.declareHostsPanelBodyAtDock(c, true)
+		})
 		return
 	}
-	width := extent - 1
+	state.declareHostsPanelBodyAtDock(c, false)
+}
+
+var hitFloatingHostsSurface = tree.ID(hostsPanelHits, "floating-surface")
+
+func (state *State) declareHostsPanelBodyAtDock(c ui.C, floating bool) {
+	panel := state.hostsPanelFns()
+	placement := state.windowDockPlan(state.viewport).at[sidePanelHosts]
+	if !placement.Docked || placement.Panel.Width <= 0 || placement.Panel.Height <= 0 {
+		panel.bounds, panel.body = gfx.Rect{}, gfx.Rect{}
+		return
+	}
 	m, pal := state.messages, state.pal
+	x, y, width, height := placement.Panel.X, placement.Panel.Y, placement.Panel.Width, placement.Panel.Height
+	if floating {
+		ui.Slot(c).Absolute().Left(x).Top(y).Size(width, height).HitWith(hitFloatingHostsSurface, m.NavHosts,
+			gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true})
+	}
+	state.declareDockHandle(c, sidePanelHosts, placement.Panel, hostsPanelHeader)
 	c.Part("hosts-panel")
-	ui.Column(c).Absolute().Left(frame.X).Top(frame.Y).Size(width, frame.Height).Clip().Background(pal.workspace).Children(func() {
+	ui.Column(c).Absolute().Left(x).Top(y).Size(width, height).Clip().Background(pal.workspace).Children(func() {
 		ui.Row(c).Height(hostsPanelHeader).Shrink(0).FillWidth().PadSides(0, 6, 0, 12).Gap(2).Items(ui.Center).Children(func() {
 			ui.Text(c, m.NavHosts).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Grow(1).MinWidth(0)
-			if ui.Button(c, m.NewHost).Icon(lucideIcons[iconPlus]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(m.NewHost).Clicked() {
-				c.After(state.openHostDialog)
+			newConnection := state.databaseNewConnectionLabel()
+			if ui.Button(c, newConnection).Icon(lucideIcons[iconPlus]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(newConnection).Clicked() {
+				c.After(state.openNewConnectionPicker)
 			}
+			// The press is taken by the click path through the button's own
+			// identity, the way the page's toolbar buttons are: a second
+			// handler here would open the dialog twice for one press.
+			ui.Button(c, m.NewGroup).Hit(hitHostsPanelNewGroup, m.NewGroup).Icon(lucideIcons[iconFolderPlus]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(m.NewGroup)
 			if ui.Button(c, m.HostsPanel.Manage).Icon(lucideIcons[iconHosts]).IconOnly().Ghost().Size(28, 28).Shrink(0).Tooltip(m.HostsPanel.Manage).Clicked() {
 				c.After(state.manageHostsFromPanel)
 			}
@@ -340,7 +441,7 @@ func (state *State) declareHostsPanel(c ui.C) {
 			}
 		})
 		ui.Row(c).Height(hostsPanelSearch).Shrink(0).FillWidth().PadSides(0, 8, 6, 8).Gap(2).Items(ui.Center).Children(func() {
-			input := ui.TextField(c, &panel.search, m.NavSearch, m.SearchPlaceholder, ui.WithID(hitHostsPanelSearch)).
+			input := ui.TextField(c, &panel.search, m.NavSearch, state.databaseSidebarSearchLabel(), ui.WithID(hitHostsPanelSearch)).
 				Icon(lucideIcons[iconSearch]).FontSize(metrics.FontSizeS).Height(28).Grow(1).MinWidth(0)
 			if panel.search.Text() != "" {
 				input = input.Action(lucideIcons[iconClose], m.SearchClear)
@@ -356,36 +457,46 @@ func (state *State) declareHostsPanel(c ui.C) {
 				c.Canvas().RequestFocus(panel.tree.RowID(0))
 			}
 			// The rows follow this frame's search before the buttons ask whether
-			// a search holds the groups open.
+			// the bulk controls are available. The bulk controls share this row
+			// because the scope switch and the protocol filter fill the one below.
 			if panel.stale {
 				state.rebuildHostsPanelRows()
 			}
 			expand, collapse := state.hostsPanelExpansionActions()
 			if ui.Button(c, m.HostGroupActions.ExpandAll).Hit(hitHostsPanelExpand, m.HostGroupActions.ExpandAll).Icon(lucideIcons[iconChevronsExpand]).IconOnly().Ghost().Size(28, 28).Shrink(0).
 				Tooltip(m.HostGroupActions.ExpandAll).Disabled(!expand).Clicked() {
-				c.After(func() { state.setHostGroupsExpanded(true) })
+				c.After(func() { state.setHostsPanelGroupsExpanded(true) })
 			}
 			if ui.Button(c, m.HostGroupActions.CollapseAll).Hit(hitHostsPanelCollapse, m.HostGroupActions.CollapseAll).Icon(lucideIcons[iconChevronsCollapse]).IconOnly().Ghost().Size(28, 28).Shrink(0).
 				Tooltip(m.HostGroupActions.CollapseAll).Disabled(!collapse).Clicked() {
-				c.After(func() { state.setHostGroupsExpanded(false) })
+				c.After(func() { state.setHostsPanelGroupsExpanded(false) })
 			}
 		})
-		panel.bounds = gfx.Rect{X: frame.X, Y: frame.Y, Width: width, Height: frame.Height}
+		ui.Row(c).Height(hostsPanelSearch).Shrink(0).FillWidth().PadSides(0, 8, 6, 8).Gap(2).Items(ui.Center).Children(func() {
+			// The scope is a view switch, not a host protocol: a protocol
+			// filter narrows the effective scope to hosts without losing this
+			// choice.
+			if state.declareDatabaseSidebarScope(c) {
+				panel.stale = true
+			}
+			if state.hostTypeSelect(c, &panel.kind).Height(28).Grow(1).MinWidth(0).Changed() {
+				panel.stale = true
+			}
+		})
+		panel.bounds = placement.Panel
 		panel.body = gfx.Rect{
-			X: frame.X, Y: frame.Y + hostsPanelHeader + hostsPanelSearch,
-			Width: width, Height: max(frame.Height-hostsPanelHeader-hostsPanelSearch, 0),
+			X: x, Y: y + hostsPanelHeader + 2*hostsPanelSearch,
+			Width: width, Height: max(height-hostsPanelHeader-2*hostsPanelSearch, 0),
+		}
+		if len(panel.batch.ids) != 0 {
+			panel.body.Height = max(0, panel.body.Height-hostsPanelSearch)
 		}
 		state.declareHostsPanelBody(c, panel)
+		if len(panel.batch.ids) != 0 {
+			state.declareHostsPanelBatch(c)
+		}
 	})
-	ui.Slot(c).Absolute().Left(frame.X+width).Top(frame.Y).Size(hostsPanelEdge, frame.Height).
-		HitWith(hitHostsPanelDivider, m.HostsPanel.Resize, gfx.HitOptions{SkipFocus: true, Cursor: gfx.PointerCursorResizeHorizontal}).
-		Draw(state.drawHostsPanelEdge)
-}
-
-// drawHostsPanelEdge paints the line between the panel and the terminals, in the
-// first pixel of the divider's strip.
-func (state *State) drawHostsPanelEdge(d *ui.DrawContext) {
-	d.Canvas.Fill(gfx.Rect{X: d.Rect.X, Y: d.Rect.Y, Width: 1, Height: d.Rect.Height}, state.pal.line)
+	state.declareDockPlacement(c, sidePanelHosts, m.HostsPanel.Resize, placement)
 }
 
 // declareHostsPanelBody declares the host tree, or what stands in its place
@@ -418,24 +529,42 @@ func (state *State) declareHostsPanelBody(c ui.C, panel *hostsPanel) {
 // rearrange the rows run after the paint that declared them.
 func (state *State) hostsPanelChanges(c ui.C, panel *hostsPanel) {
 	if i, ok := panel.tree.Toggled(); ok {
-		if entry, found := state.hostsPanelEntry(i); found && entry.Kind == hostTreeGroup {
-			group := entry.GroupIndex
-			c.After(func() { state.toggleHostGroup(group) })
+		if entry, found := state.hostsPanelEntry(i); found {
+			switch {
+			case entry.Kind == hostTreeDatabase:
+				state.databaseSidebarToggled(c)
+			case entry.Kind == hostTreeGroup:
+				group := entry.GroupIndex
+				c.After(func() { state.toggleHostsPanelGroup(group) })
+			}
 		}
 	}
 	if i, ok := panel.tree.Chosen(); ok {
 		if entry, found := state.hostsPanelEntry(i); found {
-			if entry.Kind == hostTreeGroup {
+			switch {
+			case entry.Kind == hostTreeDatabase:
+				// Selecting a database row never starts a connection and never
+				// joins the host batch; Enter is routed by hostsPanelKeyPress.
+				state.databaseSidebarChosen(c, i)
+			case entry.Kind == hostTreeGroup:
 				group := entry.GroupIndex
-				c.After(func() { state.toggleHostGroup(group) })
-			} else {
-				panel.selected = state.hosts[entry.HostIndex].ID
+				c.After(func() { state.toggleHostsPanelGroup(group) })
+			default:
+				panel.chooseOne(state.hosts[entry.HostIndex].ID)
 			}
 		}
 	}
 	if move, ok := panel.tree.Dropped(); ok {
 		state.hostsPanelDrop(c, panel, move)
 	}
+}
+
+func (state *State) toggleHostsPanelGroup(index int) {
+	panel := &state.hostsPanel
+	if index >= 0 && index < len(state.hostGroups) && panel.groups.expanded(state.hostGroups[index]) {
+		panel.batch.includesHidden = false
+	}
+	state.toggleHostGroupForSearch(index, &panel.groups)
 }
 
 // hostsPanelCanDrop accepts the drags the panel shows: a group into a group, a
@@ -452,6 +581,10 @@ func (state *State) hostsPanelCanDrop(from, to int, where ui.TreeDrop) bool {
 	if !sourceOK || !targetOK || from == to {
 		return false
 	}
+	// Database rows have no host group or order to move into.
+	if source.Kind == hostTreeDatabase || target.Kind == hostTreeDatabase {
+		return false
+	}
 	if source.Kind == hostTreeGroup {
 		if target.Kind != hostTreeGroup {
 			return false
@@ -463,6 +596,9 @@ func (state *State) hostsPanelCanDrop(from, to int, where ui.TreeDrop) bool {
 			return state.hostGroupMoveBesideAllowed(source.GroupIndex, target.GroupIndex)
 		}
 		return false
+	}
+	if len(panel.batch.ids) > 1 && panel.highlights(state.hosts[source.HostIndex].ID) {
+		return target.Kind == hostTreeGroup && where == ui.TreeDropInside
 	}
 	switch target.Kind {
 	case hostTreeGroup:
@@ -516,11 +652,16 @@ func (state *State) hostsPanelDrop(c ui.C, panel *hostsPanel, move ui.TreeMove) 
 	switch target.Kind {
 	case hostTreeGroup:
 		group := state.hostGroups[target.GroupIndex].Name
+		ids := panel.selectedBatchFor(hostID)
 		c.After(func() {
 			if !state.hostsPanelLive() {
 				return
 			}
-			state.moveHostToGroup(hostID, group)
+			if len(ids) > 1 {
+				state.moveHostsPanelBatch(ids, group)
+			} else {
+				state.moveHostToGroup(hostID, group)
+			}
 		})
 	case hostTreeHost:
 		targetID := state.hosts[target.HostIndex].ID
@@ -585,7 +726,7 @@ func (state *State) hostsPanelGroupFromHit(id gfx.ID) (int, bool) {
 
 // connectHostsPanelHost opens a host the same way the hosts page does.
 func (state *State) connectHostsPanelHost(host Host) gfx.EventResult {
-	state.hostsPanel.selected = host.ID
+	state.hostsPanel.chooseOne(host.ID)
 	state.selectedHostID = host.ID
 	state.pendingWorkspace, state.pendingPane = 0, 0
 	state.openHostSession(host)
@@ -593,7 +734,9 @@ func (state *State) connectHostsPanelHost(host Host) gfx.EventResult {
 }
 
 // hostsPanelPointer sizes the panel by its divider, connects a host on a double
-// click and opens its menu on a secondary press.
+// click and opens its menu on a secondary press. Only a double click connects:
+// the panel stays beside the new tab, so the third press of a triple click lands
+// on the same row and would open the host a second time.
 func (state *State) hostsPanelPointer(event gfx.PointerEvent) (gfx.EventResult, bool) {
 	panel := &state.hostsPanel
 	if !panel.open {
@@ -603,42 +746,34 @@ func (state *State) hostsPanelPointer(event gfx.PointerEvent) (gfx.EventResult, 
 		panel.resizing = false
 		return gfx.EventResult{}, false
 	}
-	primary := event.Button == gfx.PointerButtonPrimary || event.Button == gfx.PointerButtonNone
-	if event.Kind == gfx.PointerDown && event.Target == hitHostsPanelDivider && primary {
-		panel.resizing = true
-	}
-	if panel.resizing {
-		frame := state.toolbarDockFrame(event.Viewport, true)
-		switch event.Kind {
-		case gfx.PointerDown, gfx.PointerMove, gfx.PointerUp:
-			state.resizeHostsPanel(frame, event.X-frame.X)
-		}
-		if event.Kind == gfx.PointerUp || event.Kind == gfx.PointerExit {
-			panel.resizing = false
-			state.save()
-		}
-		return gfx.EventResult{Handled: true, Repaint: true}, true
-	}
 	if event.Kind != gfx.PointerDown {
 		return gfx.EventResult{}, false
 	}
 	at := gfx.Point{X: event.X, Y: event.Y}
 	if host, ok := state.hostsPanelHostFromHit(event.Target); ok {
 		switch {
-		case event.Button == gfx.PointerButtonPrimary && event.ClickCount >= 2:
+		case event.Button == gfx.PointerButtonPrimary && event.Modifiers&(gfx.ModifierShift|gfx.ModifierControl|gfx.ModifierMeta) != 0:
+			state.selectHostsPanelRow(host.ID, event.Modifiers&gfx.ModifierShift != 0)
+			return gfx.EventResult{Handled: true, Repaint: true, Focus: event.Target}, true
+		case event.Button == gfx.PointerButtonPrimary && event.DoubleClick():
 			return state.connectHostsPanelHost(host), true
 		case event.Button == gfx.PointerButtonSecondary:
+			batch := len(panel.batch.ids) > 0 && panel.highlights(host.ID)
 			panel.selected = host.ID
 			state.selectedHostID = host.ID
 			state.hostBlankMenu.open = false
-			state.hostMenu = hostMenu{open: true, host: host.ID, checked: state.hostSelected(host.ID), at: at}
+			state.hostMenu = hostMenu{open: true, host: host.ID, at: at, panelBatch: batch}
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 		return gfx.EventResult{}, false
 	}
+	if result, handled := state.databaseSidebarPointer(event, at); handled {
+		return result, true
+	}
 	if group, ok := state.hostsPanelGroupFromHit(event.Target); ok {
 		if event.Button == gfx.PointerButtonSecondary {
 			state.openHostGroupActions(state.hostGroups[group].Name, at)
+			state.groupActions.fromPanel = true
 			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 		return gfx.EventResult{}, false
@@ -647,33 +782,35 @@ func (state *State) hostsPanelPointer(event gfx.PointerEvent) (gfx.EventResult, 
 	// top level. A press with any other target belongs to a control, a row, or
 	// an open menu's backdrop: the backdrop's own handler must dismiss that menu
 	// first, and the runtime delivers the press again to the row underneath.
-	if event.Button == gfx.PointerButtonSecondary && event.Target.IsZero() && pointInRect(event.X, event.Y, panel.bounds) {
+	if event.Button == gfx.PointerButtonSecondary && (event.Target.IsZero() || event.Target == hitFloatingHostsSurface) && pointInRect(event.X, event.Y, panel.bounds) {
 		state.openHostBlankMenu(at)
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	return gfx.EventResult{}, false
 }
 
-// resizeHostsPanel sets the panel's width to the pointer's distance from the
-// content area's edge, within what the panel and the terminals can spare.
-func (state *State) resizeHostsPanel(frame gfx.Rect, width float32) {
-	panel := &state.hostsPanel
-	width = min(max(width, hostsPanelMinWidth), min(hostsPanelMaxWidth, frame.Width*hostsPanelMaxShare))
-	if width == panel.width {
-		return
-	}
-	panel.width = width
-	state.refitForHostsPanel()
-}
-
 // hostsPanelKeyPress connects the host row the keyboard is on when Enter is pressed;
 // the Tree itself only selects on Enter.
 func (state *State) hostsPanelKeyPress(event gfx.KeyEvent) (gfx.EventResult, bool) {
-	if event.Key != gfx.KeyEnter || event.Modifiers != 0 || event.Release || event.Repeat || state.modal != modalNone || !state.terminalPage() {
+	if event.Release || event.Repeat || state.modal != modalNone || !state.terminalPage() {
 		return gfx.EventResult{}, false
 	}
 	host, ok := state.hostsPanelHostFromHit(event.Target)
-	if !ok {
+	_, group := state.hostsPanelGroupFromHit(event.Target)
+	if ok || group {
+		switch {
+		case (event.Modifiers == gfx.ModifierControl || event.Modifiers == gfx.ModifierMeta) && strings.EqualFold(event.Text, "a"):
+			state.selectVisibleHostsPanelRows()
+			return gfx.EventResult{Handled: true, Repaint: true}, true
+		case event.Key == gfx.KeyEscape && event.Modifiers == 0 && len(state.hostsPanel.batch.ids) != 0:
+			state.hostsPanel.chooseOne(0)
+			return gfx.EventResult{Handled: true, Repaint: true}, true
+		}
+	}
+	if result, handled := state.databaseSidebarKey(event); handled {
+		return result, true
+	}
+	if !ok || event.Key != gfx.KeyEnter || event.Modifiers != 0 {
 		return gfx.EventResult{}, false
 	}
 	return state.connectHostsPanelHost(host), true

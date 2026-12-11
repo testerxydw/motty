@@ -12,6 +12,12 @@ func pressChord(state *State, chord keymap.Chord) gfx.EventResult {
 	return state.Shortcut(gfx.KeyEvent{Modifiers: chord.Modifiers, Text: string([]byte{chord.Char})})
 }
 
+// pressNamedKey delivers a named key through the window's OnKey handler, where
+// a function key arrives in a real window (printable chords go to Shortcut).
+func pressNamedKey(state *State, key gfx.Key) gfx.EventResult {
+	return state.Key(gfx.KeyEvent{Key: key})
+}
+
 func TestASnippetShortcutSendsItFromTheTerminalAndIsKeptOnThisDevice(t *testing.T) {
 	world, options := newSharingWorld(t)
 	state := newTestState(t, options)
@@ -27,9 +33,9 @@ func TestASnippetShortcutSendsItFromTheTerminalAndIsKeptOnThisDevice(t *testing.
 	if !state.snippets.inline.capturing {
 		t.Fatal("the shortcut button did not start waiting for a chord")
 	}
-	pressChord(state, keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'r'})
+	pressChord(state, keymap.Chord{Char: 'r'})
 	if !state.snippets.inline.capturing || state.snippets.inline.error != state.messages.Tools.SnippetShortcutInvalid {
-		t.Fatalf("Ctrl+R alone belongs to the terminal: capturing=%v error=%q", state.snippets.inline.capturing, state.snippets.inline.error)
+		t.Fatalf("a bare character became a shortcut: capturing=%v error=%q", state.snippets.inline.capturing, state.snippets.inline.error)
 	}
 	taken := state.shortcuts.chords.Chord(shortcutFind)
 	pressChord(state, taken)
@@ -94,6 +100,159 @@ func TestAChordTwoSnippetsWantGoesToTheFirst(t *testing.T) {
 	}
 }
 
+// Alt+letter and Ctrl+letter are keys a terminal reads, but the editor binds
+// them and says what the shell loses instead of refusing the chord (#2078).
+func TestSnippetShortcutsTheTerminalReadsBindWithAWarning(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		chord keymap.Chord
+		label string
+	}{
+		{"alt letter", keymap.Chord{Modifiers: gfx.ModifierAlt, Char: 's'}, "Alt+S"},
+		{"control letter", keymap.Chord{Modifiers: gfx.ModifierControl, Char: 'r'}, "Ctrl+R"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, options := newWorld(t)
+			state := newTestState(t, options)
+			state.snippets.list = []snippet{{Name: "a", Command: "ls"}}
+			state.refreshSnippets()
+			state.Click(hitSnippets)
+			state.Click(hitSnippetInlineShortcut)
+			pressChord(state, test.chord)
+			if state.snippets.inline.capturing || state.snippets.inline.error != "" || state.snippets.inline.loadedSnap.Shortcut != test.chord {
+				t.Fatalf("capturing=%v error=%q shortcut=%+v", state.snippets.inline.capturing, state.snippets.inline.error, state.snippets.inline.loadedSnap.Shortcut)
+			}
+			if got := state.snippets.inline.shortcutLbl; got != test.label {
+				t.Fatalf("label = %q, want %q", got, test.label)
+			}
+			if got := state.snippets.inline.shortcutWarn; got != state.messages.Tools.SnippetShortcutWarn {
+				t.Fatalf("warning = %q", got)
+			}
+
+			state.applyInlineSnippetEdits()
+			state.flushInlineSnippetSave()
+			if got := state.snippets.list[0].Shortcut; got != test.chord {
+				t.Fatalf("saved shortcut = %+v", got)
+			}
+			restarted := newTestState(t, options)
+			restarted.Click(hitSnippets)
+			if restarted.snippets.list[0].Shortcut != test.chord || restarted.snippets.inline.shortcutWarn != restarted.messages.Tools.SnippetShortcutWarn {
+				t.Fatalf("restored shortcut=%+v warning=%q", restarted.snippets.list[0].Shortcut, restarted.snippets.inline.shortcutWarn)
+			}
+		})
+	}
+}
+
+// The chord the terminal would otherwise read sends the snippet once it is
+// bound, which is what the warning tells the user they are trading away.
+func TestAnAltLetterSnippetShortcutSendsFromTheTerminal(t *testing.T) {
+	world, options := newSharingWorld(t)
+	state := newTestState(t, options)
+	world.connectFirst(t, state)
+	shell := world.conns[0].shell(t)
+	chord := keymap.Chord{Modifiers: gfx.ModifierAlt, Char: 's'}
+	state.snippets.list = []snippet{{Name: "list", Command: "ls", Run: true, Shortcut: chord}}
+	state.refreshSnippets()
+	state.activeSection = sectionTerminal
+	if got := pressChord(state, chord); !got.Handled || shell.typed() != "ls\r" {
+		t.Fatalf("handled=%v, shell heard %q", got.Handled, shell.typed())
+	}
+}
+
+// Command is the platform's app modifier: its chord is not sent to the
+// terminal, so the editor gives no terminal warning for it.
+func TestACommandSnippetShortcutWarnsNothing(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.snippets.list = []snippet{{Name: "a", Command: "ls"}}
+	state.refreshSnippets()
+	state.Click(hitSnippets)
+	state.Click(hitSnippetInlineShortcut)
+	chord := keymap.Chord{Modifiers: gfx.ModifierMeta, Char: 's'}
+	pressChord(state, chord)
+	if state.snippets.inline.capturing || state.snippets.inline.error != "" || state.snippets.inline.loadedSnap.Shortcut != chord {
+		t.Fatalf("capturing=%v error=%q shortcut=%+v", state.snippets.inline.capturing, state.snippets.inline.error, state.snippets.inline.loadedSnap.Shortcut)
+	}
+	if got := state.snippets.inline.shortcutWarn; got != "" {
+		t.Fatalf("warning = %q, want none", got)
+	}
+}
+
+// A bare character would replace typing in the terminal, so it stays invalid.
+func TestABareCharacterNeverBecomesASnippetShortcut(t *testing.T) {
+	for _, chord := range []keymap.Chord{{Char: 's'}, {Modifiers: gfx.ModifierShift, Char: 's'}} {
+		if validForSnippet(chord) {
+			t.Fatalf("%+v was accepted", chord)
+		}
+	}
+	if !validForSnippet(keymap.Chord{Modifiers: gfx.ModifierAlt, Char: 's'}) {
+		t.Fatal("Alt+S was refused")
+	}
+}
+
+// A function key carries no text, so it can be a snippet shortcut on its own,
+// unlike a bare character (#2833). It arrives as a named key through OnKey, so
+// the editor records it there, warns that the terminal loses it, and keeps it
+// across a restart by name rather than by character.
+func TestAFunctionKeySnippetShortcutSendsFromTheTerminalAndIsKept(t *testing.T) {
+	world, options := newSharingWorld(t)
+	state := newTestState(t, options)
+	world.connectFirst(t, state)
+	shell := world.conns[0].shell(t)
+	chord := keymap.Chord{Key: gfx.KeyF5}
+
+	state.Click(hitSnippets)
+	state.Click(hitSnippetAdd)
+	typeInto(state, hitSnippetInlineName, "Run tests")
+	typeInto(state, hitSnippetInlineCommand, "go test ./...")
+	state.Click(hitSnippetInlineShortcut)
+	if !state.snippets.inline.capturing {
+		t.Fatal("the shortcut button did not start waiting for a chord")
+	}
+	if got := pressNamedKey(state, gfx.KeyF5); !got.Handled {
+		t.Fatal("the function key was not taken while recording")
+	}
+	if state.snippets.inline.capturing || state.snippets.inline.loadedSnap.Shortcut != chord || state.snippets.inline.error != "" {
+		t.Fatalf("capturing=%v shortcut=%+v error=%q", state.snippets.inline.capturing, state.snippets.inline.loadedSnap.Shortcut, state.snippets.inline.error)
+	}
+	if got := state.snippets.inline.shortcutLbl; got != "F5" {
+		t.Fatalf("label = %q, want F5", got)
+	}
+	// The terminal reads a bare function key, so the editor says it takes it.
+	if got := state.snippets.inline.shortcutWarn; got != state.messages.Tools.SnippetShortcutWarn {
+		t.Fatalf("warning = %q", got)
+	}
+	state.applyInlineSnippetEdits()
+	state.flushInlineSnippetSave()
+	if got := state.snippets.list[0].Shortcut; got != chord {
+		t.Fatalf("saved shortcut = %+v", got)
+	}
+
+	// Away from the terminal the chord must not type into one that is out of sight.
+	state.activeSection = sectionSnippets
+	if got := pressNamedKey(state, gfx.KeyF5); got.Handled || shell.typed() != "" {
+		t.Fatalf("snippets page: handled=%v, shell heard %q", got.Handled, shell.typed())
+	}
+	state.activeSection = sectionTerminal
+	if got := pressNamedKey(state, gfx.KeyF5); !got.Handled || shell.typed() != "go test ./...\r" {
+		t.Fatalf("handled=%v, shell heard %q", got.Handled, shell.typed())
+	}
+	// A held function key must not send the snippet again.
+	held := gfx.KeyEvent{Key: gfx.KeyF5, Repeat: true}
+	if got := state.Key(held); !got.Handled {
+		t.Fatal("a held function key was not handled")
+	}
+	if shell.typed() != "go test ./...\r" {
+		t.Fatalf("a held function key sent the snippet again: heard %q", shell.typed())
+	}
+
+	// The shortcut survives a restart: its key name is stored, not a character.
+	restarted := newTestState(t, options)
+	if len(restarted.snippets.list) != 1 || restarted.snippets.list[0].Shortcut != chord {
+		t.Fatalf("restored snippets = %+v", restarted.snippets.list)
+	}
+}
+
 func TestResettingShortcutsUnbindsSnippetsTheyNowCollideWith(t *testing.T) {
 	_, options := newWorld(t)
 	state := newTestState(t, options)
@@ -116,7 +275,7 @@ func TestResettingShortcutsUnbindsSnippetsTheyNowCollideWith(t *testing.T) {
 func TestSnippetsPageSteadyPaintDoesNotAllocate(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.snippets.list = []snippet{
-		{Name: "Restart nginx", Command: "systemctl restart nginx", Run: true, Shortcut: keymap.Chord{Modifiers: gfx.ModifierMeta | gfx.ModifierShift, Char: '1'}},
+		{Name: "Restart nginx", Command: "systemctl restart nginx", Run: true, Shortcut: keymap.Chord{Modifiers: gfx.ModifierAlt, Char: 's'}},
 		{Name: "Disk", Command: "df -h"},
 	}
 	state.refreshSnippets()
@@ -262,4 +421,88 @@ func TestSendingASnippetFromThePageAsksWhichTerminalWhenThereAreSeveral(t *testi
 	if state.activeSection != sectionTerminal || state.activeSessionID != firstID {
 		t.Fatalf("section=%d active=%d, want the chosen terminal shown", state.activeSection, state.activeSessionID)
 	}
+}
+
+func TestLeavingSnippetsWhileRecordingShortcutRestoresButtonLabel(t *testing.T) {
+	t.Run("saved snippet without shortcut", func(t *testing.T) {
+		_, options := newWorld(t)
+		state := newTestState(t, options)
+		state.snippets.list = []snippet{{Name: "List", Command: "ls"}}
+		state.refreshSnippets()
+
+		state.Click(hitSnippets)
+		state.Click(hitSnippetInlineShortcut)
+		if !state.snippets.inline.capturing || state.snippets.inline.shortcutLbl != state.messages.Tools.SnippetShortcutRecording {
+			t.Fatalf("before leave: capturing=%v label=%q", state.snippets.inline.capturing, state.snippets.inline.shortcutLbl)
+		}
+
+		state.Click(hitHosts)
+		state.Click(hitSnippets)
+		if state.snippets.inline.capturing {
+			t.Fatal("capturing stayed true after leaving and returning to Snippets")
+		}
+		if got, want := state.snippets.inline.shortcutLbl, state.messages.Tools.SnippetShortcutNone; got != want {
+			t.Fatalf("shortcut label = %q, want %q", got, want)
+		}
+		var canvas gfx.Canvas
+		state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+		hit, ok := hitByID(&canvas, hitSnippetInlineShortcut)
+		if !ok {
+			t.Fatal("shortcut button was not painted")
+		}
+		if hit.Label != state.messages.Tools.SnippetShortcutNone {
+			t.Fatalf("painted shortcut button label = %q, want %q", hit.Label, state.messages.Tools.SnippetShortcutNone)
+		}
+	})
+
+	t.Run("saved snippet with terminal-warning shortcut", func(t *testing.T) {
+		_, options := newWorld(t)
+		state := newTestState(t, options)
+		chord := keymap.Chord{Modifiers: gfx.ModifierAlt, Char: 's'}
+		state.snippets.list = []snippet{{Name: "List", Command: "ls", Shortcut: chord}}
+		state.refreshSnippets()
+
+		state.Click(hitSnippets)
+		state.Click(hitSnippetInlineShortcut)
+		if !state.snippets.inline.capturing || state.snippets.inline.shortcutLbl != state.messages.Tools.SnippetShortcutRecording {
+			t.Fatalf("before leave: capturing=%v label=%q", state.snippets.inline.capturing, state.snippets.inline.shortcutLbl)
+		}
+
+		state.Click(hitKeychain)
+		state.Click(hitSnippets)
+		if state.snippets.inline.capturing {
+			t.Fatal("capturing stayed true after leaving and returning to Snippets")
+		}
+		if got, want := state.snippets.inline.shortcutLbl, chordLabel(chord); got != want {
+			t.Fatalf("shortcut label = %q, want %q", got, want)
+		}
+		if got, want := state.snippets.inline.shortcutWarn, state.messages.Tools.SnippetShortcutWarn; got != want {
+			t.Fatalf("shortcut warning = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("draft snippet", func(t *testing.T) {
+		_, options := newWorld(t)
+		state := newTestState(t, options)
+
+		state.Click(hitSnippets)
+		state.Click(hitSnippetAdd)
+		typeInto(state, hitSnippetInlineName, "Draft")
+		state.Click(hitSnippetInlineShortcut)
+		if !state.snippets.inline.capturing || state.snippets.inline.shortcutLbl != state.messages.Tools.SnippetShortcutRecording {
+			t.Fatalf("before leave: capturing=%v label=%q", state.snippets.inline.capturing, state.snippets.inline.shortcutLbl)
+		}
+
+		state.Click(hitHosts)
+		state.Click(hitSnippets)
+		if !state.snippets.inline.draft {
+			t.Fatal("draft state was lost after leaving and returning")
+		}
+		if state.snippets.inline.capturing {
+			t.Fatal("capturing stayed true on draft after leaving and returning")
+		}
+		if got, want := state.snippets.inline.shortcutLbl, state.messages.Tools.SnippetShortcutNone; got != want {
+			t.Fatalf("draft shortcut label = %q, want %q", got, want)
+		}
+	})
 }

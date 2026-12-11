@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"motty/internal/configstore"
-	"motty/internal/dbclient"
 	"motty/internal/monitoring"
 )
 
@@ -19,9 +18,12 @@ import (
 // other, so each must be named here or in the record tables.
 func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 	ownDevice := map[string]bool{
-		"notes_view": true, "note_sidebars": true, "recent_connect_sort": true, "recent_connections": true,
+		"application_theme": true,
+		"notes_view":        true, "note_sidebars": true, "recent_connect_sort": true, "recent_connections": true,
 		"monitor_panels": true, "monitor_active": true,
-		"language": true, "theme": true, "corners": true, "terminal_transparency": true, "icon_color": true, "network_proxy": true, "terminal_font_size": true, "text_scale": true, "interface_text_size": true, "interface_font": true, "interface_font_main_weight": true, "interface_font_bold_weight": true, "terminal_font_face": true, "terminal_font_family": true, "terminal_font_main_weight": true, "terminal_font_bold_weight": true, "terminal_font_fallbacks": true,
+		// A command reviewed on one device is never trusted on another.
+		"proxy_command_approvals": true,
+		"language":                true, "theme": true, "corners": true, "terminal_transparency": true, "terminal_blur": true, "d3d11_low_memory_uploads": true, "icon_color": true, "network_proxy": true, "terminal_font_size": true, "text_scale": true, "interface_text_size": true, "interface_font": true, "interface_font_main_weight": true, "interface_font_bold_weight": true, "terminal_font_face": true, "terminal_font_family": true, "terminal_font_main_weight": true, "terminal_font_bold_weight": true, "terminal_font_fallbacks": true,
 		"restore_connect": true, "share_connections": true, "update_check": true, "close_action": true, "keep_windows_on_exit": true, "relaunch_action": true, "tray_hint_shown": true, "update_skipped": true, "ai_panel_width": true, "ai_composer_height": true,
 		// Whether the icon shows in this computer's notification area is its
 		// own choice, like the close action above.
@@ -29,27 +31,33 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 
 		// Which host an update is downloaded from depends on the network this
 		// computer is on, like its proxy: another device picks its own.
-		"update_source":    true,
-		"ssh_browser":      true,
-		"sftp_panel_width": true, "monitor_panel_width": true,
+		"update_source":        true,
+		"ssh_browser":          true,
+		"connection_debug_log": true,
+		"sftp_panel_width":     true, "monitor_panel_width": true,
+		// The edge each side panel docks to and its height at the bottom are
+		// this window's layout, like the panel widths.
+		"panel_docks": true,
 		// Legacy mirrors remain local; the canonical values travel in toolbars.
 		"terminal_toolbar_position": true,
 		"terminal_toolbar_size":     true,
 		"terminal_find":             true,
-		"workspace":                 true, "active_session": true, "shortcuts": true, "identity_files": true, "agent_hosts": true, "agent_host_mode": true, "sessions": true, "deck": true, "sync": true,
+		"workspace":                 true, "active_session": true, "shortcuts": true, "global_toggle_shortcut": true, "identity_files": true, "agent_hosts": true, "agent_host_mode": true, "sessions": true, "deck": true, "sync": true,
 		// The generation of default chords this computer's table was reconciled
 		// against: which defaults a build ships is not another device's business.
 		"shortcut_defaults_generation": true,
 		"host_view":                    true, "host_privacy": true, "host_privacy_show_name": true,
 		"host_privacy_show_address": true, "host_privacy_show_user": true,
 		// The host tree's width and whether it is open are this computer's own
-		// layout, like the file panel's width below. The session manager beside
-		// the terminals is the same kind of layout.
+		// layout, like the file panel's width below. The session manager and the
+		// terminal multiplexer panel beside the terminals are the same kind of
+		// layout.
 		"host_side_width": true, "host_tree_open": true,
 		"hosts_panel_open": true, "hosts_panel_width": true,
+		"mux_panel_open": true, "mux_panel_width": true, "mux_kind": true,
 		"background": true, "snippet_shortcuts": true,
 		"background_output_alerts": true,
-		"tab_orientation":          true, "vertical_tabs_auto_hide": true,
+		"tab_orientation":          true, "horizontal_tab_width": true, "vertical_tabs_auto_hide": true,
 
 		// Whether the fullscreen desktop's bar stays pinned, and the edge it is
 		// docked to, are this computer's own presentation choices, like the
@@ -62,22 +70,36 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		"tab_double_click":        true,
 		"tab_numbers":             true,
 		"vertical_tabs_grouping":  true,
+		"vertical_tabs_width":     true,
 		"workspace_layouts":       true,
 		"sftp_local_bookmarks":    true,
-		"sftp_download_directory": true, "default_editor": true, "custom_editor_path": true,
+		"sftp_download_directory": true,
+		// Whether a terminal receive may be saved without asking is a trust
+		// choice about this machine's download folder; another device must
+		// make its own.
+		"terminal_receive_quiet": true,
+		"sz_overwrite":           true,
+		"default_editor":         true, "custom_editor_path": true,
 		"sftp_transfer_filter":   true,
 		"forward_bind_addresses": true,
 		// Whether the new-tab picker lists its shells expanded is this
 		// computer's own picker layout, like the hidden shells below.
 		"local_shells_expanded": true,
 		"local_shell":           true, "local_start": true, "last_local_directory": true, "ssh_agent": true, "ssh_agent_path": true, "local_proxy_port": true, "terminal_cursor": true,
+		// Whether programs may change the cursor shape goes with the shape it
+		// would change, which is this computer's own look as well.
+		"terminal_cursor_program": true,
 		// The commands a computer's local shells type when they start name its own
 		// shells and set up its own locale, so another device keeps its own.
 		"local_startup_commands": true,
+		// Launch arguments name this computer's shell programs, like the
+		// startup commands above.
+		"local_shell_args": true,
 		// Whether the command bar shows, where it docks, which groups it filters
 		// and how it orders them are this computer's own layout, not a
 		// preference to sync.
 		"commands_shown": true, "commands_side": true, "commands_sort": true, "commands_hidden_groups": true, "commands_collapsed_groups": true, "commands_width": true,
+		"commands_rows": true, "commands_sidebar_left": true,
 		// The shells a computer hides from its pickers name this machine's own
 		// programs and distributions; another device hides its own.
 		"hidden_shells": true,
@@ -91,13 +113,30 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 		// Which navigation entries and cloud-sync categories this computer
 		// hides or excludes: restoreLocal applies both, and the sync scope test
 		// holds that one computer's selection never reaches another.
-		"hidden_nav": true, "sync_excluded": true,
-		// SQL text and favorites belong to this computer, not the shared profiles.
-		"database_history": true, "database_favorites": true,
+		"hidden_nav": true, "nav_order": true, "sync_excluded": true,
+		// SQL text, favorites and table projections belong to this computer, not the shared profiles.
+		"database_history": true, "database_favorites": true, "database_query_folders": true, "database_column_views": true,
+		// 打开的数据库标签和前台标签是这台电脑的窗口视图，和终端标签的 sessions 一样属于本机。
+		"database_open_tabs": true, "database_active_tab": true,
+		// 隐藏应用导航、RDP 浮动主机面板与主机字段的显示是这台电脑的窗口布局，与终端标签同属本机。
+		"hide_app_navigation": true, "rdp_floating_hosts": true, "hidden_host_fields": true,
 		// The multi-line paste confirmation belongs to this computer. Its
 		// absence in a saved state means on, which a shared setting could not
 		// express when another device turns it back on.
 		"terminal_paste_confirm_off": true,
+		// The local-terminal-only interface is how this computer's window is
+		// laid out; another device keeps its own host management.
+		"terminal_only": true,
+		// Ligatures depend on the font this computer has installed, which is
+		// its own choice, like the font itself.
+		"terminal_ligatures_off": true,
+		// The handler jms:// had before Motty claimed it is an application of this
+		// computer; another device has its own to hand the scheme back to.
+		"jms_handler_previous": true,
+		// What was searched for in this computer's terminals, like its shell
+		// history: the strings can name hosts, paths or secrets, and another
+		// device keeps its own.
+		"terminal_find_history": true,
 	}
 	entity := map[string]bool{}
 	for _, field := range entityFields {
@@ -121,7 +160,8 @@ func TestEverySavedStateFieldIsSharedOrKeptOnThisDevice(t *testing.T) {
 func richState() savedState {
 	return savedState{
 		Version: stateFileVersion, HostCatalogVersion: hostCatalogSchemaVersion, ShortcutVersion: shortcutSchemaVersion,
-		Language: "zh-CN", Theme: "dark", NetworkProxy: "system", TabOrientation: "vertical", VerticalTabsAutoHide: true, FullscreenBarAutoHide: true, FullscreenBarDock: "free", FullscreenBarX: 0.25, FullscreenBarY: 0.75, LocalShell: "/opt/local-shell/bin/shell", LocalStartupCommands: map[string]string{"/opt/local-shell/bin/shell": "export LANG=zh_CN.UTF-8"}, TerminalFontSize: 15, TerminalScrollback: 5000, TerminalPadding: "roomy", TerminalWordSeparators: "-/", HiddenHostTags: []string{"dev", "prod"},
+		NumberDuplicateTabs: true,
+		Language:            "zh-CN", Theme: "dark", NetworkProxy: "system", TabOrientation: "vertical", VerticalTabsAutoHide: true, FullscreenBarAutoHide: true, FullscreenBarDock: "free", FullscreenBarX: 0.25, FullscreenBarY: 0.75, LocalShell: "/opt/local-shell/bin/shell", LocalStartupCommands: map[string]string{"/opt/local-shell/bin/shell": "export LANG=zh_CN.UTF-8"}, TerminalFontSize: 15, TerminalScrollback: 5000, TerminalPadding: "roomy", TerminalWordSeparators: "-/", HiddenHostTags: []string{"dev", "prod"}, CustomHostTags: []string{"staging", "edge"},
 		RecentConnectSort: true, RecentConnections: map[string]time.Time{"host_b": time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)},
 		SFTPParallel: 2, SFTPTerminalFollow: true, SFTPTransferFilter: 1, CommandHistory: true,
 		Hosts: []savedHost{
@@ -137,23 +177,12 @@ func richState() savedState {
 		Proxies:              []savedProxy{{TargetAddress: "a.example.com", TargetUser: "me", TargetPort: 2222, JumpAddress: "b.example.com", JumpUser: "me", JumpPort: 22}},
 		Autofill:             []savedAutofill{{ID: "r1", Name: "sudo", Pattern: "password", Send: "vault"}},
 
-		DatabaseProfiles: []savedDatabaseProfile{
-			{ID: "database_mysql", Name: "Production", Kind: "mysql", Address: "db.example.com:3306", Database: "app", Username: "writer", CredentialID: "credential_db", HostID: "host_b", TLS: true, ServerName: "db.example.com"},
-			{ID: "database_redis", Name: "Cache", Kind: "redis", Address: "cache.example.com:6379", Database: "2"},
-		},
-		DatabaseHistory: []savedDatabaseHistoryEntry{
-			{ID: "history_mysql", ProfileID: "database_mysql", Kind: "mysql", Statement: "SELECT  *\nFROM app.orders;", Succeeded: true, At: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)},
-			{ID: "history_redis", ProfileID: "database_redis", Kind: "redis", Statement: "SCAN 0 COUNT 200", Succeeded: true, At: time.Date(2026, 11, 4, 9, 1, 0, 0, time.UTC)},
-		},
-		DatabaseFavorites: []savedDatabaseFavorite{
-			{ID: "favorite_mysql", ProfileID: "database_mysql", Kind: "mysql", Name: "Orders", Statement: "SELECT  *\nFROM app.orders;"},
-		},
-
-		SFTPBookmarks: []savedBookmark{{Host: "host_a", Path: "/var/log"}},
-		Shortcuts:     []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
-		OutboundProxy: &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
-		IdentityFiles: []string{"/Users/me/.ssh/id_ed25519"},
-		Workspace:     "settings",
+		SFTPBookmarks:        []savedBookmark{{Host: "host_a", Path: "/var/log"}},
+		Shortcuts:            []savedShortcut{{Action: "new-tab", Key: "t", Modifiers: 1}},
+		GlobalToggleShortcut: &savedGlobalShortcut{Key: " ", Modifiers: 4},
+		OutboundProxy:        &savedOutboundProxy{Kind: "socks5", Address: "127.0.0.1:1080"},
+		IdentityFiles:        []string{"/Users/me/.ssh/id_ed25519"},
+		Workspace:            "settings",
 	}
 }
 
@@ -178,85 +207,6 @@ func TestAStateComesBackFromItsRecordsAsItWas(t *testing.T) {
 	}
 	if jsonOf(t, got) != jsonOf(t, want) {
 		t.Fatalf("the state changed on the way through the store:\n got %s\nwant %s", jsonOf(t, got), jsonOf(t, want))
-	}
-}
-
-func TestDatabaseProfilesAreRecordsKeyedByIDAndFormat29BlocksOlderWriters(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.db")
-	want := richState()
-	if err := saveState(path, want); err != nil {
-		t.Fatal(err)
-	}
-	store, err := configstore.Open(path, configFormat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := store.Records()
-	store.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := map[string]bool{}
-	for _, record := range records {
-		if record.Kind != kindDatabaseProfile || record.Deleted {
-			continue
-		}
-		found[record.ID] = true
-		if strings.Contains(string(record.Payload), `"password"`) {
-			t.Fatalf("database profile %s persisted a password: %s", record.ID, record.Payload)
-		}
-	}
-	for _, profile := range want.DatabaseProfiles {
-		if !found[profile.ID] {
-			t.Errorf("database profile record %q is missing; records: %v", profile.ID, found)
-		}
-	}
-	if _, _, err := configstore.ReadOnly(path, 28); !errors.Is(err, configstore.ErrTooNew) {
-		t.Fatalf("a format-28 build could overwrite database profiles: %v", err)
-	}
-	got, report, err := loadState(path)
-	if err != nil || report.outcome != loadOK || !reflect.DeepEqual(got.DatabaseProfiles, want.DatabaseProfiles) {
-		t.Fatalf("database profiles after reload: %+v, %+v, %v", got.DatabaseProfiles, report, err)
-	}
-}
-
-func TestDatabaseProfilesAndWorkspaceSurviveSnapshotAndRestart(t *testing.T) {
-	options := freshOptions(t)
-	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
-	state := newTestState(t, options)
-	state.databaseProfiles = []databaseProfile{
-		{ID: "database_mysql", Name: "Production", Kind: dbclient.MySQL, Address: "db.example.com:3306", Database: "app", Username: "writer", CredentialID: "credential_db", HostID: "host_b", TLS: true, ServerName: "db.example.com"},
-		{ID: "database_redis", Name: "Cache", Kind: dbclient.Redis, Address: "cache.example.com:6379", Database: "2"},
-	}
-	state.activeSection = sectionDatabases
-	statement := "SELECT  *\nFROM app.orders;"
-	state.databaseHistory = []databaseHistoryEntry{
-		{ID: databaseHistoryID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Statement: statement, Succeeded: true, At: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)},
-	}
-	state.databaseFavorites = []databaseFavorite{
-		{ID: databaseFavoriteID("database_mysql", dbclient.MySQL, statement), ProfileID: "database_mysql", Kind: "mysql", Name: "Orders", Statement: statement},
-	}
-	if got := state.workspaceName(); got != "databases" {
-		t.Fatalf("workspaceName() = %q, want databases", got)
-	}
-	if snapshot := state.snapshot(); !reflect.DeepEqual(snapshot.DatabaseProfiles, state.savedDatabaseProfiles()) {
-		t.Fatalf("snapshot database profiles = %+v", snapshot.DatabaseProfiles)
-	}
-	if err := state.saveWithResult(); err != nil {
-		t.Fatal(err)
-	}
-	restarted := newTestState(t, options)
-	if !reflect.DeepEqual(restarted.databaseProfiles, state.databaseProfiles) {
-		t.Fatalf("database profiles after restart: %+v, want %+v", restarted.databaseProfiles, state.databaseProfiles)
-	}
-	if !reflect.DeepEqual(restarted.databaseHistory, state.databaseHistory) {
-		t.Fatalf("database history after restart: %+v, want %+v", restarted.databaseHistory, state.databaseHistory)
-	}
-	if !reflect.DeepEqual(restarted.databaseFavorites, state.databaseFavorites) {
-		t.Fatalf("database favorites after restart: %+v, want %+v", restarted.databaseFavorites, state.databaseFavorites)
-	}
-	if restarted.activeSection != sectionDatabases {
-		t.Fatalf("restored section = %d, want databases", restarted.activeSection)
 	}
 }
 
@@ -482,7 +432,8 @@ func TestChangingOneSettingMovesOnlyItsRecord(t *testing.T) {
 	}
 	before := read()
 	state.TerminalScrollback = 10000
-	state.Language = "en" // this device's own: not a record
+	state.Language = "en"    // this device's own: not a record
+	state.SZOverwrite = true // replacing files in this download folder stays local
 	if err := saveState(path, state); err != nil {
 		t.Fatal(err)
 	}

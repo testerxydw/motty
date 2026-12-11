@@ -47,10 +47,18 @@ func agentHostModeFromSaved(value string) agentHostMode {
 // the workbench and the headless MCP server resolve a host the same way. State
 // embeds one; its methods are the State's own.
 type hostCatalog struct {
-	hosts      []Host
-	templates  []WorkspaceTemplate
-	proxies    []proxyRecord
-	identities []identityRecord
+	hosts []Host
+	// hostPlaces is where each host's ID sits in hosts, so a lookup by ID does
+	// not walk the list. The host pickers name every host in every paint, and
+	// walking the list for each of them was quadratic. indexHosts rebuilds it
+	// after the hosts change.
+	hostPlaces map[uint32]int
+	// catalogPlaces is where each host's catalog ID sits in hosts, for the same
+	// reason: a monitor panel names every host it follows in every paint.
+	catalogPlaces map[string]int
+	templates     []WorkspaceTemplate
+	proxies       []proxyRecord
+	identities    []identityRecord
 	// credentials are the saved passwords hosts can share; the secrets are in the vault.
 	credentials []credential
 	// proxyProfiles are the saved outbound proxy routes hosts can share; their
@@ -91,9 +99,17 @@ type connectEnv struct {
 	// ProxyCommandUnconfirmed is what a proxy command imported from an SSH
 	// config reports, instead of running, until the user confirms it.
 	ProxyCommandUnconfirmed error
+	// ProxyProfileUnconfirmed directs the user to the shared profile's editor.
+	ProxyProfileUnconfirmed error
 	// ProxyCommandRefused, when set, is what every proxy command reports
 	// instead of running: an agent's connections start none.
 	ProxyCommandRefused error
+	// SSHDebugLog receives the redacted connection trace when detailed SSH
+	// logging is enabled.
+	SSHDebugLog func(format string, args ...any)
+	// SSHDebugEnabled is consulted for every line, so an open connection
+	// follows the switch after it changes.
+	SSHDebugEnabled func() bool
 }
 
 // passwordReader looks up a saved secret by name. *vault.Vault is one.
@@ -154,12 +170,57 @@ func (catalog *hostCatalog) storedLogin(host Host) string {
 }
 
 func (catalog *hostCatalog) hostByID(id uint32) (Host, bool) {
-	for _, host := range catalog.hosts {
-		if host.ID == id {
-			return host, true
+	if place, ok := catalog.hostPlaces[id]; ok && place < len(catalog.hosts) && catalog.hosts[place].ID == id {
+		return catalog.hosts[place], true
+	}
+	// The index does not have the ID: either the hosts changed since it was
+	// built or there is no such host. Find the answer the slow way, without
+	// changing the index, which the next rebuild puts back in step.
+	for place := range catalog.hosts {
+		if catalog.hosts[place].ID == id {
+			return catalog.hosts[place], true
 		}
 	}
 	return Host{}, false
+}
+
+// hostByCatalogID is the saved host with catalog ID id, the way hostByID finds
+// one by its ID. The empty ID names no host.
+func (catalog *hostCatalog) hostByCatalogID(id string) (Host, bool) {
+	if id == "" {
+		return Host{}, false
+	}
+	if place, ok := catalog.catalogPlaces[id]; ok && place < len(catalog.hosts) && catalog.hosts[place].CatalogID == id {
+		return catalog.hosts[place], true
+	}
+	for place := range catalog.hosts {
+		if catalog.hosts[place].CatalogID == id {
+			return catalog.hosts[place], true
+		}
+	}
+	return Host{}, false
+}
+
+// indexHosts rebuilds hostPlaces and catalogPlaces from hosts. The catalog
+// calls it after the hosts change: indexHosts reads the list, so it belongs
+// where the list is written, not in a lookup that may run on another goroutine.
+func (catalog *hostCatalog) indexHosts() {
+	if catalog.hostPlaces == nil {
+		catalog.hostPlaces = make(map[uint32]int, len(catalog.hosts))
+		catalog.catalogPlaces = make(map[string]int, len(catalog.hosts))
+	} else {
+		clear(catalog.hostPlaces)
+		clear(catalog.catalogPlaces)
+	}
+	for place := range catalog.hosts {
+		host := &catalog.hosts[place]
+		catalog.hostPlaces[host.ID] = place
+		// The first host with an ID is the one a scan finds, so a duplicate
+		// does not change the answer.
+		if _, taken := catalog.catalogPlaces[host.CatalogID]; !taken && host.CatalogID != "" {
+			catalog.catalogPlaces[host.CatalogID] = place
+		}
+	}
 }
 
 func (catalog *hostCatalog) hostByConnection(address, user string, port uint16) (Host, bool) {
@@ -332,10 +393,66 @@ func (catalog *hostCatalog) proxyChainFor(target Host) ([]Host, bool) {
 }
 
 func (catalog *hostCatalog) proxyChain(target Host, runningOnly bool) ([]Host, bool) {
+	return catalog.proxyChainIndexed(target, runningOnly, nil)
+}
+
+func (catalog *hostCatalog) proxyRouteIndexByTarget() map[uint32]int {
+	byTarget := make(map[uint32]int, len(catalog.proxies))
+	for i, route := range catalog.proxies {
+		if _, exists := byTarget[route.TargetID]; !exists {
+			byTarget[route.TargetID] = i
+		}
+	}
+	return byTarget
+}
+
+// proxyJumpAncestors walks the configured jump chain starting at jumpID using
+// routeIndex (TargetID -> index in catalog.proxies). Adding a route
+// target -> jumpID would cycle iff broken is true or ancestors[target] is true.
+func (catalog *hostCatalog) proxyJumpAncestors(jumpID uint32, routeIndex map[uint32]int) (map[uint32]bool, bool) {
+	ancestors := make(map[uint32]bool, 4)
+	current := jumpID
+	for range len(catalog.proxies) + 1 {
+		if ancestors[current] {
+			return ancestors, true
+		}
+		ancestors[current] = true
+		idx, routed := routeIndex[current]
+		if !routed {
+			return ancestors, false
+		}
+		jump, ok := catalog.hostByID(catalog.proxies[idx].JumpID)
+		if !ok {
+			return ancestors, true
+		}
+		current = jump.ID
+	}
+	return ancestors, true
+}
+
+func (catalog *hostCatalog) proxyChainIndexed(target Host, runningOnly bool, routeIndex map[uint32]int) ([]Host, bool) {
 	var chain []Host
 	current := target
 	for range len(catalog.proxies) + 1 {
-		jump, routed, valid := catalog.proxyJump(current.ID, runningOnly)
+		var (
+			jump          Host
+			routed, valid bool
+		)
+		if routeIndex != nil {
+			if idx, ok := routeIndex[current.ID]; ok {
+				route := catalog.proxies[idx]
+				if runningOnly && route.Stopped {
+					routed, valid = false, true
+				} else {
+					jump, valid = catalog.hostByID(route.JumpID)
+					routed = true
+				}
+			} else {
+				routed, valid = false, true
+			}
+		} else {
+			jump, routed, valid = catalog.proxyJump(current.ID, runningOnly)
+		}
 		if !routed {
 			return chain, true
 		}
@@ -402,14 +519,14 @@ func (catalog *hostCatalog) proxyWouldCycleExcluding(targetID, jumpID, excludeRo
 // proxyWithPassword is the saved proxy with its password, as a connection is
 // given it, or nil for none.
 func (catalog *hostCatalog) proxyWithPassword(saved outboundProxy, passwordSecret string, env connectEnv) *sshconn.Proxy {
-	if saved.kind == sshconn.ProxyNone || saved.address == "" {
-		return nil
-	}
 	if saved.kind == sshconn.ProxyCommand {
 		proxy := &sshconn.Proxy{Kind: saved.kind, Command: saved.address, Bypass: splitBypass(saved.bypass)}
+		commandErr := sshconn.CheckProxyCommand(saved.address)
 		switch {
 		case env.ProxyCommandRefused != nil:
 			proxy.Err = env.ProxyCommandRefused
+		case commandErr != nil:
+			proxy.Err = commandErr
 		case saved.unconfirmed:
 			proxy.Err = env.ProxyCommandUnconfirmed
 			if proxy.Err == nil {
@@ -418,12 +535,17 @@ func (catalog *hostCatalog) proxyWithPassword(saved outboundProxy, passwordSecre
 		}
 		return proxy
 	}
+	if saved.kind == sshconn.ProxyNone || saved.address == "" {
+		return nil
+	}
 	proxy := &sshconn.Proxy{Kind: saved.kind, Address: saved.address, Username: saved.user, Bypass: splitBypass(saved.bypass)}
 	if saved.user != "" && env.Passwords != nil {
 		password, found, err := env.Passwords.Get(passwordSecret)
 		switch {
-		case errors.Is(err, vault.ErrNeedsConversion):
+		case errors.Is(err, vault.ErrNeedsConversion) && env.ProxyLocked != nil:
 			proxy.Err = env.ProxyLocked
+		case err != nil:
+			proxy.Err = err
 		case err == nil && found:
 			proxy.Password = password
 		}
@@ -439,7 +561,7 @@ var errProxyCommandUnconfirmed = errors.New("the proxy command imported from an 
 // proxyForHost resolves a host's policy at connection time so inherited hosts
 // observe later changes to the global proxy.
 func (catalog *hostCatalog) proxyForHost(host Host, env connectEnv) *sshconn.Proxy {
-	if host.Protocol == protocolSerial {
+	if host.Protocol == protocolSerial || host.Protocol == protocolADB {
 		return nil
 	}
 	if host.ProxyProfile != "" {
@@ -450,8 +572,11 @@ func (catalog *hostCatalog) proxyForHost(host Host, env connectEnv) *sshconn.Pro
 			return nil
 		}
 		saved := profile.outboundProxy()
+		if saved.unconfirmed {
+			env.ProxyCommandUnconfirmed = env.ProxyProfileUnconfirmed
+		}
 		saved.bypass = host.ProxyBypass
-		return catalog.proxyWithPassword(saved, proxyProfileSecretName(profile.ID), env)
+		return catalog.proxyWithPassword(saved, profile.passwordSecretName(), env)
 	}
 	if host.Proxy == nil {
 		return catalog.proxyWithPassword(catalog.proxy, proxyPasswordSecret, env)
@@ -477,7 +602,10 @@ func (catalog *hostCatalog) sshConfigFor(host, proxyHost Host, env connectEnv) (
 		AdditionalIdentityFiles: catalog.identityPaths(),
 		Authentication:          make(map[sshconn.Endpoint]sshconn.Authentication, 1),
 		InteractiveOnly:         host.InteractiveOnly,
+		DeviceConsole:           host.DeviceConsole,
 		Notify:                  env.Notify,
+		DebugLog:                env.SSHDebugLog,
+		DebugEnabled:            env.SSHDebugEnabled,
 		Proxy:                   proxy,
 	}
 	if env.Passwords != nil {
@@ -490,6 +618,7 @@ func (catalog *hostCatalog) sshConfigFor(host, proxyHost Host, env connectEnv) (
 	chain, valid := catalog.proxyChainFor(host)
 	config.Algorithms = catalog.algorithmsFor(host, chain)
 	disableKeepAliveForTunnel(host, &config)
+	config.TrustTunnelHostKey = loopbackTunnel(host)
 	if !valid {
 		config.Host = ""
 	} else if len(chain) > 0 {
@@ -524,7 +653,7 @@ func (catalog *hostCatalog) sshConfigFor(host, proxyHost Host, env connectEnv) (
 func (catalog *hostCatalog) keepAliveFor(host Host) sshconn.KeepAliveConfig {
 	options := host.SSHOptions
 	if options != nil && (options.ServerAliveInterval != nil || options.ServerAliveCountMax != nil) {
-		config := sshconn.KeepAliveConfig{UseTCP: host.InteractiveOnly}
+		config := sshconn.KeepAliveConfig{UseTCP: host.interactiveOnly()}
 		if options.ServerAliveInterval != nil {
 			config.Interval = time.Duration(*options.ServerAliveInterval) * time.Second
 		} else {
@@ -545,7 +674,7 @@ func (catalog *hostCatalog) keepAliveFor(host Host) sshconn.KeepAliveConfig {
 		// dead. An interactive-only host uses the same count for its TCP
 		// keepalive.
 		count := 3
-		return sshconn.KeepAliveConfig{Interval: catalog.connectionKeepAlive, CountMax: &count, UseTCP: host.InteractiveOnly}
+		return sshconn.KeepAliveConfig{Interval: catalog.connectionKeepAlive, CountMax: &count, UseTCP: host.interactiveOnly()}
 	}
 	return sshconn.KeepAliveConfig{}
 }
@@ -606,8 +735,9 @@ func decodeHosts(saved []savedHost, known map[string]uint32, next uint32) (hosts
 			next++
 		}
 		host := Host{
-			ID: id, CatalogID: entry.ID, Label: entry.Label, Group: strings.TrimSpace(entry.Group),
+			ID: id, CatalogID: entry.ID, Label: entry.Label, Group: strings.TrimSpace(entry.Group), Notes: restoredHostNotes(entry.Notes),
 			Address: entry.Address, User: entry.User, Port: entry.Port, System: sshconn.ParseRemoteSystem(entry.System),
+			ProbesAnswered: entry.ProbesAnswered,
 		}
 		if !host.applyTransport(entry.savedTransport) || !validWSLEndpoint(host) {
 			if !kept {
@@ -744,8 +874,9 @@ func (catalog *hostCatalog) agentHostList() []Host {
 }
 
 // decodeIdentities inspects the private-key files a saved list names, numbering
-// them from 1 and skipping blanks and repeats.
-func decodeIdentities(paths []string, messages keyMessages) []identityRecord {
+// them from 1 and skipping blanks and repeats. secrets is where the passphrases
+// of keys whose public half is locked are read from, or nil where there is none.
+func decodeIdentities(paths []string, messages keyMessages, secrets passwordReader) []identityRecord {
 	var identities []identityRecord
 	for _, path := range paths {
 		if path == "" {
@@ -758,7 +889,7 @@ func decodeIdentities(paths []string, messages keyMessages) []identityRecord {
 		if slices.ContainsFunc(identities, func(identity identityRecord) bool { return identity.Path == absolute }) {
 			continue
 		}
-		identities = append(identities, inspectIdentity(uint32(len(identities))+1, path, messages))
+		identities = append(identities, inspectIdentity(uint32(len(identities))+1, path, messages, secrets))
 	}
 	return identities
 }
@@ -789,19 +920,33 @@ func connectionKeepAlive(saved savedState) time.Duration {
 // catalogFromSaved is the catalog a saved state describes, built the way the
 // window builds it when it starts, but with nothing to draw and no sessions.
 func catalogFromSaved(saved savedState, systemUser string, messages keyMessages) hostCatalog {
-	hosts, _ := decodeHosts(saved.Hosts, nil, 1)
+	return catalogFromSavedKeeping(saved, systemUser, messages, nil)
+}
+
+// catalogFromSavedKeeping is catalogFromSaved for a reload: a host of previous
+// keeps its run-local number, and the others are numbered after the highest.
+func catalogFromSavedKeeping(saved savedState, systemUser string, messages keyMessages, previous []Host) hostCatalog {
+	known := make(map[string]uint32, len(previous))
+	next := uint32(1)
+	for _, host := range previous {
+		known[host.CatalogID] = host.ID
+		next = max(next, host.ID+1)
+	}
+	hosts, _ := decodeHosts(saved.Hosts, known, next)
 	catalog := hostCatalog{
 		hosts:         hosts,
 		proxies:       decodeProxies(saved.Proxies, hosts),
-		identities:    decodeIdentities(saved.IdentityFiles, messages),
+		identities:    decodeIdentities(saved.IdentityFiles, messages, nil),
 		credentials:   decodeCredentials(saved.Credentials),
 		proxy:         decodeOutboundProxy(saved.OutboundProxy),
+		proxyProfiles: decodeProxyProfiles(saved.ProxyProfiles),
 		systemUser:    systemUser,
 		agentHosts:    agentHostSet(saved.AgentHosts),
 		agentHostMode: agentHostModeFromSaved(saved.AgentHostMode),
 	}
 	catalog.connectionTimeout, catalog.connectionKeepAlive = connectionTimes(saved)
 	catalog.sshAgent = agentChoiceFromSaved(saved.SSHAgent, saved.SSHAgentPath)
+	catalog.indexHosts()
 	return catalog
 }
 

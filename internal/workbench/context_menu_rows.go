@@ -18,6 +18,9 @@ const contextMenuRow = float32(24)
 // clipboard. Portless connections, including serial hosts, have nothing useful
 // to copy under that label.
 func connectionAddressAndPort(host Host) string {
+	if host.Protocol == protocolADB {
+		return host.Address
+	}
 	if host.Address == "" || host.Port == 0 {
 		return ""
 	}
@@ -43,7 +46,10 @@ func (state *State) copyConnectionText(value string) {
 	}
 	if err := state.options.SetClipboardText(value); err != nil {
 		state.status = err.Error()
+		return
 	}
+	// A non-sensitive copy replaces whatever secret was scheduled to expire.
+	state.stopSecretClipboardClear()
 }
 
 // contextMenuTheme is the theme the right-click menus are measured and painted
@@ -85,7 +91,7 @@ type menuEntry struct {
 // size follows its content: the widest row sets the width, and a language whose
 // labels are longer gets a wider menu, not cut-off words. It lives on the stack.
 type menuRows struct {
-	entries [32]menuEntry
+	entries [36]menuEntry
 	count   int
 }
 
@@ -210,7 +216,7 @@ func (rows *menuRows) declare(c ui.C, menu *ui.MenuItems, choose func(gfx.ID)) {
 			continue
 		}
 		if entry.submenu != nil {
-			item := menu.Sub(entry.item.Label, entry.submenu).Icon(entry.item.Icon).Disabled(entry.item.Disabled)
+			item := menu.Sub(entry.item.Label, entry.submenu).Mnemonic(entry.item.Mnemonic).Icon(entry.item.Icon).Disabled(entry.item.Disabled)
 			if entry.item.Description != "" {
 				item.Description(entry.item.Description)
 			}
@@ -221,7 +227,7 @@ func (rows *menuRows) declare(c ui.C, menu *ui.MenuItems, choose func(gfx.ID)) {
 		if row.Shortcut != "" {
 			label += " · " + row.Shortcut
 		}
-		item := menu.Item(label).Icon(row.Icon).Disabled(row.Disabled)
+		item := menu.Item(label).Mnemonic(row.Mnemonic).Icon(row.Icon).Disabled(row.Disabled)
 		if entry.trailing != nil {
 			item = item.Trailing(row.TrailingWidth, entry.trailing)
 		}
@@ -240,9 +246,11 @@ func (rows *menuRows) declare(c ui.C, menu *ui.MenuItems, choose func(gfx.ID)) {
 		case components.ContextMenuRadio:
 			item = item.Chosen(row.Selected)
 		}
-		chosen := item.Clicked()
+		var chosen bool
 		if entry.stay {
 			chosen = item.Toggled()
+		} else {
+			chosen = item.Clicked()
 		}
 		if chosen {
 			id := row.ID

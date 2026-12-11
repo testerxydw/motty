@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/buttongroup"
 	"motty/internal/filecontent"
 )
 
@@ -43,6 +45,7 @@ var (
 	hitDocumentConfirmUpload = tree.ID(documentHits, "confirm-upload")
 	hitDocumentUploadConfirm = tree.ID(documentHits, "upload-confirm")
 	hitDocumentLocation      = tree.ID(documentHits, "location")
+	hitDocumentPath          = tree.ID(documentHits, "path")
 	hitDocumentStatus        = tree.ID(documentHits, "status")
 	hitDocumentDiffScroll    = tree.ID(documentHits, "diff-scroll-v")
 	hitDocumentDiffScrollX   = tree.ID(documentHits, "diff-scroll-h")
@@ -59,10 +62,13 @@ type fileDocumentUI struct {
 	compareView func(ui.C)
 	// contentBox and compare keep the room the page laid out for the editor, the
 	// image and the diff; what those paint by hand goes into them.
-	contentBox ui.Box
-	code       components.CodeEditor
-	diff       components.CodeDiff
-	input      app.TextInput
+	contentBox    ui.Box
+	sourceBox     ui.Box
+	markdownBox   ui.Box
+	markdownModes buttongroup.Group
+	code          components.CodeEditor
+	diff          components.CodeDiff
+	input         app.TextInput
 	// encodingChoice is the encoding select's value, empty for Automatic. It is
 	// copied from the document's format as the page declares the control and
 	// written back by it when the user picks another.
@@ -91,6 +97,7 @@ type fileDocumentUI struct {
 }
 
 func (d *fileDocument) paint(canvas *gfx.Canvas, size gfx.Size) {
+	defer canvas.SetReduceMotion(d.owner.beginInterfacePaint(canvas))
 	if d.note != nil {
 		d.paintNoteWindow(canvas, size)
 		return
@@ -116,11 +123,18 @@ func (d *fileDocument) paint(canvas *gfx.Canvas, size gfx.Size) {
 		d.ui.imageGeometry = components.PaintImageView(canvas, theme, d.ui.contentBox.Rect(), components.ImageViewOptions{
 			Bitmap: gfx.Bitmap{Pix: d.image.Pix, Width: d.image.Width, Height: d.image.Height, Stride: d.image.Width * 4, ID: binary.LittleEndian.Uint64(d.revision[:8]), Version: 1}, Zoom: d.ui.zoom, Pan: d.ui.pan,
 		})
+	} else if d.hasMarkdownView() {
+		mode := d.effectiveMarkdownMode(d.ui.size.Width - 24)
+		if mode != fileMarkdownPreview && d.ui.sourceBox.Valid() {
+			d.ui.editorBounds = d.ui.sourceBox.Rect()
+			d.paintCodeEditor(canvas, theme, d.ui.sourceBox.Rect())
+		}
+		d.finishMarkdownPaint(canvas)
 	} else {
 		d.ui.editorBounds = d.ui.contentBox.Rect()
 		d.paintCodeEditor(canvas, theme, d.ui.contentBox.Rect())
 	}
-	d.notices.paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height})
+	d.notices.paintAt(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, d.owner.toastPlacement.position())
 	d.ui.tooltip.Paint(canvas, theme, gfx.Rect{Width: size.Width, Height: size.Height}, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 }
 
@@ -142,6 +156,8 @@ func (d *fileDocument) declareEditWindow(c ui.C) {
 	bounds := c.Bounds()
 	shared := d.owner.fileWindows.painting
 	d.ui.saveMenuTrigger, d.ui.saveMenuDeclared = ui.Box{}, false
+	d.ui.sourceBox, d.ui.markdownBox = ui.Box{}, ui.Box{}
+	contentWidth := max(0, bounds.Width-24)
 	ui.Column(c).Fill().Children(func() {
 		declareWindowTitlebar(c, d.owner.pal, d.name, d.source)
 		ui.Column(c).Grow(1).Shrink(1).Pad(12).Gap(8).Children(func() {
@@ -149,14 +165,23 @@ func (d *fileDocument) declareEditWindow(c ui.C) {
 				d.owner.fileWindows.declareTabsSection(c, bounds.Width)
 				ui.Divider(c).Background(theme.Border)
 			}
+			d.declareLocationRow(c)
 			if d.problem != "" {
 				ui.Paragraph(c, d.problem, 4).FontSize(theme.Metrics.FontSizeS).Color(theme.Danger).LineHeight(18)
 			}
-			d.ui.contentBox = ui.Slot(c).Grow(1).MinHeight(64)
+			ui.Column(c).FillWidth().Grow(1).MinHeight(64).Pad(1).Radius(radius.control).
+				Border(1, d.owner.pal.line).Background(d.owner.pal.surface).Children(func() {
+				if d.hasMarkdownView() {
+					d.declareMarkdownContent(c, d.effectiveMarkdownMode(contentWidth))
+				} else {
+					d.ui.contentBox = ui.Slot(c).Grow(1).MinHeight(64).FillWidth()
+				}
+			})
 			ui.Row(c).Height(32).Gap(8).Items(ui.Center).Children(func() {
 				if d.image == nil {
 					d.declareEncoding(c, bounds)
 				}
+				d.declareMarkdownModeSwitch(c)
 				d.declareFooterProgress(c)
 				status := d.footerStatus()
 				statusColor := theme.MutedForeground
@@ -171,7 +196,11 @@ func (d *fileDocument) declareEditWindow(c ui.C) {
 					d.pageButton(c, "zoom-out", hitDocumentZoomOut, "−").Small().Outline()
 					d.pageButton(c, "zoom-in", hitDocumentZoomIn, "+").Small().Outline()
 				}
-				if d.image == nil && d.ready {
+				markdownMode := d.effectiveMarkdownMode(contentWidth)
+				if d.image == nil && d.ready && (!d.hasMarkdownView() || markdownMode != fileMarkdownPreview) {
+					if d.canFormatConfig() {
+						d.pageButton(c, "format", hitDocumentFormat, d.owner.messages.CodeEditor.Format).Small().Outline().Disabled(!d.canEditCode())
+					}
 					wrap := d.owner.messages.CodeEditor.WrapOn
 					if d.edit.noWrap {
 						wrap = d.owner.messages.CodeEditor.WrapOff
@@ -201,6 +230,35 @@ func (d *fileDocument) declareEditWindow(c ui.C) {
 	// A note that could not be saved asks in this window too, not only in the
 	// workbench window behind it.
 	d.owner.declareNoteExit(c)
+}
+
+// locationFolder is the folder the document is in, which is what the location
+// row shows: the file's own name is the window title, so cutting a long folder
+// at its end never hides the name. The whole path stays in the row's hint.
+func (d *fileDocument) locationFolder() string {
+	dir := path.Dir(filepath.ToSlash(d.location))
+	if d.local {
+		dir = filepath.Dir(d.location)
+	}
+	if dir == "." || dir == "" {
+		return d.location
+	}
+	return dir
+}
+
+// declareLocationRow declares a single-line row with the folder of the active
+// document above the editor, so the path reads without hovering.
+func (d *fileDocument) declareLocationRow(c ui.C) {
+	if d.location == "" {
+		return
+	}
+	theme := d.owner.Theme()
+	folder := d.locationFolder()
+	ui.Row(c).FillWidth().Height(20).Shrink(0).Items(ui.Center).Children(func() {
+		ui.Text(c, folder).FontSize(theme.Metrics.FontSizeS).Color(theme.MutedForeground).
+			Ellipsis().LineHeight(20).Grow(1).
+			HitWith(hitDocumentPath, folder, gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true, Hint: d.location})
+	})
 }
 
 // declareEncoding declares the footer's encoding select: a label and the page's
@@ -307,6 +365,7 @@ func (d *fileDocument) pageButton(c ui.C, key string, id gfx.ID, label string) u
 }
 
 func (d *fileDocument) paintComparison(canvas *gfx.Canvas, size gfx.Size) {
+	defer canvas.SetReduceMotion(d.owner.beginInterfacePaint(canvas))
 	canvas.SetTree(&tree)
 	if id, ok := canvas.ClickTarget(); ok {
 		canvas.AfterPaint(func() { d.clickComparison(id) })
@@ -399,7 +458,10 @@ func (d *fileDocument) declareComparisonWindow(c ui.C) {
 			if d.comparison.result.Stats.Coarse {
 				ui.Text(c, m.CompareCoarse).FontSize(theme.Metrics.FontSizeS).Color(d.owner.pal.warning).Ellipsis()
 			}
-			uiState.contentBox = ui.Slot(c).Grow(1).MinHeight(64)
+			ui.Column(c).FillWidth().Grow(1).MinHeight(64).Pad(1).Radius(radius.control).
+				Border(1, d.owner.pal.line).Background(d.owner.pal.surface).Children(func() {
+				uiState.contentBox = ui.Slot(c).Grow(1).MinHeight(64).FillWidth()
+			})
 			ui.Row(c).Height(32).Gap(8).Items(ui.Center).Children(func() {
 				d.declareFooterProgress(c)
 				status := d.comparisonStatus()
@@ -434,6 +496,15 @@ func (d *fileDocument) footerStatus() string {
 	status := d.status
 	if status == m.Ready {
 		status = ""
+	}
+	if d.hasMarkdownView() && d.effectiveMarkdownMode(d.ui.size.Width-24) == fileMarkdownPreview {
+		if d.dirty() && !d.busy {
+			status = m.Dirty
+		}
+		if status == "" {
+			return m.Preview
+		}
+		return m.Preview + " · " + status
 	}
 	if d.dirty() && !d.busy {
 		status = m.Dirty
@@ -582,6 +653,9 @@ func (d *fileDocument) click(id gfx.ID) {
 		return
 	}
 	if d.clickCode(id) {
+		return
+	}
+	if d.clickMarkdown(id) {
 		return
 	}
 	switch {
@@ -881,14 +955,20 @@ func (d *fileDocument) shortcut(event gfx.KeyEvent) gfx.EventResult {
 		return d.noteWindowShortcut(event)
 	}
 
+	if result, ok := d.markdownShortcut(event); ok {
+		return result
+	}
 	if result, ok := d.clipboardShortcut(event, false); ok {
 		return result
 	}
-	if event.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) == 0 || event.Release {
+	if event.Release {
 		return gfx.EventResult{}
 	}
 	if result, ok := d.codeShortcut(event); ok {
 		return result
+	}
+	if event.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) == 0 {
+		return gfx.EventResult{}
 	}
 	switch strings.ToLower(event.Text) {
 	case "s":
@@ -948,14 +1028,20 @@ func (d *fileDocument) scroll(event gfx.ScrollEvent) gfx.EventResult {
 		if event.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) != 0 {
 			d.zoom(float32(math.Pow(1.0015, float64(-event.DeltaY))))
 		} else {
-			d.ui.pan.X -= event.DeltaX
-			d.ui.pan.Y -= event.DeltaY
+			dx, dy := event.DeltaX, event.DeltaY
+			if event.Pages != 0 {
+				dx, dy = event.StepXIn(1, d.ui.imageBounds.Width), event.StepYIn(1, d.ui.imageBounds.Height)
+			}
+			d.ui.pan.X -= dx
+			d.ui.pan.Y -= dy
 			width := float32(d.image.Width) * d.ui.imageGeometry.Scale
 			height := float32(d.image.Height) * d.ui.imageGeometry.Scale
 			x, y := max((width-d.ui.imageBounds.Width)/2, 0), max((height-d.ui.imageBounds.Height)/2, 0)
 			d.ui.pan.X = max(-x, min(x, d.ui.pan.X))
 			d.ui.pan.Y = max(-y, min(y, d.ui.pan.Y))
 		}
+	} else if d.hasMarkdownView() && d.effectiveMarkdownMode(d.ui.size.Width-24) == fileMarkdownPreview {
+		return d.markdownScroll(event)
 	} else {
 		return d.ui.code.Scroll(event)
 	}
@@ -974,6 +1060,12 @@ func (d *fileDocument) pointer(event gfx.PointerEvent) gfx.EventResult {
 	}
 
 	if d.confirm != "" {
+		return gfx.EventResult{}
+	}
+	if result, handled := d.markdownScrollbarPointer(event); handled {
+		return result
+	}
+	if d.hasMarkdownView() && d.effectiveMarkdownMode(d.ui.size.Width-24) == fileMarkdownPreview {
 		return gfx.EventResult{}
 	}
 	return d.ui.code.Pointer(event)
@@ -1005,6 +1097,9 @@ func (s *State) codeColors() [components.MarkdownCodeClasses]gfx.Color {
 
 func documentLanguage(name string) string {
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+	if ext == "md" || ext == "markdown" {
+		return "markdown"
+	}
 	if strings.EqualFold(name, "Dockerfile") {
 		return "sh"
 	}

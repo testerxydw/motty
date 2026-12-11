@@ -41,7 +41,7 @@ func TestDisconnectEndsALiveSessionButKeepsItsTab(t *testing.T) {
 	if fake.canceled != 1 || !shell.closed || !session.term.ended || len(state.sessions) != 1 {
 		t.Fatalf("canceled=%d shell closed=%v ended=%v sessions=%d", fake.canceled, shell.closed, session.term.ended, len(state.sessions))
 	}
-	if screen := screenText(state, 0); !strings.Contains(screen, state.messages.ConnClosed) || !strings.Contains(screen, state.messages.SessionReconnectHint) {
+	if screen := screenText(state, 0); !strings.Contains(screen, state.messages.ConnClosed) || !strings.Contains(screen, state.reconnectHint()) {
 		t.Fatalf("screen = %q", screen)
 	}
 
@@ -154,6 +154,35 @@ func TestDisconnectedLocalShellEndsItsProcess(t *testing.T) {
 	state.disconnect(session)
 	if !session.term.ended || session.term.shell != nil || !state.canReconnect(session) {
 		t.Fatalf("ended=%v shell=%v", session.term.ended, session.term.shell)
+	}
+}
+
+// A serial line can stay silent for as long as it is open, so its shell never
+// speaks. Disconnecting it must still keep the screen, as it does for a shell
+// that spoke: the closed line is written there, and the connection page would
+// call a deliberate end a failed connection.
+func TestDisconnectKeepsTheScreenOfASilentSession(t *testing.T) {
+	world, options := newWorld(t)
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	fake := connect(t, state, world)
+	fake.set(func(s *sshconn.Status) {
+		s.Phase = sshconn.PhaseConnected
+		s.ServerVersion = "SSH-2.0-Test"
+	})
+	state.Wake()
+	session := &state.sessions[0]
+	fake.shell(t) // the shell is there but has nothing to say yet
+	state.Wake()
+	if session.term.live {
+		t.Fatal("a silent shell became live")
+	}
+	state.disconnect(session)
+	if session.failed() || state.showsProgress(session) {
+		t.Fatalf("failed=%v progress=%v: an end the user asked for is not a failed connection", session.failed(), state.showsProgress(session))
+	}
+	if screen := screenText(state, 0); !strings.Contains(screen, state.messages.ConnClosed) {
+		t.Fatalf("screen = %q", screen)
 	}
 }
 

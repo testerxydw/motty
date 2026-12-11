@@ -67,19 +67,20 @@ type Result struct {
 
 // Client owns either a MySQL or Redis client.
 type Client struct {
-	kind        Kind
-	mysql       *sql.DB
-	mysqlConn   *sql.Conn
-	redis       *redis.Client
-	redisConns  *redisConnectionTracker
-	tlsConfig   string
-	dialConfig  string
-	timeout     time.Duration
-	closeOnce   sync.Once
-	commandInit sync.Once
-	commandGate chan struct{}
-	closed      chan struct{}
-	closeErr    error
+	kind         Kind
+	mysql        *sql.DB
+	mysqlConn    *sql.Conn
+	redis        *redis.Client
+	redisOptions *redis.Options
+	redisConns   *redisConnectionTracker
+	tlsConfig    string
+	dialConfig   string
+	timeout      time.Duration
+	closeOnce    sync.Once
+	commandInit  sync.Once
+	commandGate  chan struct{}
+	closed       chan struct{}
+	closeErr     error
 }
 
 // Connect opens a connection and verifies it with Ping.
@@ -171,6 +172,26 @@ func (c *Client) Exec(ctx context.Context, statement string) (Result, error) {
 	default:
 		return Result{}, errClientClosed
 	}
+}
+
+// ConnectionID returns the server-side id of the connection this client uses,
+// so a session list can tell the current connection apart from other clients.
+func (c *Client) ConnectionID(ctx context.Context) (string, error) {
+	statement := "SELECT CONNECTION_ID()"
+	if c == nil {
+		return "", errClientClosed
+	}
+	if c.kind == Redis {
+		statement = "CLIENT ID"
+	}
+	result, err := c.Query(ctx, statement, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(result.Rows) != 1 || len(result.Rows[0]) == 0 {
+		return "", errors.New("dbclient: connection id is unavailable")
+	}
+	return strings.TrimSpace(result.Rows[0][0]), nil
 }
 
 func normalizeConfig(cfg Config) Config {

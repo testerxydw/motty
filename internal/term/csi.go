@@ -88,6 +88,10 @@ func (t *Terminal) csiDispatch(final byte) {
 		switch final {
 		case 'c':
 			t.send(append(t.scratch[:0], "\x1b[>1;10;0c"...))
+		case 'm':
+			t.setModifyOtherKeys()
+		case 'n':
+			t.disableModifyOtherKeys()
 		case 'q':
 			t.send(append(t.scratch[:0], "\x1bP>|motty\x1b\\"...))
 		case 'u':
@@ -286,6 +290,10 @@ func (t *Terminal) csiPrivate(final byte) {
 		t.eraseDisplay(t.arg(0, 0)) // DECSED: no protected cells here
 	case 'K':
 		t.eraseLine(t.arg(0, 0))
+	case 'm':
+		if t.np > 0 && t.arg(0, -1) == 4 {
+			t.answerModifyOtherKeys()
+		}
 	case 'n':
 		t.deviceStatus(true)
 	case 'u':
@@ -332,21 +340,28 @@ func (t *Terminal) eraseDisplay(mode int) {
 		}
 		t.eraseRange(lines[t.cy], 0, t.cx+1)
 	case 2:
-		// A full-screen program on the main screen clears the screen before it
-		// draws over it (top does this on startup). The desktop terminals users
-		// compare against — Windows Terminal, VTE, Terminal.app and iTerm2 — move
-		// the rows they wipe into the scrollback first, so the content before the
-		// program is still there with the wheel. xterm erases in place; following
-		// it would leave a session that ran top with no scrollback to go back to.
-		if !t.onAlt {
+		// Preserve the content before the first clear of a main-screen program,
+		// but keep subsequent clears from treating every dynamic-refresh frame
+		// as new scrollback. OSC 133 C starts a new command and resets the state
+		// so a later clear command or full-screen program gets another history copy.
+		if !t.onAlt && !t.mainScreenCleared {
 			t.pushScreenToHistory()
 		}
 		for _, l := range lines {
 			t.eraseLine2(l)
 		}
+		if !t.onAlt {
+			t.mainScreenCleared = true
+		}
+		if !t.onAlt && t.screenClearedFn != nil {
+			t.screenClearedFn()
+		}
 	case 3:
 		t.clearHistory()
 		t.version++
+		if t.scrollbackClearedFn != nil {
+			t.scrollbackClearedFn()
+		}
 	}
 }
 
@@ -415,6 +430,11 @@ func (t *Terminal) deleteCells(l *line, x, n int) {
 		t.images.deleteCells(l.id, x, n)
 	}
 	copy(l.cells[x:], l.cells[x+n:])
+	// A deletion can join the prefix of one tab to the matching suffix of
+	// another. The first surviving cell no longer continues its original tab.
+	if x+n < t.cols && l.cells[x].tab < 0 {
+		l.cells[x].tab = 0
+	}
 	if l.hyperlinks != nil {
 		links := *l.hyperlinks
 		copy(links[x:], links[x+n:])
@@ -463,6 +483,7 @@ func (t *Terminal) enterAlt(clearScreen bool) {
 	if t.onAlt {
 		return
 	}
+	t.mainScreenCleared = false
 	t.onAlt, t.scr, t.modes.AltScreen = true, &t.alt, true
 	t.inputStartSet = false
 	t.view = 0
@@ -486,6 +507,7 @@ func (t *Terminal) leaveAlt(clearScreen bool) {
 	if !t.onAlt {
 		return
 	}
+	t.mainScreenCleared = false
 	if clearScreen {
 		if t.images != nil {
 			for _, line := range t.alt.lines {
@@ -512,10 +534,19 @@ func (t *Terminal) softReset() {
 	t.cursor, t.cursorSteady = t.defaultCursor, false
 	t.cursorStyled = false
 	t.scr.saved = savedCursor{}
+	t.modifyOtherKeys = 0
 }
 
 func (t *Terminal) setCursorStyle(n int) {
 	t.cursorSteady = n == 2 || n == 4 || n == 6
+	if !t.cursorFromProgram {
+		// The user's shape stands, but a program's steady/blink request still
+		// applies. Leaving cursorStyled false keeps the shape following the
+		// user's own choice.
+		t.cursor = t.defaultCursor
+		t.cursorStyled = false
+		return
+	}
 	t.cursorStyled = true
 	switch n {
 	case 3, 4:

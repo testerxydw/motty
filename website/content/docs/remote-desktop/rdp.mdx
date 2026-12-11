@@ -42,15 +42,51 @@ Works as for [VNC](/en/docs/remote-desktop/vnc#connect-through-ssh).
 
 Text only, per host, off by default.
 
+## Keyboard
+
+On macOS, Command is sent to the remote desktop as the Windows key, except for
+the chords below. They reach the remote as the Ctrl chord of the same letter:
+
+| Action | Press on the Mac | The remote receives |
+| --- | --- | --- |
+| Copy | `Command+C` | `Ctrl+C` |
+| Cut | `Command+X` | `Ctrl+X` |
+| Paste | `Command+V` | `Ctrl+V` |
+| Select all | `Command+A` | `Ctrl+A` |
+| Undo | `Command+Z` | `Ctrl+Z` |
+| Redo | `Command+Shift+Z` | `Ctrl+Shift+Z` |
+| Redo | `Command+Y` | `Ctrl+Y` |
+| Find | `Command+F` | `Ctrl+F` |
+| Save | `Command+S` | `Ctrl+S` |
+| Open | `Command+O` | `Ctrl+O` |
+| New | `Command+N` | `Ctrl+N` |
+
+Every other chord keeps Command as the Windows key, so Command+R and Command+E
+still open Run and Explorer, and Command+W closes the Motty tab. **Settings →
+Keyboard shortcuts → Remote desktop** has a switch for this, on by default.
+
 ## Sound
 
 Remote audio plays on this computer. The host's **Play remote audio** switch
 turns it off, and the server is then asked for no audio channel at all. Windows
 servers send 16-bit PCM; compressed formats such as ADPCM are declined.
 
+The host's **Forward local microphone** switch (off by default) redirects this
+computer's default input device to the remote session over `AUDIO_INPUT` (16-bit
+PCM).
+
+## Multiple monitors
+
+The host's **Use all my monitors for the remote session** switch (off by
+default) makes a fullscreen session cover every monitor of this computer. The
+server needs to accept that many monitors in a running session; otherwise, and
+where the window cannot span monitors (a Wayland desktop, or macOS with
+"Displays have separate Spaces" on), fullscreen uses one monitor.
+
 ## Not supported
 
-Drive, printer, smartcard and USB redirection, multiple monitors, dynamic
+Drive, printer, smartcard and USB redirection, multiple monitors outside
+fullscreen, dynamic
 resolution change from the client, RD Gateway, Kerberos or certificate logon (NTLM
 only), file transfer, and clipboard formats other than text.
 

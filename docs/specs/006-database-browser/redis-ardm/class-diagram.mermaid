@@ -1,0 +1,35 @@
+classDiagram
+    class databaseRedisBrowser {
+        +detailView uint8
+        +detailCount int64
+        +detailCountValid bool
+        +detailTextView *textview.View
+    }
+    class database_redis_detail_go {
+        +declareRedisDetail(c)
+        +redisDetailValue() string
+        +redisDetailJSON() string
+        +redisDetailCompactJSON() string
+        +redisBreadcrumbSegments(key) []segment
+        +redisDetailLengthText() string
+    }
+    class database_redis_highlight_go {
+        +redisJSONTokens(line) []span
+        +redisJSONSpans(n, text, dst) []Span
+        +redisTypeBadgeColor(kind, pal) Color
+        +paintRedisTypeBadges(d, rows, table, col)
+        +redisJSONColorKey Color
+        +redisJSONColorStr Color
+        +redisJSONColorNum Color
+        +redisJSONColorBool Color
+    }
+    class database_redis_browser_go {
+        +declareRedisDataPage(c)
+        +declareRedisActions(c)
+        +redisCountStatement(kind, key) string
+        +inspectRedisKey(key)
+    }
+    database_redis_detail_go --> databaseRedisBrowser : 读取详情状态
+    database_redis_highlight_go --> database_redis_detail_go : Spans 回调供着色
+    database_redis_browser_go --> database_redis_highlight_go : DrawOver 挂载徽标绘制
+    database_redis_browser_go --> database_redis_detail_go : 调用详情面板声明

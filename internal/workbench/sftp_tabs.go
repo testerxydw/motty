@@ -1,10 +1,13 @@
 package workbench
 
 import (
+	"slices"
+
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	layoutcore "motty/internal/workspace"
 )
 
 // sftpManagersAvailable reports whether the chosen host can accept a manager.
@@ -62,6 +65,16 @@ func (state *State) activeSFTPWindow() *sftpWindow {
 	return nil
 }
 
+// sftpFileDialogOpen reports whether the file view on show has a dialog open,
+// so the wheel belongs to that dialog and the page behind it must not move.
+func (state *State) sftpFileDialogOpen() bool {
+	if w := state.activeSFTPWindow(); w != nil && !w.closed {
+		return w.view != nil && w.view.dialog != sftpDialogNone
+	}
+	session, ok := state.sessionByIDPointer(state.activeSessionID)
+	return ok && session.files != nil && session.files.dialog != sftpDialogNone
+}
+
 func (state *State) activateSFTPTab(id uint32) bool {
 	return state.selectSFTPTab(id, true)
 }
@@ -94,7 +107,7 @@ func (state *State) activateSFTPTabAt(index int) bool {
 
 func (state *State) cycleWindowTabs(delta int) bool {
 	state.workspaceTabs = state.deck.Workspaces(state.workspaceTabs[:0])
-	if state.tabOrientation == tabsHorizontal {
+	if state.tabOrientation == tabsHorizontal || !state.verticalTabsGrouped() {
 		count := state.windowTabCount()
 		if count < 2 {
 			return false
@@ -110,48 +123,55 @@ func (state *State) cycleWindowTabs(delta int) bool {
 		}
 		return state.activateWindowTab(tab)
 	}
-	count := len(state.workspaceTabs) + state.fileTabCount()
+	tabs := state.visualWorkspaceTabs()
+	count := len(tabs) + state.fileTabCount()
 	if count < 2 {
 		return false
 	}
 	current := -1
-	switch state.activeSection {
-	case sectionTerminal:
-		for index, tab := range state.workspaceTabs {
-			if tab.ID == state.deck.ActiveWorkspace() {
-				current = index
-				break
-			}
+	switch {
+	case state.activeSection == sectionDatabaseView:
+		if index := state.databaseTabIndex(state.databaseActiveTabID()); index >= 0 {
+			current = len(tabs) + index
 		}
-	case sectionSFTP:
+	case state.activeSection == sectionSFTP:
 		if index := state.sftpTabIndex(state.activeSFTPTab); index >= 0 {
-			current = len(state.workspaceTabs) + index
+			current = len(tabs) + state.databaseTabCount() + index
 		}
-	case sectionSettings:
-		if state.settingsTabShown() {
-			current = state.settingsTabIndex()
-			break
-		}
-		fallthrough
+	case state.activeSection == sectionSettings && state.settingsTabShown():
+		current = len(tabs) + state.databaseTabCount() + len(state.sftpTabs)
 	default:
-		for index, tab := range state.workspaceTabs {
-			if tab.ID == state.deck.ActiveWorkspace() {
-				current = index
-				break
-			}
-		}
+		active := state.deck.ActiveWorkspace()
+		current = slices.IndexFunc(tabs, func(tab layoutcore.WorkspaceInfo) bool {
+			return tab.ID == active
+		})
 	}
 	if current < 0 {
 		current = 0
 	}
 	next := (current + delta%count + count) % count
-	if next < len(state.workspaceTabs) {
-		return state.activateTab(next)
+	return state.activateVerticalTabAt(tabs, next)
+}
+
+func (state *State) activateVerticalTabAt(tabs []layoutcore.WorkspaceInfo, index int) bool {
+	if index < 0 {
+		return false
 	}
-	if file := next - len(state.workspaceTabs); file >= len(state.sftpTabs) {
-		return state.activateSettingsTab()
+	if index < len(tabs) {
+		return state.activateTab(index)
 	}
-	return state.activateSFTPTabAt(next - len(state.workspaceTabs))
+	runtimeIndex := index - len(tabs)
+	if handled, ok := state.activateDatabaseTabAt(runtimeIndex); ok {
+		return handled
+	}
+	index -= state.databaseTabCount()
+	if file := index - len(tabs); file >= len(state.sftpTabs) {
+		if state.settingsTabShown() {
+			return state.activateSettingsTab()
+		}
+		return false
+	}
+	return state.activateSFTPTabAt(index - len(tabs))
 }
 
 // topTabCount is how many tabs the number shortcuts can reach: the tabs of the
@@ -167,14 +187,7 @@ func (state *State) topTabCount() int {
 func (state *State) activateTopTab(index int) bool {
 	state.workspaceTabs = state.deck.Workspaces(state.workspaceTabs[:0])
 	if state.tabOrientation == tabsVertical && state.verticalTabsGrouped() {
-		tabs := state.visualWorkspaceTabs()
-		if index < len(tabs) {
-			return state.activateTab(index)
-		}
-		if file := index - len(tabs); file == len(state.sftpTabs) && state.settingsTabShown() {
-			return state.activateSettingsTab()
-		}
-		return state.activateSFTPTabAt(index - len(tabs))
+		return state.activateVerticalTabAt(state.visualWorkspaceTabs(), index)
 	}
 	tab, ok := state.windowTabAt(index)
 	if !ok {
@@ -205,10 +218,20 @@ func (state *State) removeSFTPTab(w *sftpWindow) {
 		return
 	}
 	wasActive := state.activeSection == sectionSFTP && state.activeSFTPTab == w.session.ID
+	barIndex := state.windowTabIndex(windowTab{kind: windowTabFile, id: w.session.ID})
 	copy(state.sftpTabs[index:], state.sftpTabs[index+1:])
 	state.sftpTabs[len(state.sftpTabs)-1] = nil
 	state.sftpTabs = state.sftpTabs[:len(state.sftpTabs)-1]
 	if wasActive {
+		// The tab that slid into the closed one, then the one before it: a
+		// database tab can be either, and the plain file case below stays as
+		// upstream wrote it when neither exists.
+		if state.revealTabAtBar(barIndex) {
+			state.rebuildFileTabOptions()
+			w.onClosed()
+			state.options.Invalidate()
+			return
+		}
 		switch {
 		case len(state.sftpTabs) == 0:
 			state.activeSFTPTab = 0
@@ -307,6 +330,9 @@ func (state *State) fileTabAtWindowPoint(x, y float32) (uint32, bool) {
 }
 
 func (state *State) activeTopTabFocusHit() gfx.ID {
+	if state.activeSection == sectionDatabaseView {
+		return hitDatabaseWindowBrowserSearch
+	}
 	if state.activeSection == sectionSFTP {
 		if window := state.activeSFTPWindow(); window != nil {
 			// Breadcrumbs mode paints the edit button, not the path field, so the
@@ -477,11 +503,12 @@ func (w *sftpWindow) paintTabDetails(canvas *gfx.Canvas, bounds gfx.Rect) {
 	if s := &w.ui.panes[sideIndex(!firstLocal)]; s.list.Valid() {
 		w.paintPaneDetails(canvas, s, !firstLocal)
 	}
+	w.paintPaneHeaderOverlays(canvas, false)
 	w.paintQueue(canvas, w.ui.queue, bounds)
 	if w.drag.active {
 		w.paintDrag(canvas)
 	}
-	w.notices.paint(canvas, state.Theme(), bounds)
+	w.notices.paintAt(canvas, state.Theme(), bounds, state.toastPlacement.position())
 	if !w.ui.profileQuickOpen {
 		w.ui.tooltip.Paint(canvas, state.Theme(), bounds, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	}
@@ -524,7 +551,15 @@ func (state *State) sftpTabPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 
 func (state *State) sftpTabKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	w := state.activeSFTPWindow()
-	if w == nil || !state.fileTabHit(event.Target) {
+	if w == nil {
+		return gfx.EventResult{}, false
+	}
+	// The properties dialog a tab declares is modal for it, though the tab is
+	// not a workbench modal: every key belongs to the window that opened it.
+	if w.fileProperties.open {
+		return w.key(event), true
+	}
+	if !state.fileTabHit(event.Target) {
 		return gfx.EventResult{}, false
 	}
 	// A key over the file tab's hand-painted chrome is the file window's; the

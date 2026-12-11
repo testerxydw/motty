@@ -51,7 +51,15 @@ func (state *State) selectTypeaheadOptions(target gfx.ID) ([]components.MenuType
 		options := state.aiTargetOptions()
 		items := make([]components.MenuTypeaheadItem, 0, len(options))
 		for _, option := range options {
-			items = append(items, components.MenuTypeaheadItem{ID: option.ID, Label: option.Label, Disabled: option.Disabled})
+			label := option.Label
+			if index, connection := option.ID.In(hitAITargets); connection && index != 0 {
+				if session, ok := state.sessionByIDPointer(uint32(index)); ok {
+					// The visible row starts with the connection number; typing
+					// the name must still reach it.
+					label = session.Title
+				}
+			}
+			items = append(items, components.MenuTypeaheadItem{ID: option.ID, Label: label, Disabled: option.Disabled})
 		}
 		return items, state.aiChooseOnlyTarget, true
 	}
@@ -62,7 +70,7 @@ func (state *State) selectTypeaheadOptions(target gfx.ID) ([]components.MenuType
 // target that is not already the target of another route.
 func (state *State) proxyTargetSelectable(id uint32) bool {
 	host, ok := state.hostByID(id)
-	return ok && host.isRouteTarget() && !state.proxyTargetConfiguredExcluding(id, state.proxyEditor.routeID)
+	return ok && host.isRouteTarget() && !state.takenProxyTargets()[id]
 }
 
 // chooseProxyTarget and chooseProxyJump apply the same choices as the open

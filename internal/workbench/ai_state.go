@@ -112,19 +112,26 @@ type aiRun struct {
 	// provider takes them (a native agent loop in Agent mode).
 	steers    aiSteers
 	steerable bool
+	// scope is the conversation's approval scope as the run's gate reads it;
+	// picking another scope while the run goes moves it for the next action.
+	scope *gate.Scope
 }
 
 // aiSettings are the assistant's choices, kept in the AI database.
 type aiSettings struct {
 	autoUpTo     risk.Level
 	maxSteps     int
+	maxTargets   int
 	contextLines int
 	maxTextBytes int
 	redact       bool
 	keepHistory  bool
+	// sendKey is the key the message box sends with.
+	sendKey aiSendKey
 	// External access (MCP): whether it is enabled and the shared access level.
 	mcpEnabled bool
 	mcpMode    gate.Mode
+	mcpPort    int
 	// agentMode is the independent access level of the stdio server.
 	agentMode gate.Mode
 	// defaultProvider and defaultModel are the model new questions go to.
@@ -132,7 +139,7 @@ type aiSettings struct {
 }
 
 func defaultAISettings() aiSettings {
-	return aiSettings{autoUpTo: risk.Low, maxSteps: 30, contextLines: 60, maxTextBytes: attach.MaxTextBytes, redact: true, keepHistory: true, mcpMode: gate.ModeObserve, agentMode: gate.ModeObserve}
+	return aiSettings{autoUpTo: risk.Low, maxSteps: 30, maxTargets: defaultAITargetLimit, contextLines: 60, maxTextBytes: attach.MaxTextBytes, redact: true, keepHistory: true, sendKey: aiSendOnEnter, mcpMode: gate.ModeObserve, agentMode: gate.ModeObserve}
 }
 
 // aiState is everything the assistant keeps in a window. It costs nothing until
@@ -146,10 +153,13 @@ type aiState struct {
 	// question the way @references do, and are only meaningful beside a target.
 	extras    []gate.SessionInfo
 	targetSet bool // false only while a new conversation follows the visible terminal
-	inbox     *aiInbox
-	drained   []func(*State)
-	backend   *aiBackend
-	jobs      map[string]*aiJob // background terminal commands, by id
+	// newAfterRun is set by the New button while a run is being stopped: the
+	// conversation starts over once the run's messages are settled.
+	newAfterRun bool
+	inbox       *aiInbox
+	drained     []func(*State)
+	backend     *aiBackend
+	jobs        map[string]*aiJob // background terminal commands, by id
 
 	open bool
 	mode agent.Mode
@@ -173,6 +183,7 @@ type aiState struct {
 	panelWidth     float32
 	composerHeight float32
 	items          []aiItem
+	itemsRevision  uint64 // changes whenever conversation row structure changes
 	history        []llm.Message
 	conv           int64
 	// session names the conversation to providers that route on it; it is
@@ -223,6 +234,7 @@ type aiState struct {
 	// mcpAddr and mcpToken are where external agents reach the application and
 	// what they must present; empty while the server is not running.
 	mcpAddr, mcpToken string
+	mcpError          string
 	// agentAudit is the latest calls agents made without the window.
 	agentAudit []store.AuditEntry
 	// agentTransferRoots are the local directories the stdio server may
@@ -244,6 +256,18 @@ type aiState struct {
 	reasoningCachedDisabled bool
 	reasoningCachedLevels   []string
 	reasoningCachedOK       bool
+}
+
+// appendItem adds a conversation row and invalidates derived row indexes.
+func (ai *aiState) appendItem(item aiItem) {
+	ai.items = append(ai.items, item)
+	ai.itemsRevision++
+}
+
+// replaceItems replaces the conversation rows and invalidates derived indexes.
+func (ai *aiState) replaceItems(items []aiItem) {
+	ai.items = items
+	ai.itemsRevision++
 }
 
 func (state *State) initAI() {
@@ -330,8 +354,8 @@ func (state *State) reloadAI() {
 }
 
 // reloadAISettings refreshes choices shared by already-open windows. It reads
-// only an opened store and never saves or changes a conversation, a running
-// request, or a settings dialog's draft.
+// only an opened store and never saves or changes a running request or a
+// settings dialog's draft. A reduced target limit trims the next selection.
 func (state *State) reloadAISettings() {
 	ai := &state.ai
 	if ai.store == nil {
@@ -362,6 +386,11 @@ func (state *State) reloadAISettings() {
 			settings.maxSteps = n
 		}
 	})
+	read("ai.max_targets", func(v string) {
+		if n, err := strconv.Atoi(v); err == nil && n >= aiTargetsMin && n <= aiTargetsMax {
+			settings.maxTargets = n
+		}
+	})
 	read("ai.context_lines", func(v string) {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 500 {
 			settings.contextLines = n
@@ -376,8 +405,14 @@ func (state *State) reloadAISettings() {
 		}
 	})
 	read("ai.history", func(v string) { settings.keepHistory = v != "off" })
+	read("ai.send_key", func(v string) { settings.sendKey = aiSendKeyFromString(v) })
 	read("ai.mcp.enabled", func(v string) { settings.mcpEnabled = v == "on" })
 	read("ai.mcp.mode", func(v string) { settings.mcpMode = mcpModeFromSetting(v) })
+	read("ai.mcp.fixed_port", func(v string) {
+		if port, err := strconv.Atoi(v); err == nil && port > 0 && port <= 65535 {
+			settings.mcpPort = port
+		}
+	})
 	read(agentModeSetting, func(v string) { settings.agentMode = mcpModeFromSetting(v) })
 	var transferRoots []string
 	read(agentTransferRootsSetting, func(v string) { transferRoots = parseTransferRoots(v) })
@@ -393,7 +428,11 @@ func (state *State) reloadAISettings() {
 	}
 	if !failed {
 		ai.settings = settings
+		// The next question follows a reduced limit. A running request keeps
+		// the references and backend bindings captured when it started.
+		ai.extras = state.aiExtraTargets()
 		ai.agentTransferRoots = transferRoots
+		state.aiApplyScope() // a conversation following the setting follows it mid-request too
 	}
 	// Model reasoning settings can change in another window while this panel stays open.
 	if models, err := ai.store.Models(); err == nil {
@@ -582,13 +621,17 @@ func (state *State) aiProvider(provider store.Provider) llm.Provider {
 	return llm.NewOpenAI(config)
 }
 
-// aiGate is the door the assistant's tool calls go through.
+// aiGate is the door the assistant's tool calls go through. Its scope starts
+// at the conversation's and follows it while the request runs.
 func (state *State) aiGate(mode gate.Mode) gate.Gate {
+	level := state.aiAutoUpTo()
 	return gate.Gate{
 		Backend:  state.ai.backend,
-		Policy:   risk.Policy{Enabled: true, AutoUpTo: state.aiAutoUpTo()},
+		Policy:   risk.Policy{Enabled: true, AutoUpTo: level},
+		Scope:    gate.NewScope(level),
 		Mode:     mode,
 		Approver: state.aiApprover,
+		Consent:  gate.NewConsent(),
 	}
 }
 
@@ -603,25 +646,24 @@ func (state *State) aiAutoUpTo() risk.Level {
 
 // aiSetAutoUpTo picks the scope of this conversation. Picking the setting's own
 // scope clears the pick instead of pinning a duplicate, so the chip goes back to
-// following the setting. A scope that is fixed for a running request refuses the
-// pick here, so no caller can change it behind the request's back.
+// following the setting. A request already running takes the new scope from
+// its next action on; a question it already asked still waits for its answer.
 func (state *State) aiSetAutoUpTo(level risk.Level) {
-	if state.aiScopeLocked() {
-		return
-	}
 	if level == state.ai.settings.autoUpTo {
 		state.ai.autoUpTo = nil
-		return
+	} else {
+		picked := level
+		state.ai.autoUpTo = &picked
 	}
-	picked := level
-	state.ai.autoUpTo = &picked
+	state.aiApplyScope()
 }
 
-// aiScopeLocked reports whether this conversation's scope must stay as it is: a
-// request in flight was started under it, and an approval waiting for an answer
-// belongs to one.
-func (state *State) aiScopeLocked() bool {
-	return state.ai.run != nil || state.ai.pendingRun != nil || len(state.ai.approvals) > 0
+// aiApplyScope hands the conversation's scope to the request in flight, whose
+// gate reads it at each decision.
+func (state *State) aiApplyScope() {
+	if run := state.ai.run; run != nil && run.scope != nil {
+		run.scope.Set(state.aiAutoUpTo())
+	}
 }
 
 // aiApprover is called from the agent's goroutine. It shows the question in the
@@ -711,7 +753,7 @@ func (state *State) aiApproveEscalation() {
 		}
 	}
 	if question == "" {
-		ai.items = append(ai.items, aiItem{kind: aiNotice, text: state.messages.AIPanel.EscalationMissing})
+		ai.appendItem(aiItem{kind: aiNotice, text: state.messages.AIPanel.EscalationMissing})
 		state.aiFinishPendingRun(aiRunCompleted)
 		return
 	}
@@ -741,7 +783,7 @@ func (state *State) aiAnswerAfterDecline() {
 		}
 	}
 	if question == "" {
-		ai.items = append(ai.items, aiItem{kind: aiNotice, text: state.messages.AIPanel.EscalationMissing})
+		ai.appendItem(aiItem{kind: aiNotice, text: state.messages.AIPanel.EscalationMissing})
 		state.aiFinishPendingRun(aiRunCompleted)
 		return
 	}
@@ -788,7 +830,8 @@ func (state *State) aiSessionSummary(references ...gate.SessionInfo) string {
 			continue
 		}
 		fmt.Fprintf(&b, "session %s: %s (%s)", sessionHandle(session.ID), session.Title, session.Address)
-		fmt.Fprintf(&b, " [locked default; ready=%t] %s", aiSessionInfo(session).Ready, gate.SessionHostMetadata(target))
+		info := aiSessionInfo(session)
+		fmt.Fprintf(&b, " [locked default; ready=%t]%s %s", info.Ready, aiDesktopNote(info), gate.SessionHostMetadata(target))
 		b.WriteByte('\n')
 	}
 	for _, reference := range references {
@@ -796,14 +839,22 @@ func (state *State) aiSessionSummary(references ...gate.SessionInfo) string {
 			continue
 		}
 		if slices.ContainsFunc(state.ai.extras, func(have gate.SessionInfo) bool { return have.ID == reference.ID }) {
-			fmt.Fprintf(&b, "session %s: %s (%s) [selected by the user alongside the default, like an @%s reference; ready=%t] %s\n",
-				reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, gate.SessionHostMetadata(reference))
+			fmt.Fprintf(&b, "session %s: %s (%s) [selected by the user alongside the default, like an @%s reference; ready=%t]%s %s\n",
+				reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, aiDesktopNote(reference), gate.SessionHostMetadata(reference))
 			continue
 		}
-		fmt.Fprintf(&b, "session %s: %s (%s) [explicit @%s reference; ready=%t] %s\n",
-			reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, gate.SessionHostMetadata(reference))
+		fmt.Fprintf(&b, "session %s: %s (%s) [explicit @%s reference; ready=%t]%s %s\n",
+			reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, aiDesktopNote(reference), gate.SessionHostMetadata(reference))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// aiDesktopNote marks a remote desktop in the session list of the prompt.
+func aiDesktopNote(info gate.SessionInfo) string {
+	if info.Desktop == "" {
+		return ""
+	}
+	return " [" + info.Desktop + " remote desktop]"
 }
 
 // aiNoSessionNote tells the model there is no terminal while none is open; the
@@ -856,7 +907,12 @@ func (state *State) dropEscalationApprovals() {
 
 // aiSend starts a request with the text in the input box. While a request runs
 // the box is an interjection instead; see aiInterject.
-func (state *State) aiSend() bool {
+func (state *State) aiSend() bool { return state.aiSendIn(false) }
+
+// aiSendIn is aiSend that, when fresh, puts the question in a conversation of
+// its own: the one on screen is left once the question is known to go out, and
+// the message box's files, target and model go with the question.
+func (state *State) aiSendIn(fresh bool) bool {
 	ai := &state.ai
 	if ai.run != nil {
 		return state.aiInterject()
@@ -893,7 +949,7 @@ func (state *State) aiSend() bool {
 		return false
 	}
 	ai.target, ai.extras, ai.targetSet = target, extras, true
-	provider, ready := state.aiKeyedProvider(provider, func() { state.aiSend() })
+	provider, ready := state.aiKeyedProvider(provider, func() { state.aiSendIn(fresh) })
 	if !ready {
 		return true // keep both the question and target while the vault is unlocked
 	}
@@ -925,12 +981,25 @@ func (state *State) aiSend() bool {
 		}
 	}
 	if !retry {
-		sent += state.aiMentionContext(question, attached)
+		contextReferences := references
+		// An explicit mention of the default still attaches its text in Agent
+		// mode. It consumes no extra slot and is already bound as the target.
+		for _, id := range findMentions(question, state.mentionNames(nil)) {
+			if sessionHandle(id) == target.ID {
+				contextReferences = append(slices.Clone(references), target)
+				break
+			}
+		}
+		sent += state.aiMentionContext(contextReferences, attached)
 		sent += aiNoteReferenceContext(noteRefs)
 	}
 	if !retry && ai.settings.keepHistory && ai.store != nil && len(sent) > store.MaxTextBytes {
 		ai.notice = fmt.Sprintf(state.messages.AIPanel.MessageTooLargeFmt, formatBytes(store.MaxTextBytes))
 		return false
+	}
+	if fresh {
+		state.aiResetConversation()
+		ai.panel.history = false
 	}
 	ai.notice = ""
 	ai.needLogin = ""
@@ -1003,6 +1072,7 @@ func (state *State) aiSend() bool {
 		stats: stats, usageBase: usageBase, cancel: cancel, open: -1, providerID: provider.ID,
 		target: target, extras: extras, references: references, targetKey: targetKey, attachments: refs,
 		backend: backend, steerable: ai.mode == agent.ModeAgent && agent.Steerable(config.Provider),
+		scope: config.Gate.Scope,
 	}
 	config.Steer = run.steers.take
 	ai.run = run
@@ -1012,7 +1082,6 @@ func (state *State) aiSend() bool {
 	}
 	backend.uploadRun = run
 	ai.lastRun = nil
-	ai.panel.autoMenu = false // the scope is fixed while the request runs
 	if backend.defaultDone != nil && len(backend.bindings) == 1 {
 		go state.aiWatchTarget(ctx, run, backend.defaultDone)
 	}
@@ -1112,7 +1181,7 @@ func (state *State) aiEvent(run *aiRun, event agent.Event) {
 		// buffer the previous item's text still points into.
 		run.text = &strings.Builder{}
 		run.text.WriteString(delta)
-		ai.items = append(ai.items, aiItem{kind: kind, text: run.text.String()})
+		ai.appendItem(aiItem{kind: kind, text: run.text.String()})
 		run.open = len(ai.items) - 1
 	}
 	switch event.Kind {
@@ -1140,7 +1209,7 @@ func (state *State) aiEvent(run *aiRun, event agent.Event) {
 				item.risk = risk.Classify(args.Command).Level
 			}
 		}
-		ai.items = append(ai.items, item)
+		ai.appendItem(item)
 	case agent.EventToolDone:
 		if run.stats.phase != aiRunStopping {
 			run.stats.phase = aiRunWaitingModel
@@ -1186,12 +1255,12 @@ func (state *State) aiEvent(run *aiRun, event agent.Event) {
 	case agent.EventDone:
 		if llm.StopsAtLimit(event.StopReason) {
 			// Half an answer must not look like the whole of it.
-			ai.items = append(ai.items, aiItem{kind: aiNotice, text: state.messages.AIPanel.AnswerTruncated})
+			ai.appendItem(aiItem{kind: aiNotice, text: state.messages.AIPanel.AnswerTruncated})
 		}
 	case agent.EventSteer:
 		state.aiDeliverSteer(run)
 	case agent.EventError:
-		ai.items = append(ai.items, aiItem{kind: aiNotice, text: errorText(event.Text)})
+		ai.appendItem(aiItem{kind: aiNotice, text: errorText(event.Text)})
 	}
 }
 
@@ -1292,12 +1361,19 @@ func (state *State) aiFinished(run *aiRun, messages []llm.Message, err error) {
 	ai.approvals = kept
 	if err != nil && !errors.Is(err, context.Canceled) {
 		if n := len(ai.items); n == 0 || ai.items[n-1].kind != aiNotice {
-			ai.items = append(ai.items, aiItem{kind: aiNotice, text: state.aiCLIError(err.Error())})
+			ai.appendItem(aiItem{kind: aiNotice, text: state.aiCLIError(err.Error())})
 		}
 	}
 	ai.history = append(ai.history, messages...)
 	state.aiPersist(messages, run.target, run.extras, run.targetKey, run.attachments)
 	state.aiFinishPending(pending, err == nil && !pendingApproval)
+	if ai.newAfterRun {
+		ai.newAfterRun = false
+		if ai.run == nil {
+			state.aiNewConversation()
+			state.aiPanelReset()
+		}
+	}
 }
 
 func (state *State) aiPersist(messages []llm.Message, target gate.SessionInfo, extras []gate.SessionInfo, key string, attachments []aiAttachmentRef) {
@@ -1414,15 +1490,26 @@ func (state *State) aiNewConversation() {
 	ai.target, ai.extras, ai.targetSet = gate.SessionInfo{}, nil, false
 	ai.panel.targetOpen = false
 	ai.panel.autoMenu = false
-	ai.items, ai.history, ai.conv, ai.session, ai.notice = nil, nil, 0, "", ""
-	ai.noteMentions, ai.requestNoteReferences = nil, nil
+	ai.noteMentions = nil
 	state.aiClearAttachments()
-	ai.approvals = nil
-	ai.autoUpTo = nil // a new conversation starts from the setting
 	ai.modelPinned = false
 	state.aiSyncModel()
 	ai.retry = false
 	ai.answerOnly = false
+	state.aiResetConversation()
+}
+
+// aiResetConversation leaves the conversation on screen for an empty one: its
+// messages, session, approvals, usage and auto-approval scope. What the message
+// box holds for the next question stays, so a question sent from the history
+// page takes its files, target and model into the conversation it starts.
+func (state *State) aiResetConversation() {
+	ai := &state.ai
+	ai.replaceItems(nil)
+	ai.history, ai.conv, ai.session, ai.notice = nil, 0, "", ""
+	ai.requestNoteReferences = nil
+	ai.approvals = nil
+	ai.autoUpTo = nil // a new conversation starts from the setting
 	ai.lastUsage, ai.totalUsage = llm.Usage{}, llm.Usage{}
 	ai.lastRun = nil
 	ai.pendingRun = nil
@@ -1441,7 +1528,8 @@ func (state *State) aiOpenConversation(id int64) {
 		ai.notice = err.Error()
 		return
 	}
-	ai.items, ai.history, ai.conv, ai.session = nil, nil, id, ""
+	ai.replaceItems(nil)
+	ai.history, ai.conv, ai.session = nil, id, ""
 	ai.noteMentions, ai.requestNoteReferences = nil, nil
 	state.aiClearAttachments()
 	// Persisted terminal IDs are not identities across application restarts.
@@ -1475,10 +1563,10 @@ func (state *State) aiOpenConversation(id int64) {
 			}
 		case llm.RoleAssistant:
 			if message.Text != "" {
-				ai.items = append(ai.items, aiItem{kind: aiAssistant, text: message.Text})
+				ai.appendItem(aiItem{kind: aiAssistant, text: message.Text})
 			}
 			for _, call := range message.ToolCalls {
-				ai.items = append(ai.items, aiItem{kind: aiTool, call: call, status: aiToolDone, targetLabel: metadata.CallTargets[call.ID]})
+				ai.appendItem(aiItem{kind: aiTool, call: call, status: aiToolDone, targetLabel: metadata.CallTargets[call.ID]})
 			}
 		case llm.RoleTool:
 			for index := len(ai.items) - 1; index >= 0; index-- {

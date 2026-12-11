@@ -1,6 +1,6 @@
-/AGENTS.md
 /CLAUDE.md
 /build/
+/artifacts/ci-download/
 /motty
 /motty-dev*
 /.dev-data/
@@ -18,3 +18,8 @@ __pycache__/
 # website
 /website/node_modules/
 /.wrangler/
+
+# Qoder canvas viewer caches
+*.format-dot.canvas.data.json
+# ide
+/.idea/

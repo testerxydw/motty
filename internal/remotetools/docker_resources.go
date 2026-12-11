@@ -2,9 +2,11 @@ package remotetools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -22,29 +24,41 @@ const (
 // what Remove addresses it by: an image's reference (or its ID when untagged), a
 // volume's name, a network's ID.
 type Resource struct {
-	Key   string
-	Cells []string
+	Key      string
+	Cells    []string
+	Dangling bool // true for untagged (<none>:<none>) images
+	InUse    bool // true when at least one container uses this image
 }
 
-// listing is the command and the number of `|` separated fields it prints.
-func (kind Kind) listing() (command string, fields int) {
+// listingAttempt is one template to try: the command, the number of cells it
+// prints, and how many trailing cells to pad when the engine lacks a field.
+type listingAttempt struct {
+	command string
+	fields  int
+	pad     int
+}
+
+// listingAttempts returns the templates to try in order, richest first. An
+// engine that cannot evaluate an optional field falls through to the next.
+func (kind Kind) listingAttempts() []listingAttempt {
 	switch kind {
 	case Volumes:
-		return "docker volume ls --format '{{.Name}}|{{.Driver}}|{{.Scope}}' 2>&1", 3
+		return []listingAttempt{
+			{"docker volume ls --format '{{.Name}}|{{.Driver}}|{{.Scope}}' 2>&1", 3, 0},
+			{"docker volume ls --format '{{.Name}}|{{.Driver}}' 2>&1", 3, 1},
+		}
 	case Networks:
-		return "docker network ls --format '{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}' 2>&1", 4
+		return []listingAttempt{
+			{"docker network ls --format '{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}' 2>&1", 4, 0},
+			{"docker network ls --format '{{.ID}}|{{.Name}}|{{.Driver}}' 2>&1", 4, 1},
+		}
 	}
-	return "docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}|{{.CreatedSince}}' 2>&1", 4
-}
-
-func (kind Kind) legacyListing() (command, unsupportedField string) {
-	switch kind {
-	case Volumes:
-		return "docker volume ls --format '{{.Name}}|{{.Driver}}' 2>&1", "Scope"
-	case Networks:
-		return "docker network ls --format '{{.ID}}|{{.Name}}|{{.Driver}}' 2>&1", "Scope"
-	default:
-		return "docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}' 2>&1", "CreatedSince"
+	// Images: .Containers is authoritative on Docker 29+ (zero extra commands).
+	// Older engines fall back to reference matching via docker ps.
+	return []listingAttempt{
+		{"docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}|{{.CreatedSince}}|{{.Containers}}' 2>&1", 5, 0},
+		{"docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}|{{.CreatedSince}}' 2>&1", 5, 1},
+		{"docker images --format '{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}' 2>&1", 5, 2},
 	}
 }
 
@@ -53,13 +67,24 @@ func missingTemplateField(output []byte, field string) bool {
 	return strings.Contains(text, "<."+field+">") && strings.Contains(text, "can't evaluate field "+field)
 }
 
-func appendMissingResourceField(output []byte) []byte {
+// templateFieldError reports whether the engine rejected a template field,
+// meaning a simpler template may still work.
+func templateFieldError(output []byte) bool {
+	return strings.Contains(string(output), "can't evaluate field")
+}
+
+func appendEmptyCells(output []byte, cells int) []byte {
+	if cells == 0 {
+		return output
+	}
+	suffix := strings.Repeat("|", cells)
 	var rows strings.Builder
 	for _, row := range strings.Split(string(output), "\n") {
 		row = strings.TrimSuffix(row, "\r")
 		if row != "" {
 			rows.WriteString(row)
-			rows.WriteString("|\n")
+			rows.WriteString(suffix)
+			rows.WriteString("\n")
 		}
 	}
 	return []byte(rows.String())
@@ -71,12 +96,20 @@ var referencePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/@-]{0,255}$
 
 // Resources lists every object of the kind.
 func Resources(ctx context.Context, runner Runner, kind Kind) ([]Resource, error) {
-	command, fields := kind.listing()
-	output, err := runner.RunCommand(ctx, command, maxOutput)
-	legacyCommand, optionalField := kind.legacyListing()
-	legacy := err != nil && missingTemplateField(output, optionalField)
-	if legacy {
-		output, err = runner.RunCommand(ctx, legacyCommand, maxOutput)
+	var output []byte
+	var err error
+	var attempt listingAttempt
+	for _, a := range kind.listingAttempts() {
+		output, err = runner.RunCommand(ctx, a.command, maxOutput)
+		if err == nil {
+			attempt = a
+			break
+		}
+		if !templateFieldError(output) {
+			attempt = a
+			break
+		}
+		attempt = a
 	}
 	if err != nil {
 		text := strings.TrimSpace(string(output))
@@ -89,10 +122,164 @@ func Resources(ctx context.Context, runner Runner, kind Kind) ([]Resource, error
 		line, _, _ := strings.Cut(text, "\n")
 		return nil, &Failure{Message: line, Err: err}
 	}
-	if legacy {
-		output = appendMissingResourceField(output)
+	output = appendEmptyCells(output, attempt.pad)
+	list, err := ParseResources(kind, output, attempt.fields)
+	if err != nil {
+		return nil, err
 	}
-	return ParseResources(kind, output, fields)
+	if kind == Images {
+		markImagesInUse(ctx, runner, list, attempt.pad > 0)
+	}
+	if kind == Networks {
+		addNetworkSubnets(ctx, runner, list)
+	}
+	return list, nil
+}
+
+// markImagesInUse sets InUse on each image. When the listing already carries
+// .Containers (Docker 29+), the count is authoritative and no extra command is
+// needed. Otherwise one docker ps reads the containers' image references and
+// matches them in memory.
+func markImagesInUse(ctx context.Context, runner Runner, images []Resource, needReferences bool) {
+	if len(images) == 0 {
+		return
+	}
+	if !needReferences {
+		// .Containers was present: parse the count from the last cell.
+		// If any count is unparseable (e.g. "N/A" on some engines), fall
+		// through to reference matching rather than silently showing unused.
+		parsed := true
+		for i := range images {
+			if len(images[i].Cells) < 5 {
+				parsed = false
+				continue
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(images[i].Cells[4]))
+			if err != nil || n < 0 {
+				parsed = false
+				continue
+			}
+			if n > 0 {
+				images[i].InUse = true
+			}
+		}
+		if parsed {
+			return
+		}
+	}
+	// Older engine: read container image references and match.
+	output, err := runner.RunCommand(ctx, "docker ps -a --format '{{.ID}}|{{.Image}}' 2>&1", maxOutput)
+	if err != nil {
+		return // best effort; the listing still matters
+	}
+	byRef := make(map[string]string, len(images))
+	byID := make(map[string][]int, len(images))
+	for i := range images {
+		id := strings.TrimPrefix(images[i].Cells[1], "sha256:")
+		id = id[:min(12, len(id))]
+		byRef[images[i].Cells[0]] = id
+		byID[id] = append(byID[id], i)
+	}
+	used := make(map[string]bool)
+	var unresolvedContainers []string
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		containerID, ref, hasID := strings.Cut(line, "|")
+		if !hasID {
+			ref = line
+			containerID = ""
+		} else {
+			containerID = strings.TrimSpace(containerID)
+			ref = strings.TrimSpace(ref)
+		}
+		if ref == "" {
+			continue
+		}
+		if id, ok := matchImageReference(ref, byRef); ok {
+			used[id] = true
+		} else if hasID && strings.Contains(ref, "@") && referencePattern.MatchString(containerID) {
+			unresolvedContainers = append(unresolvedContainers, containerID)
+		}
+	}
+	resolveContainerImageIDs(ctx, runner, unresolvedContainers, used)
+	for id := range used {
+		for _, i := range byID[id] {
+			images[i].InUse = true
+		}
+	}
+}
+
+func resolveContainerImageIDs(ctx context.Context, runner Runner, containerIDs []string, used map[string]bool) {
+	const chunkSize = 64
+	for start := 0; start < len(containerIDs); start += chunkSize {
+		end := min(start+chunkSize, len(containerIDs))
+		cmd := "docker inspect --format '{{.Image}}' " + strings.Join(containerIDs[start:end], " ") + " 2>&1"
+		output, err := runner.RunCommand(ctx, cmd, maxOutput)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(output), "\n") {
+			hexID := strings.TrimPrefix(strings.TrimSpace(line), "sha256:")
+			if isHexID(hexID) {
+				used[hexID[:min(12, len(hexID))]] = true
+			}
+		}
+	}
+}
+
+func matchImageReference(ref string, byRef map[string]string) (string, bool) {
+	hexID := strings.TrimPrefix(ref, "sha256:")
+	if isHexID(hexID) {
+		return hexID[:min(12, len(hexID))], true
+	}
+	base, _, hasDigest := strings.Cut(ref, "@")
+	if hasDigest {
+		// Digest-only references (e.g. app@sha256:...) cannot safely guess a tag;
+		// only match when an explicit tag is also present (repo:tag@sha256:...).
+		if base == "" || !hasExplicitTag(base) {
+			return "", false
+		}
+		ref = base
+	}
+	candidates := []string{ref}
+	if trimmed, ok := strings.CutPrefix(ref, "docker.io/library/"); ok {
+		candidates = append(candidates, trimmed)
+	} else if trimmed, ok := strings.CutPrefix(ref, "docker.io/"); ok {
+		candidates = append(candidates, trimmed)
+	}
+	for _, candidate := range candidates {
+		if id, ok := byRef[candidate]; ok {
+			return id, true
+		}
+		if !hasExplicitTag(candidate) {
+			if id, ok := byRef[candidate+":latest"]; ok {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
+func hasExplicitTag(ref string) bool {
+	lastSlash := strings.LastIndexByte(ref, '/')
+	lastColon := strings.LastIndexByte(ref, ':')
+	return lastColon > lastSlash
+}
+
+// isHexID reports whether a reference looks like an image ID (12-64 hex chars).
+func isHexID(s string) bool {
+	if len(s) < 12 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseResources reads a listing command's output.
@@ -110,18 +297,26 @@ func ParseResources(kind Kind, output []byte, fields int) ([]Resource, error) {
 		resource := Resource{Cells: parts}
 		switch kind {
 		case Images:
-			// Cells: name (repository:tag), ID, size, age. An image with several
-			// tags is one row per tag; an untagged one is removed by its ID.
+			// Cells: name (repository:tag), ID, size, age, containers count.
+			// An image with several tags is one row per tag; an untagged one is
+			// removed by its ID. The count cell is empty when the engine's
+			// template lacks .Containers (older Docker/Podman).
 			resource.Key = parts[1]
-			if strings.HasSuffix(parts[1], ":<none>") || parts[1] == "<none>:<none>" {
+			if strings.HasSuffix(parts[1], ":<none>") || strings.HasPrefix(parts[1], "<none>:") || parts[1] == "<none>:<none>" {
 				resource.Key = parts[0]
+				resource.Dangling = true
 			}
 			resource.Cells = []string{parts[1], parts[0], parts[2], parts[3]}
+			if len(parts) > 4 {
+				resource.Cells = append(resource.Cells, parts[4])
+			}
 		case Volumes:
 			resource.Key = parts[0]
 		case Networks:
+			// Cells: name, subnet, ID, driver, scope. The listing has no subnet;
+			// addNetworkSubnets fills that cell from inspect.
 			resource.Key = parts[0]
-			resource.Cells = []string{parts[1], parts[0], parts[2], parts[3]}
+			resource.Cells = []string{parts[1], "", parts[0], parts[2], parts[3]}
 		}
 		if !referencePattern.MatchString(resource.Key) {
 			return nil, &Failure{Message: line, Err: ErrMalformed}
@@ -137,6 +332,81 @@ func ParseResources(kind Kind, output []byte, fields int) ([]Resource, error) {
 		list = list[:maxItems]
 	}
 	return list, nil
+}
+
+// networkSubnetCell is where a network row keeps the subnet its listing does
+// not print: after the name, before the ID.
+const networkSubnetCell = 1
+
+// networkShortIDLength is the number of an ID's leading characters both engines
+// print in a listing, while an inspect reports the whole thing.
+const networkShortIDLength = 12
+
+// networkInspectReport is the part of an inspected network this package reads.
+// Docker reports the subnets under IPAM.Config, Podman under Subnets, and JSON
+// matches field names without case, so one report reads both engines.
+type networkInspectReport struct {
+	ID      string          `json:"id"`
+	IPAM    networkIPAM     `json:"ipam"`
+	Subnets []networkSubnet `json:"subnets"`
+}
+
+type networkIPAM struct {
+	Config []networkSubnet `json:"config"`
+}
+
+type networkSubnet struct {
+	Subnet string `json:"subnet"`
+}
+
+// subnetText is every address range the network hands out, as one cell.
+func (report networkInspectReport) subnetText() string {
+	parts := make([]string, 0, len(report.IPAM.Config)+len(report.Subnets))
+	for _, config := range report.IPAM.Config {
+		if config.Subnet != "" {
+			parts = append(parts, config.Subnet)
+		}
+	}
+	for _, subnet := range report.Subnets {
+		if subnet.Subnet != "" {
+			parts = append(parts, subnet.Subnet)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// addNetworkSubnets fills each network row's subnet cell. `docker network ls`
+// does not print it, so one inspect reads them all by the IDs the listing just
+// produced. A subnet is more than the table needs to stay useful, so an inspect
+// that fails or answers in a shape this package does not know leaves the cells
+// empty instead of failing the tab; rows keep their keys either way.
+func addNetworkSubnets(ctx context.Context, runner Runner, list []Resource) {
+	ids := make([]string, 0, len(list))
+	for _, resource := range list {
+		ids = append(ids, resource.Key)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	output, _ := runner.RunCommand(ctx, "docker network inspect "+strings.Join(ids, " "), maxOutput)
+	var reports []networkInspectReport
+	if json.Unmarshal(output, &reports) != nil {
+		return
+	}
+	subnets := make(map[string]string, len(reports)*2)
+	for _, report := range reports {
+		if report.ID == "" {
+			continue
+		}
+		text := report.subnetText()
+		subnets[report.ID] = text
+		if len(report.ID) > networkShortIDLength {
+			subnets[report.ID[:networkShortIDLength]] = text
+		}
+	}
+	for index := range list {
+		list[index].Cells[networkSubnetCell] = subnets[list[index].Key]
+	}
 }
 
 var anonymousVolumePattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -173,6 +443,43 @@ func PullCommand(runtime Runtime, reference string) (string, bool) {
 	return runtime.CLI() + " pull " + reference, true
 }
 
+// SaveCommand is the command line that writes an image to a tar archive at path
+// on the server, for the user to run in their own terminal: an archive can be
+// gigabytes, and the user may want to watch or stop it. A leading ~/ is left for
+// the shell to expand; path is otherwise quoted, and a path that could end the
+// line early is refused.
+func SaveCommand(runtime Runtime, reference, path string) (string, bool) {
+	if !ValidReference(reference) || !ValidSavePath(path) {
+		return "", false
+	}
+	target := quoteContainerArgument(path)
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		target = "~/" + quoteContainerArgument(rest)
+	}
+	return runtime.CLI() + " save -o " + target + " " + reference, true
+}
+
+// ValidSavePath reports whether path can name the archive: a file, not the home
+// directory itself, with no control characters, which the terminal would act on.
+func ValidSavePath(path string) bool {
+	if path == "" || path == "~" || strings.HasSuffix(path, "/") || strings.HasPrefix(path, "-") {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// SaveFileName is the archive name offered for an image: its reference with the
+// characters a file name should not carry replaced.
+func SaveFileName(reference string) string {
+	name := strings.NewReplacer("/", "-", ":", "-", "@", "-").Replace(reference)
+	return name + ".tar"
+}
+
 // ValidReference reports whether reference is acceptable as an image reference.
 func ValidReference(reference string) bool { return referencePattern.MatchString(reference) }
 
@@ -190,4 +497,191 @@ func CreateResource(ctx context.Context, runner Runner, kind Kind, name string) 
 		return run(ctx, runner, "docker network create "+name+" 2>&1")
 	}
 	return fmt.Errorf("remotetools: images are pulled, not created")
+}
+
+// PruneTarget identifies which category of unused container engine resources
+// to reclaim.
+type PruneTarget uint8
+
+const (
+	PruneDanglingImages PruneTarget = iota
+	PruneUnusedImages
+	PruneStoppedContainers
+	PruneUnusedVolumes
+	PruneUnusedNetworks
+	PruneBuildCache
+)
+
+func (target PruneTarget) command() string {
+	switch target {
+	case PruneUnusedImages:
+		return "docker image prune -a -f 2>&1"
+	case PruneStoppedContainers:
+		return "docker container prune -f 2>&1"
+	case PruneUnusedVolumes:
+		return "docker volume prune -f 2>&1"
+	case PruneUnusedNetworks:
+		return "docker network prune -f 2>&1"
+	case PruneBuildCache:
+		return "docker builder prune -f 2>&1"
+	default:
+		return "docker image prune -f 2>&1"
+	}
+}
+
+// PruneResult captures the summary returned by a prune command.
+type PruneResult struct {
+	Reclaimed string
+	Output    string
+}
+
+// Prune removes unused Docker/Podman objects of the chosen category.
+func Prune(ctx context.Context, runner Runner, target PruneTarget) (PruneResult, error) {
+	output, err := runner.RunCommand(ctx, target.command(), maxOutput)
+	text := strings.TrimSpace(string(output))
+	if err != nil {
+		if missingContainerCLI(output) {
+			return PruneResult{}, ErrNoContainerRuntime
+		}
+		if text != "" {
+			line, _, _ := strings.Cut(text, "\n")
+			return PruneResult{}, &Failure{Message: line, Err: err}
+		}
+		return PruneResult{}, err
+	}
+	return ParsePruneOutput(text), nil
+}
+
+// ParsePruneOutput extracts the reclaimed space line when present.
+func ParsePruneOutput(text string) PruneResult {
+	result := PruneResult{Output: text}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "total reclaimed space:") {
+			_, value, _ := strings.Cut(trimmed, ":")
+			result.Reclaimed = strings.TrimSpace(value)
+			break
+		}
+	}
+	return result
+}
+
+// DiskUsageRow is one category returned by `docker system df`.
+type DiskUsageRow struct {
+	Type        string `json:"Type"`
+	TotalCount  string `json:"TotalCount"`
+	Active      string `json:"Active"`
+	Size        string `json:"Size"`
+	Reclaimable string `json:"Reclaimable"`
+}
+
+// DiskUsage reads engine storage usage via `docker system df --format '{{json .}}'`.
+func DiskUsage(ctx context.Context, runner Runner) ([]DiskUsageRow, error) {
+	output, err := runner.RunCommand(ctx, "docker system df --format '{{json .}}' 2>&1", maxOutput)
+	if err != nil {
+		if missingContainerCLI(output) {
+			return nil, ErrNoContainerRuntime
+		}
+		text := strings.TrimSpace(string(output))
+		if text != "" {
+			line, _, _ := strings.Cut(text, "\n")
+			return nil, &Failure{Message: line, Err: err}
+		}
+		return nil, err
+	}
+	return ParseDiskUsage(output)
+}
+
+// ParseDiskUsage reads either NDJSON (`{{json .}}`) or JSON array output from
+// `docker system df` / `podman system df`.
+func ParseDiskUsage(output []byte) ([]DiskUsageRow, error) {
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(text, "[") {
+		var rows []DiskUsageRow
+		if err := json.Unmarshal([]byte(text), &rows); err != nil {
+			return nil, ErrMalformed
+		}
+		return rows, nil
+	}
+	var rows []DiskUsageRow
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var row DiskUsageRow
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			return nil, &Failure{Message: line, Err: ErrMalformed}
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// TagImage applies targetRef to sourceRef. Both references are validated.
+func TagImage(ctx context.Context, runner Runner, sourceRef, targetRef string) error {
+	if !ValidReference(sourceRef) {
+		return fmt.Errorf("remotetools: %q is not an image reference", sourceRef)
+	}
+	if !ValidReference(targetRef) {
+		return fmt.Errorf("remotetools: %q is not an image reference", targetRef)
+	}
+	return run(ctx, runner, "docker tag "+sourceRef+" "+targetRef+" 2>&1")
+}
+
+// ImageHistoryLayer is one layer line from `docker history`.
+type ImageHistoryLayer struct {
+	ID           string
+	CreatedSince string
+	Size         string
+	CreatedBy    string
+}
+
+// ImageHistory lists the layers of an image reference or ID.
+func ImageHistory(ctx context.Context, runner Runner, ref string) ([]ImageHistoryLayer, error) {
+	if !ValidReference(ref) {
+		return nil, fmt.Errorf("remotetools: %q is not an image reference", ref)
+	}
+	output, err := runner.RunCommand(ctx, "docker history --no-trunc --format '{{.ID}}|{{.CreatedSince}}|{{.Size}}|{{.CreatedBy}}' "+ref+" 2>&1", maxOutput)
+	if err != nil {
+		if missingContainerCLI(output) {
+			return nil, ErrNoContainerRuntime
+		}
+		text := strings.TrimSpace(string(output))
+		if text != "" {
+			line, _, _ := strings.Cut(text, "\n")
+			return nil, &Failure{Message: line, Err: err}
+		}
+		return nil, err
+	}
+	return ParseImageHistory(output), nil
+}
+
+// ParseImageHistory parses pipe-delimited `docker history` lines.
+func ParseImageHistory(output []byte) []ImageHistoryLayer {
+	var layers []ImageHistoryLayer
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 4)
+		if len(parts) < 4 {
+			continue
+		}
+		layers = append(layers, ImageHistoryLayer{
+			ID:           strings.TrimSpace(parts[0]),
+			CreatedSince: strings.TrimSpace(parts[1]),
+			Size:         strings.TrimSpace(parts[2]),
+			CreatedBy:    strings.TrimSpace(parts[3]),
+		})
+		if len(layers) == maxItems {
+			break
+		}
+	}
+	return layers
 }
