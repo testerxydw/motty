@@ -565,6 +565,81 @@ func TestDatabaseSecurityPanelWriteSummaryMatchesBadge(t *testing.T) {
 	}
 }
 
+func TestDatabaseSecurityWriteSummaryMatrix(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	m := state.messages.Database
+	now := time.Now()
+	future := now.Add(time.Minute)
+	cases := []struct {
+		name            string
+		readOnly        bool
+		production      bool
+		readOnlyUntil   time.Time
+		productionUntil time.Time
+		want            string
+		wantWritable    bool
+	}{
+		{"open", false, false, time.Time{}, time.Time{}, m.WritesAllowed, true},
+		{"readonly", true, false, time.Time{}, time.Time{}, m.WritesLocked, false},
+		{"readonly unlock", true, false, future, time.Time{}, fmt.Sprintf(m.WriteUnlockedFmt, 60), true},
+		{"production", false, true, time.Time{}, time.Time{}, m.WritesLocked, false},
+		{"production unlock", false, true, time.Time{}, future, fmt.Sprintf(m.ProductionUnlockedFmt, 60), true},
+		{"both", true, true, time.Time{}, time.Time{}, m.WritesLocked, false},
+		{"both partial", true, true, future, time.Time{}, m.WritesLocked, false},
+		{"both unlock", true, true, future, future, fmt.Sprintf(m.ProductionUnlockedFmt, 60), true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			w.profile.ReadOnly = test.readOnly
+			w.profile.ProductionProtection = test.production
+			w.readOnlyUntil = test.readOnlyUntil
+			w.productionUntil = test.productionUntil
+			label, reason, writable := w.securityWriteSummary(now)
+			if label != test.want || writable != test.wantWritable {
+				t.Fatalf("write summary = %q, %v; want %q, %v", label, writable, test.want, test.wantWritable)
+			}
+			if reason == "" {
+				t.Fatal("write summary has no reason")
+			}
+		})
+	}
+}
+
+func TestDatabaseSecurityApplyUnlocksBothGatesInTwoSteps(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)
+	w.profile.ProductionProtection = true
+	w.openSecurityApply()
+	if w.securityDialog != "apply" || w.securityApplyStep != 1 || w.securityAck {
+		t.Fatalf("apply dialog = %q step=%d ack=%v", w.securityDialog, w.securityApplyStep, w.securityAck)
+	}
+	w.act(hitDatabaseWindowSecurityApplyConfirm)
+	if w.securityApplyStep != 1 {
+		t.Fatal("unchecked confirmation advanced to step 2")
+	}
+	w.securityAck = true
+	w.act(hitDatabaseWindowSecurityApplyConfirm)
+	if w.securityDialog != "apply" || w.securityApplyStep != 2 || w.securityAck {
+		t.Fatalf("after step 1: dialog=%q step=%d ack=%v", w.securityDialog, w.securityApplyStep, w.securityAck)
+	}
+	if w.unlockChoice != "5" || w.readOnlyUntil.IsZero() || !w.productionUntil.IsZero() {
+		t.Fatalf("step 1 = choice %q readOnly %v production %v", w.unlockChoice, w.readOnlyUntil, w.productionUntil)
+	}
+	if w.productionTimer == nil {
+		t.Fatal("temporary unlock did not schedule a countdown refresh")
+	}
+	w.securityAck = true
+	w.act(hitDatabaseWindowSecurityApplyConfirm)
+	if w.securityDialog != "" || w.securityApplyStep != 0 {
+		t.Fatalf("after step 2: dialog=%q step=%d", w.securityDialog, w.securityApplyStep)
+	}
+	if !w.databaseWritesAllowed(time.Now()) {
+		t.Fatal("two-step apply did not allow writes")
+	}
+	w.lockWrites()
+}
+
 func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	w, _, _ := databaseSecurityFixture(t, state, dbclient.MySQL)

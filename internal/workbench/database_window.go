@@ -55,6 +55,8 @@ var (
 	hitDatabaseWindowReadOnlyConfirm              = tree.ID(databaseWindowHits, "readonly-confirm")
 	hitDatabaseWindowSecurityPanel                = tree.ID(databaseWindowHits, "security-panel")
 	hitDatabaseWindowSecurityClose                = tree.ID(databaseWindowHits, "security-close")
+	hitDatabaseWindowSecurityApply                = tree.ID(databaseWindowHits, "security-apply")
+	hitDatabaseWindowSecurityApplyConfirm         = tree.ID(databaseWindowHits, "security-apply-confirm")
 	hitDatabaseWindowProductionToggle             = tree.ID(databaseWindowHits, "production-toggle")
 	hitDatabaseWindowReadOnlyToggle               = tree.ID(databaseWindowHits, "readonly-toggle")
 	hitDatabaseWindowClose                        = tree.ID(databaseWindowHits, "close")
@@ -303,6 +305,7 @@ type databaseWindow struct {
 	productionTimer          *time.Timer
 	securityDialog           string
 	securityAck              bool
+	securityApplyStep        int
 	securityProductionSwitch bool
 	securityReadOnlySwitch   bool
 	unlockDialog             bool
@@ -1178,6 +1181,16 @@ func (w *databaseWindow) act(id gfx.ID) {
 	}
 	if w.securityDialog != "" {
 		switch id {
+		case hitDatabaseWindowSecurityApply:
+			w.openSecurityApply()
+		case hitDatabaseWindowSecurityApplyConfirm:
+			w.confirmSecurityApply()
+		case hitDatabaseWindowLock:
+			w.lockWrites()
+			w.invalidate()
+		case hitDatabaseWindowUnlock:
+			w.securityDialog, w.securityAck = "", false
+			w.openUnlockDialog()
 		case hitDatabaseWindowProductionConfirm:
 			w.unlockProductionWrites()
 		case hitDatabaseWindowProductionLock:
@@ -1333,6 +1346,8 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.invalidate()
 	case id == hitDatabaseWindowProductionBadge, id == hitDatabaseWindowReadOnlyBadge, id == hitDatabaseWindowSecurityPanel:
 		w.openSecurityPanel()
+	case id == hitDatabaseWindowSecurityApply:
+		w.openSecurityApply()
 	case id == hitDatabaseWindowProductionUnlock:
 		w.openSecurityDialog("production")
 	case id == hitDatabaseWindowProductionLock:

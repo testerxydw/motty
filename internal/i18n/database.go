@@ -62,6 +62,16 @@ type DatabaseMessages struct {
 	SecurityPanelTitle, SecurityManage                     string
 	StateOn, StateOff                                      string
 	WritesLocked, WritesAllowed                            string
+	CurrentWrite, WriteNeedsConfirm                        string
+	WriteReasonNone, WriteReasonReadOnlyFmt                string
+	WriteReasonProductionFmt, WriteReasonBothFmt           string
+	WriteScopeHint                                         string
+	SecuritySettingsHint, TemporaryGrantHint               string
+	GrantNotUnlocked, GrantRemainingFmt, LockAllWrites     string
+	ApplyTemporaryWrite, ApplyStepTitleFmt                 string
+	ApplyReadOnlyMessage, ApplyProductionMessage           string
+	ApplyReadOnlyAck, ApplyProductionAck                   string
+	AckRequiredHint                                        string
 	ProductionStateFmt, ReadOnlyStateFmt                   string
 	SecurityWriteStateHint                                 string
 	ReadOnlyCatalogOffMessage, ProductionCatalogOffMessage string
@@ -347,7 +357,23 @@ var englishDatabase = DatabaseMessages{
 	SecurityPanelTitle:     "Connection security", SecurityManage: "Security",
 	StateOn: "On", StateOff: "Off",
 	WritesLocked: "Writes locked", WritesAllowed: "Writes allowed",
-	ProductionStateFmt: "Production · %s", ReadOnlyStateFmt: "Read-only · %s",
+	CurrentWrite: "Current write", WriteNeedsConfirm: "Allowed · each write still needs confirmation",
+	WriteReasonNone:          "No write gate is enabled.",
+	WriteReasonReadOnlyFmt:   "%s is on, so writes are blocked.",
+	WriteReasonProductionFmt: "%s is on and not temporarily unlocked.",
+	WriteReasonBothFmt:       "%s and %s are on; both block writes.",
+	WriteScopeHint:           "Temporary access applies to this tab only. It reverts on expiry, reconnect, or close.",
+	SecuritySettingsHint:     "Applies to every tab of this connection.",
+	TemporaryGrantHint:       "Applies to this tab only.",
+	GrantNotUnlocked:         "Locked", GrantRemainingFmt: "%ds left", LockAllWrites: "Lock all now",
+	ApplyTemporaryWrite:    "Request temporary write access (2 confirmations)",
+	ApplyStepTitleFmt:      "Temporary write access · step %d of 2",
+	ApplyReadOnlyMessage:   "Step 1: temporarily allow writes on this read-only connection for 5 minutes. This tab only; it reverts on expiry, reconnect, or close.",
+	ApplyProductionMessage: "Step 2: temporarily allow production writes for 5 minutes. Every write still needs confirmation.",
+	ApplyReadOnlyAck:       "I understand the read-only gate is temporarily lifted in this tab",
+	ApplyProductionAck:     "I understand the risk and will only make necessary changes",
+	AckRequiredHint:        "Check the box to continue",
+	ProductionStateFmt:     "Production · %s", ReadOnlyStateFmt: "Read-only · %s",
 	SecurityWriteStateHint:      "Production protection is on and not temporarily unlocked; read-only gates every write.",
 	ReadOnlyCatalogOffMessage:   "Turning off read-only updates the saved profile of %s and immediately allows writes; the confirmation still applies to every write on a protected connection.",
 	ProductionCatalogOffMessage: "Turning off production protection removes the write confirmation gate of %s. Every write would then run without the extra confirmation.",
@@ -612,7 +638,23 @@ var chineseDatabase = DatabaseMessages{
 	SecurityPanelTitle:     "连接安全", SecurityManage: "安全",
 	StateOn: "开", StateOff: "关",
 	WritesLocked: "写入已锁定", WritesAllowed: "可写入",
-	ProductionStateFmt: "生产保护 · %s", ReadOnlyStateFmt: "只读 · %s",
+	CurrentWrite: "当前写入", WriteNeedsConfirm: "可写入 · 每次仍需确认",
+	WriteReasonNone:          "没有写入门禁。",
+	WriteReasonReadOnlyFmt:   "%s开启，写入被拦截。",
+	WriteReasonProductionFmt: "%s开启且未临时解锁。",
+	WriteReasonBothFmt:       "%s与%s同时开启，写入被双重拦截。",
+	WriteScopeHint:           "临时授权仅影响当前标签页；到期、重连或关闭后自动恢复。",
+	SecuritySettingsHint:     "影响该连接的所有标签页。",
+	TemporaryGrantHint:       "仅影响当前标签页。",
+	GrantNotUnlocked:         "未解锁", GrantRemainingFmt: "剩余 %d 秒", LockAllWrites: "立即锁定全部",
+	ApplyTemporaryWrite:    "申请临时写入（两步确认）",
+	ApplyStepTitleFmt:      "临时允许写入 · 第 %d 步，共 2 步",
+	ApplyReadOnlyMessage:   "第 1 步：临时允许只读连接写入 5 分钟。仅影响当前标签页；到期、重连或关闭后自动恢复只读。",
+	ApplyProductionMessage: "第 2 步：临时允许生产库写入 5 分钟；解锁后每次写入仍需二次确认。",
+	ApplyReadOnlyAck:       "我知晓只读拦截将在本标签页临时解除",
+	ApplyProductionAck:     "我已知晓风险，只执行本次必要的变更",
+	AckRequiredHint:        "勾选后可继续",
+	ProductionStateFmt:     "生产保护 · %s", ReadOnlyStateFmt: "只读 · %s",
 	SecurityWriteStateHint:      "生产保护开启且未临时解锁；只读模式拦截全部写入。",
 	ReadOnlyCatalogOffMessage:   "关闭只读会更新连接 %s 的持久化配置并立即允许写操作；若该连接开启了生产保护，写入仍需确认。",
 	ProductionCatalogOffMessage: "关闭生产保护将移除连接 %s 的写入确认门禁，之后所有写入不再需要二次确认。",
@@ -877,7 +919,23 @@ var traditionalDatabase = DatabaseMessages{
 	SecurityPanelTitle:     "連線安全", SecurityManage: "安全",
 	StateOn: "開", StateOff: "關",
 	WritesLocked: "寫入已鎖定", WritesAllowed: "可寫入",
-	ProductionStateFmt: "生產保護 · %s", ReadOnlyStateFmt: "唯讀 · %s",
+	CurrentWrite: "當前寫入", WriteNeedsConfirm: "可寫入 · 每次仍需確認",
+	WriteReasonNone:          "沒有寫入門禁。",
+	WriteReasonReadOnlyFmt:   "%s開啟，寫入被攔截。",
+	WriteReasonProductionFmt: "%s開啟且未暫時解鎖。",
+	WriteReasonBothFmt:       "%s與%s同時開啟，寫入被雙重攔截。",
+	WriteScopeHint:           "暫時授權僅影響目前標籤頁；到期、重新連線或關閉後自動恢復。",
+	SecuritySettingsHint:     "影響該連線的所有標籤頁。",
+	TemporaryGrantHint:       "僅影響目前標籤頁。",
+	GrantNotUnlocked:         "未解鎖", GrantRemainingFmt: "剩餘 %d 秒", LockAllWrites: "立即鎖定全部",
+	ApplyTemporaryWrite:    "申請暫時寫入（兩步確認）",
+	ApplyStepTitleFmt:      "暫時允許寫入 · 第 %d 步，共 2 步",
+	ApplyReadOnlyMessage:   "第 1 步：暫時允許唯讀連線寫入 5 分鐘。僅影響目前標籤頁；到期、重新連線或關閉後自動恢復唯讀。",
+	ApplyProductionMessage: "第 2 步：暫時允許正式環境寫入 5 分鐘；解鎖後每次寫入仍需二次確認。",
+	ApplyReadOnlyAck:       "我知曉唯讀攔截將在本標籤頁暫時解除",
+	ApplyProductionAck:     "我已知曉風險，只執行本次必要的變更",
+	AckRequiredHint:        "勾選後可繼續",
+	ProductionStateFmt:     "生產保護 · %s", ReadOnlyStateFmt: "唯讀 · %s",
 	SecurityWriteStateHint:      "生產保護開啟且未暫時解鎖；唯讀模式攔截全部寫入。",
 	ReadOnlyCatalogOffMessage:   "關閉唯讀會更新連線 %s 的持久化設定並立即允許寫入操作；若該連線開啟了生產保護，寫入仍需確認。",
 	ProductionCatalogOffMessage: "關閉生產保護將移除連線 %s 的寫入確認門禁，之後所有寫入不再需要二次確認。",
