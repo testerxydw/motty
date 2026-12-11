@@ -18,12 +18,27 @@ import (
 // 数据库高亮是 fork 出来的独立功能：规则内置且收起，编辑器和结果表共用，
 // 不读取终端/远程日志的关键词规则。
 var (
-	databaseHighlightColor = highlight.RGB(0x8A, 0x2B, 0xE2)
-	databaseHighlights     = highlight.Compile([]highlight.Rule{{
-		Pattern: `\b(?:` + strings.Join(strings.Fields(sqlKeywords), "|") + `)\b`,
-		Regex:   true,
-		Color:   databaseHighlightColor,
-	}})
+	databaseHighlightAlpha = float32(0.58)
+	databaseKeywordColor   = highlight.RGB(0x8A, 0x2B, 0xE2)
+	databaseLiteralColor   = highlight.RGB(0xE0, 0x91, 0x3D)
+	databaseValueColor     = highlight.RGB(0x2F, 0x81, 0xF7)
+	databaseHighlights     = highlight.Compile([]highlight.Rule{
+		{
+			Pattern: `https?://[^\s]+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w-]+\.[A-Za-z]{2,}\b|\b\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d+(?:\.\d+)?\b`,
+			Regex:   true,
+			Color:   databaseValueColor,
+		},
+		{
+			Pattern: `\b(?:true|false|null|yes|no|on|off)\b`,
+			Regex:   true,
+			Color:   databaseLiteralColor,
+		},
+		{
+			Pattern: `\b(?:` + strings.Join(strings.Fields(sqlKeywords), "|") + `)\b`,
+			Regex:   true,
+			Color:   databaseKeywordColor,
+		},
+	})
 )
 
 func (w *databaseWindow) resultNotice() string {
@@ -239,7 +254,7 @@ func paintDatabaseHighlightRuns(canvas *gfx.Canvas, value string, marks []highli
 		}
 		if color != highlight.None {
 			tint := databaseRuleColor(color)
-			tint.Alpha = 0.42
+			tint.Alpha = databaseHighlightAlpha
 			for _, span := range canvas.TextSelectionStyle(spans[:0], value, style, start, runEnd) {
 				canvas.Fill(gfx.Rect{X: bounds.X + span.X, Y: bounds.Y, Width: span.Width, Height: bounds.Height}, tint)
 			}

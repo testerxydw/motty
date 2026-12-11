@@ -207,3 +207,29 @@ func TestDatabaseGraphemeColorUsesLastMarkInGlyph(t *testing.T) {
 		t.Fatalf("glyph color = %v, want green", color)
 	}
 }
+
+func TestDatabaseBuiltInRulesMarkCommonValues(t *testing.T) {
+	for _, item := range []struct {
+		value string
+		color highlight.Color
+	}{
+		{value: "select", color: databaseKeywordColor},
+		{value: "NULL", color: databaseLiteralColor},
+		{value: "true", color: databaseLiteralColor},
+		{value: "42", color: databaseValueColor},
+		{value: "12.50", color: databaseValueColor},
+		{value: "2026-01-02 03:04:05", color: databaseValueColor},
+		{value: "127.0.0.1", color: databaseValueColor},
+		{value: "dev@example.test", color: databaseValueColor},
+		{value: "https://example.test/path", color: databaseValueColor},
+	} {
+		marks := make([]highlight.Color, len(item.value))
+		if !databaseHighlights.Mark([]byte(item.value), marks) {
+			t.Errorf("%q was not marked by the built-in rules", item.value)
+			continue
+		}
+		if !slices.Contains(marks, item.color) {
+			t.Errorf("%q marks = %v, want a %v run", item.value, marks, item.color)
+		}
+	}
+}
