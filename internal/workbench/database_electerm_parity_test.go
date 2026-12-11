@@ -1,8 +1,13 @@
 package workbench
 
 import (
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 	"motty/internal/dbclient"
 )
 
@@ -43,6 +48,80 @@ func TestDatabaseHeaderFilterPrefill(t *testing.T) {
 	w.openHeaderBrowserFilter("name")
 	if len(w.filterConditions) != 1 {
 		t.Fatalf("duplicate condition added: %+v", w.filterConditions)
+	}
+}
+
+// 点击数据列标题应在升序、降序、取消之间循环，并把变化写进服务端 ORDER BY。
+func TestDatabaseHeaderClickCyclesSort(t *testing.T) {
+	client := &fakeDatabaseClient{kind: dbclient.MySQL, onQuery: func(statement string) dbclient.Result {
+		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"2"}}}
+		}
+		return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Alice"}, {"2", "Bob"}}}
+	}}
+	w, posted := sessionFixture(t, dbclient.MySQL, client)
+	w.browseDatabase, w.browseTable = "motty_acc", "users"
+	w.resultFromBrowser = true
+	w.result = dbclient.Result{Columns: []string{"id", "name"}}
+	w.resultColumns = []string{"id", "name"}
+	w.rebuildResultColumns()
+	state := w.owner
+	state.activateDatabaseTab(w.id)
+
+	session, err := headless.Open(app.Config{
+		Title: "header sort", Width: 1400, Height: 900,
+		Paint: state.Paint, OnPointer: state.Pointer, OnKey: state.Key,
+		OnShortcut: state.Shortcut, OnResize: state.Resize,
+	}, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Wait(80 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+
+	// 真实点击一次表头，验证 paint 里的 HeaderClicked 接线确实落到排序状态与查询。
+	found := false
+	for _, hit := range session.Snapshot().Hits {
+		if hit.Role != gfx.RoleColumnHeader || hit.Label != "name" {
+			continue
+		}
+		x, y := hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2
+		if err := session.Click(x, y); err != nil {
+			t.Fatal(err)
+		}
+		found = true
+		break
+	}
+	if !found {
+		t.Fatal("name column header hit not found")
+	}
+	if err := session.Wait(80 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	drainDatabasePosts(t, posted, func() bool { return !w.running })
+
+	if len(w.appliedSorts) != 1 || w.appliedSorts[0].column != "name" || w.appliedSorts[0].descending {
+		t.Fatalf("header click sorts = %+v, want name ascending", w.appliedSorts)
+	}
+	if got := client.queries[len(client.queries)-1]; !strings.Contains(got, "ORDER BY `name` ASC") {
+		t.Fatalf("last query missing ORDER BY ASC: %s", got)
+	}
+
+	// 降序与取消沿用既有状态机：同一列再次点击的第三态由 resetBrowserSorts 落地。
+	w.applyHeaderSort("name", true)
+	drainDatabasePosts(t, posted, func() bool { return !w.running })
+	if got := client.queries[len(client.queries)-1]; !strings.Contains(got, "ORDER BY `name` DESC") {
+		t.Fatalf("last query missing ORDER BY DESC: %s", got)
+	}
+	w.resetBrowserSorts()
+	drainDatabasePosts(t, posted, func() bool { return !w.running })
+	if len(w.appliedSorts) != 0 {
+		t.Fatalf("reset kept sorts: %+v", w.appliedSorts)
+	}
+	if got := client.queries[len(client.queries)-1]; strings.Contains(got, "ORDER BY") {
+		t.Fatalf("reset query still ordered: %s", got)
 	}
 }
 

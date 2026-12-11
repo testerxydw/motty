@@ -528,6 +528,11 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 				name := w.displayColumns[column-1]
 				c.After(func() { w.openHeaderBrowserFilter(name) })
 			}
+			// 表头标题：点击在升序/降序/取消之间循环；漏斗嵌在标题里，先被上面消费。
+			// 第 0 列是行号，不参与排序；非浏览结果没有服务端 ORDER BY，也不改箭头。
+			if column, ok := area.HeaderClicked(); ok && w.resultFromBrowser && column >= 1 && column-1 < len(w.displayColumns) {
+				w.table.SortBy(column)
+			}
 			column, descending, sorted := w.table.Sort()
 			if sorted != w.headerSort.active || column != w.headerSort.column || descending != w.headerSort.descending {
 				wasActive := w.headerSort.active
