@@ -46,8 +46,15 @@ esac
 repo=${remote#https://github.com/}
 repo=${repo%.git}
 mirror=https://ghfast.top
-[ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 10 "$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz" 2>/dev/null)" = 200 ] ||
-	{ echo "mirror $mirror not reachable for $repo/$branch" >&2; exit 1; }
+probe_url="$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz"
+reachable=0
+for _ in 1 2 3; do
+	if [ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 30 "$probe_url" 2>/dev/null)" = 200 ]; then
+		reachable=1
+		break
+	fi
+done
+[ "$reachable" = 1 ] || { echo "mirror $mirror not reachable for $repo/$branch" >&2; exit 1; }
 
 token=$(gh auth token)
 mirror_url="https://x-access-token:$token@ghfast.top/https://github.com/$repo.git"
