@@ -260,6 +260,32 @@ ok  motty/internal/ai/cli      0.016s
 - **验证限制**：本轮未启动新的 Xvfb GUI，只评审了既有截图；确认后实现完成仍需 CI 打包、安装、Xvfb 截图验收。
 - **Viva 限制**：控件样式/焦点环受现有 Viva 组件能力约束，不能承诺完全达到 Web WCAG 44px 触控目标。
 
+## 8.1 实现记录（2026-12-11）
+
+- `648b1084 docs: 添加生产只读重设计草图`
+- `f10c9655 fix(database): 统一安全面板写入状态文案`
+- `9e8d8934 feat(database): 重排安全面板并支持双门禁一键解锁`
+- `357e0d3f refactor(database): 收敛窗口安全状态与操作入口`
+- `510af994 i18n(database): 侧栏生产徽章改用本地化文案`
+
+实现结果：
+
+- 安全面板以“当前写入”卡片置顶；持久设置、临时授权分区展示；只读开启不再用绿色。
+- 双门禁开启时可两步确认申请临时写入；两步分别是只读临时解锁 5 分钟、生产临时解锁 5 分钟；每次生产写入仍需二次确认。
+- 只读临时解锁也按秒刷新倒计时；工具栏重复解锁按钮移除，窗口内统一由安全状态条和安全面板发起操作。
+- 侧栏生产徽章改为 i18n `ProductionBadge`。
+
+验证结果：
+
+```text
+go vet ./internal/workbench ./internal/i18n                        通过
+go test ./internal/workbench -run 'TestDatabase...'                通过
+go test ./internal/workbench ./internal/ai/gate ./internal/ai/mcp ./internal/ai/cli -run '...' 通过
+```
+
+- `go test ./internal/workbench -count=1` 全量套件失败：分配计数、主机分组、RDP 超时等。已在未修改基线 `f10c9655` 复跑同一批失败项，均复现；`TestDatabaseBrowserPageSizeChoiceReloadsTheTable` 在当前与基线各连跑 3 次均通过，判定为全量并行偶发。
+- 持久 Go 缓存未增长：`/home/dp25/.cache/go-build` 4765 MB、`/home/dp25/go/pkg/mod` 1238 MB；临时缓存为 `/tmp/motty-go-guard/build` 688 MB、`/tmp/motty-go-guard/mod` 1223 MB。
+
 ## 9. 进度
 
 - [x] 定位生产/只读相关实现与文案
@@ -267,4 +293,5 @@ ok  motty/internal/ai/cli      0.016s
 - [x] 评审既有 CI 截图
 - [x] 输出状态矩阵与界面草图
 - [x] 用户确认范围与方案
-- [ ] 确认后分点修改、补测、CI 打包、安装、Xvfb 验收
+- [x] 确认后分点修改、补测、本地静态验证
+- [ ] CI 打包、下载校验、安装、Xvfb 验收
