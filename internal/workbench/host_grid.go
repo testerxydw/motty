@@ -290,7 +290,6 @@ func (state *State) hostGridColumnCount(width float32) int {
 	return min(hostGridColumns(width), state.hostGridWidestRun())
 }
 
-
 // hostGridMeasure returns the total card layout height at width when
 // targetHostID == 0, or the vertical offset of targetHostID when non-zero.
 func (state *State) hostGridMeasure(width float32, targetHostID uint32) (float32, bool) {
