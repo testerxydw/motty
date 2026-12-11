@@ -949,8 +949,19 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		for _, problem := range headless.CheckLayout(driver.Snapshot()) {
 			t.Errorf("query library layout: %s %q %s at %+v", problem.Kind, problem.Text, problem.Detail, problem.Bounds)
 		}
-		for _, id := range []gfx.ID{hitDatabaseWindowLibrarySearch, hitDatabaseWindowLibrarySaved, hitDatabaseWindowLibraryHistory, hitDatabaseWindowLibraryLoad, hitDatabaseWindowLibraryCopy, hitDatabaseWindowLibraryRename, hitDatabaseWindowLibraryDelete, hitDatabaseWindowFolderAdd} {
+		for _, id := range []gfx.ID{hitDatabaseWindowLibrarySearch, hitDatabaseWindowLibrarySaved, hitDatabaseWindowLibraryHistory, hitDatabaseWindowLibraryScopeConnection, hitDatabaseWindowLibraryScopeGlobal, hitDatabaseWindowLibraryLoad, hitDatabaseWindowLibraryCopy, hitDatabaseWindowLibraryRename, hitDatabaseWindowLibraryDelete, hitDatabaseWindowFolderAdd} {
 			hitOf(t, driver, id)
+		}
+		// 两个范围按钮必须各有独立命中：切到所有连接后仍能切回当前连接。
+		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowLibraryScopeGlobal))
+		host.until(t, func() bool { return w.library.scopeFilter == databaseLibraryScopeGlobal })
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowLibraryScopeConnection))
+		host.until(t, func() bool { return w.library.scopeFilter == databaseLibraryScopeConnection })
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
 		}
 		driverClick(t, driver, hitOf(t, driver, hitDatabaseWindowCancel))
 		host.until(t, func() bool { return !w.library.open })

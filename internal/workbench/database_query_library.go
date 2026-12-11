@@ -438,17 +438,18 @@ func (w *databaseWindow) declareLibraryDialog(c ui.C) {
 					scopeLabels := []struct {
 						value string
 						label string
+						hit   gfx.ID
 					}{
-						{databaseLibraryScopeConnection, m.ScopeConnection},
-						{databaseLibraryScopeGlobal, m.ScopeGlobal},
+						{databaseLibraryScopeConnection, m.ScopeConnection, hitDatabaseWindowLibraryScopeConnection},
+						{databaseLibraryScopeGlobal, m.ScopeGlobal, hitDatabaseWindowLibraryScopeGlobal},
 					}
 					for _, option := range scopeLabels {
 						selected := w.library.scopeFilter == option.value
 						if selected {
-							if ui.Button(c, option.label).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibraryScope, option.label).Clicked() {
+							if ui.Button(c, option.label).Small().Variant(components.ButtonSecondary).Hit(option.hit, option.label).Clicked() {
 								c.After(func() { w.setDatabaseLibraryScope(option.value) })
 							}
-						} else if ui.Button(c, option.label).Small().Ghost().Hit(hitDatabaseWindowLibraryScope, option.label).Clicked() {
+						} else if ui.Button(c, option.label).Small().Ghost().Hit(option.hit, option.label).Clicked() {
 							c.After(func() { w.setDatabaseLibraryScope(option.value) })
 						}
 					}
