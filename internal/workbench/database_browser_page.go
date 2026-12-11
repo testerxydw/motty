@@ -462,7 +462,7 @@ func (w *databaseWindow) declareBrowserData(c ui.C) {
 				ui.Text(c, databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)).
 					FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).
 					Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
-				ui.Text(c, fmt.Sprintf(m.BrowseStatsFmt, len(w.result.Rows), w.resultTotal, len(w.result.Rows))).
+				ui.Text(c, fmt.Sprintf("%s · %s", fmt.Sprintf(m.RowsThisPageFmt, len(w.result.Rows)), fmt.Sprintf(m.RowsTotalFmt, w.resultTotal))).
 					FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(0)
 				spec := pagination.Spec{
 					Total: w.resultTotal, Jumper: true,

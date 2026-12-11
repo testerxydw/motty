@@ -39,8 +39,9 @@ type databaseHistoryEntry struct {
 
 type databaseFavorite struct {
 	ID        string    `json:"id"`
-	ProfileID string    `json:"profile_id"`
+	ProfileID string    `json:"profile_id,omitempty"`
 	Kind      string    `json:"kind"`
+	Scope     string    `json:"scope,omitempty"`
 	Name      string    `json:"name"`
 	Statement string    `json:"statement"`
 	FolderID  string    `json:"folder_id,omitempty"`
@@ -49,9 +50,42 @@ type databaseFavorite struct {
 
 type databaseQueryFolder struct {
 	ID        string `json:"id"`
-	ProfileID string `json:"profile_id"`
+	ProfileID string `json:"profile_id,omitempty"`
 	Kind      string `json:"kind"`
+	Scope     string `json:"scope,omitempty"`
 	Name      string `json:"name"`
+}
+
+// databaseLibraryScope marks where a favorite or folder lives: "" scopes it to
+// one connection profile, "global" makes it available from every connection of
+// the same kind. Legacy saved records carry no scope, so they keep the
+// connection scope without any migration.
+const (
+	databaseLibraryScopeAny        = "any"
+	databaseLibraryScopeConnection = ""
+	databaseLibraryScopeGlobal     = "global"
+)
+
+func databaseFavoriteGlobal(entry databaseFavorite) bool {
+	return entry.Scope == databaseLibraryScopeGlobal || entry.ProfileID == ""
+}
+
+func databaseFavoriteProfileID(entry databaseFavorite) string {
+	if databaseFavoriteGlobal(entry) {
+		return ""
+	}
+	return entry.ProfileID
+}
+
+func databaseFolderGlobal(entry databaseQueryFolder) bool {
+	return entry.Scope == databaseLibraryScopeGlobal
+}
+
+func databaseFolderProfileID(entry databaseQueryFolder) string {
+	if databaseFolderGlobal(entry) {
+		return ""
+	}
+	return entry.ProfileID
 }
 
 func cleanDatabaseStatement(value string) string {
@@ -161,22 +195,54 @@ func (state *State) clearDatabaseHistory(profileID string, kind dbclient.Kind) {
 	state.save()
 }
 
-func (state *State) databaseFavoritesFor(profileID string, kind dbclient.Kind) []databaseFavorite {
+// databaseFavoritesFor returns the favorites visible from the given connection:
+// its own plus every global one. filter, when set, narrows to exactly one scope.
+func (state *State) databaseFavoritesFor(profileID string, kind dbclient.Kind, filter ...string) []databaseFavorite {
+	scopeFilter := databaseLibraryScopeAny
+	if len(filter) > 0 {
+		scopeFilter = filter[0]
+	}
 	var entries []databaseFavorite
 	for _, entry := range state.database.favorites {
-		if entry.ProfileID == profileID && dbclient.Kind(entry.Kind) == kind {
-			entries = append(entries, entry)
+		if dbclient.Kind(entry.Kind) != kind {
+			continue
 		}
+		if scopeFilter == databaseLibraryScopeGlobal && !databaseFavoriteGlobal(entry) {
+			continue
+		}
+		if scopeFilter == databaseLibraryScopeConnection && databaseFavoriteGlobal(entry) {
+			continue
+		}
+		if !databaseFavoriteGlobal(entry) && entry.ProfileID != profileID {
+			continue
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
 
-func (state *State) databaseFoldersFor(profileID string, kind dbclient.Kind) []databaseQueryFolder {
+// databaseFoldersFor returns the folders visible from the given connection:
+// its own plus every global one. filter, when set, narrows to exactly one scope.
+func (state *State) databaseFoldersFor(profileID string, kind dbclient.Kind, filter ...string) []databaseQueryFolder {
+	scopeFilter := databaseLibraryScopeAny
+	if len(filter) > 0 {
+		scopeFilter = filter[0]
+	}
 	var entries []databaseQueryFolder
 	for _, entry := range state.database.folders {
-		if entry.ProfileID == profileID && dbclient.Kind(entry.Kind) == kind {
-			entries = append(entries, entry)
+		if dbclient.Kind(entry.Kind) != kind {
+			continue
 		}
+		if scopeFilter == databaseLibraryScopeGlobal && !databaseFolderGlobal(entry) {
+			continue
+		}
+		if scopeFilter == databaseLibraryScopeConnection && databaseFolderGlobal(entry) {
+			continue
+		}
+		if !databaseFolderGlobal(entry) && entry.ProfileID != profileID {
+			continue
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
@@ -204,17 +270,25 @@ func cleanDatabaseLibraryName(value string) string {
 }
 
 func (state *State) saveDatabaseFavorite(profileID string, kind dbclient.Kind, name, statement string) (databaseFavorite, bool) {
-	return state.saveDatabaseFavoriteInFolder(profileID, kind, name, statement, "")
+	return state.saveDatabaseFavoriteInFolderScoped(profileID, kind, databaseLibraryScopeConnection, name, statement, "")
 }
 
+// saveDatabaseFavoriteInFolder keeps the legacy connection-scope signature;
+// scoped saves go through saveDatabaseFavoriteInFolderScoped.
 func (state *State) saveDatabaseFavoriteInFolder(profileID string, kind dbclient.Kind, name, statement, folderID string) (databaseFavorite, bool) {
+	return state.saveDatabaseFavoriteInFolderScoped(profileID, kind, databaseLibraryScopeConnection, name, statement, folderID)
+}
+
+func (state *State) saveDatabaseFavoriteInFolderScoped(profileID string, kind dbclient.Kind, scope, name, statement, folderID string) (databaseFavorite, bool) {
 	name = cleanDatabaseLibraryName(name)
-	if name == "" || strings.TrimSpace(statement) == "" || profileID == "" || len(statement) > databaseStatementMaxBytes {
+	scope = normalizeDatabaseLibraryScope(scope)
+	global := scope == databaseLibraryScopeGlobal
+	if name == "" || strings.TrimSpace(statement) == "" || (!global && profileID == "") || len(statement) > databaseStatementMaxBytes {
 		return databaseFavorite{}, false
 	}
 	if folderID != "" {
 		folder, ok := state.databaseFolderByID(folderID)
-		if !ok || folder.ProfileID != profileID || folder.Kind != string(kind) {
+		if !ok || folder.Kind != string(kind) || databaseFolderGlobal(folder) != global {
 			return databaseFavorite{}, false
 		}
 	}
@@ -222,8 +296,8 @@ func (state *State) saveDatabaseFavoriteInFolder(profileID string, kind dbclient
 		return databaseFavorite{}, false
 	}
 	entry := databaseFavorite{
-		ID: freshDatabaseLibraryID("database_query_", state.databaseLibraryIDTaken), ProfileID: profileID,
-		Kind: string(kind), Name: name, Statement: statement, FolderID: folderID, UpdatedAt: time.Now(),
+		ID: freshDatabaseLibraryID("database_query_", state.databaseLibraryIDTaken), ProfileID: databaseFavoriteProfileIDFor(profileID, global),
+		Kind: string(kind), Scope: scope, Name: name, Statement: statement, FolderID: folderID, UpdatedAt: time.Now(),
 	}
 	if !state.databaseFavoriteFits(entry, "") {
 		return databaseFavorite{}, false
@@ -231,6 +305,20 @@ func (state *State) saveDatabaseFavoriteInFolder(profileID string, kind dbclient
 	state.database.favorites = slices.Insert(state.database.favorites, 0, entry)
 	state.save()
 	return entry, true
+}
+
+func normalizeDatabaseLibraryScope(scope string) string {
+	if scope == databaseLibraryScopeGlobal {
+		return databaseLibraryScopeGlobal
+	}
+	return databaseLibraryScopeConnection
+}
+
+func databaseFavoriteProfileIDFor(profileID string, global bool) string {
+	if global {
+		return ""
+	}
+	return profileID
 }
 
 func (state *State) updateDatabaseFavorite(id, name, statement, folderID string, at time.Time) (databaseFavorite, bool) {
@@ -245,7 +333,7 @@ func (state *State) updateDatabaseFavorite(id, name, statement, folderID string,
 	}
 	if folderID != "" {
 		folder, ok := state.databaseFolderByID(folderID)
-		if !ok || folder.ProfileID != entry.ProfileID || folder.Kind != entry.Kind {
+		if !ok || folder.Kind != entry.Kind || databaseFolderGlobal(folder) != databaseFavoriteGlobal(entry) {
 			return databaseFavorite{}, false
 		}
 	}
@@ -264,7 +352,7 @@ func (state *State) copyDatabaseFavorite(id string) (databaseFavorite, bool) {
 	if !ok {
 		return databaseFavorite{}, false
 	}
-	return state.saveDatabaseFavoriteInFolder(entry.ProfileID, dbclient.Kind(entry.Kind), entry.Name, entry.Statement, entry.FolderID)
+	return state.saveDatabaseFavoriteInFolderScoped(entry.ProfileID, dbclient.Kind(entry.Kind), entry.Scope, entry.Name, entry.Statement, entry.FolderID)
 }
 
 func (state *State) databaseFavoriteByID(id string) (databaseFavorite, bool) {
@@ -286,16 +374,23 @@ func (state *State) deleteDatabaseHistory(id string) {
 }
 
 func (state *State) saveDatabaseFolder(profileID string, kind dbclient.Kind, name string) (databaseQueryFolder, bool) {
+	return state.saveDatabaseFolderScoped(profileID, kind, databaseLibraryScopeConnection, name)
+}
+
+func (state *State) saveDatabaseFolderScoped(profileID string, kind dbclient.Kind, scope, name string) (databaseQueryFolder, bool) {
 	name = cleanDatabaseLibraryName(name)
-	if profileID == "" || name == "" || len(state.database.folders) >= databaseFolderLimit {
+	scope = normalizeDatabaseLibraryScope(scope)
+	global := scope == databaseLibraryScopeGlobal
+	if (!global && profileID == "") || name == "" || len(state.database.folders) >= databaseFolderLimit {
 		return databaseQueryFolder{}, false
 	}
+	folderProfile := databaseFavoriteProfileIDFor(profileID, global)
 	if slices.ContainsFunc(state.database.folders, func(entry databaseQueryFolder) bool {
-		return entry.ProfileID == profileID && entry.Kind == string(kind) && strings.EqualFold(entry.Name, name)
+		return databaseFolderProfileID(entry) == folderProfile && entry.Kind == string(kind) && databaseFolderGlobal(entry) == global && strings.EqualFold(entry.Name, name)
 	}) {
 		return databaseQueryFolder{}, false
 	}
-	entry := databaseQueryFolder{ID: freshDatabaseLibraryID("database_folder_", state.databaseLibraryIDTaken), ProfileID: profileID, Kind: string(kind), Name: name}
+	entry := databaseQueryFolder{ID: freshDatabaseLibraryID("database_folder_", state.databaseLibraryIDTaken), ProfileID: folderProfile, Kind: string(kind), Scope: scope, Name: name}
 	if state.databaseLibrarySize()+databaseLibraryEntrySize(entry) > databaseLibraryMaxBytes {
 		return databaseQueryFolder{}, false
 	}
@@ -312,11 +407,11 @@ func (state *State) renameDatabaseFolder(id, name string) (databaseQueryFolder, 
 	entry := state.database.folders[index]
 	name = cleanDatabaseLibraryName(name)
 	if name == "" || slices.ContainsFunc(state.database.folders, func(have databaseQueryFolder) bool {
-		return have.ID != id && have.ProfileID == entry.ProfileID && have.Kind == entry.Kind && strings.EqualFold(have.Name, name)
+		return have.ID != id && databaseFolderProfileID(have) == databaseFolderProfileID(entry) && have.Kind == entry.Kind && databaseFolderGlobal(have) == databaseFolderGlobal(entry) && strings.EqualFold(have.Name, name)
 	}) {
 		return databaseQueryFolder{}, false
 	}
-	if state.databaseLibrarySize()-databaseLibraryEntrySize(state.database.folders[index])+databaseLibraryEntrySize(databaseQueryFolder{ID: entry.ID, ProfileID: entry.ProfileID, Kind: entry.Kind, Name: name}) > databaseLibraryMaxBytes {
+	if state.databaseLibrarySize()-databaseLibraryEntrySize(state.database.folders[index])+databaseLibraryEntrySize(databaseQueryFolder{ID: entry.ID, ProfileID: entry.ProfileID, Kind: entry.Kind, Scope: entry.Scope, Name: name}) > databaseLibraryMaxBytes {
 		return databaseQueryFolder{}, false
 	}
 	entry.Name = name
@@ -325,6 +420,8 @@ func (state *State) renameDatabaseFolder(id, name string) (databaseQueryFolder, 
 	return entry, true
 }
 
+// deleteDatabaseFolder removes the folder and detaches its favorites; global
+// folders only lose their FolderID so the saved queries themselves survive.
 func (state *State) deleteDatabaseFolder(id string) {
 	if _, ok := state.databaseFolderByID(id); !ok {
 		return

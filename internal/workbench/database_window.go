@@ -76,6 +76,7 @@ var (
 	hitDatabaseWindowLibrarySearch                = tree.ID(databaseWindowHits, "library-search")
 	hitDatabaseWindowLibraryHistory               = tree.ID(databaseWindowHits, "library-history")
 	hitDatabaseWindowLibrarySaved                 = tree.ID(databaseWindowHits, "library-saved")
+	hitDatabaseWindowLibraryScope                 = tree.ID(databaseWindowHits, "library-scope")
 	hitDatabaseWindowLibraryLoad                  = tree.ID(databaseWindowHits, "library-load")
 	hitDatabaseWindowLibraryCopy                  = tree.ID(databaseWindowHits, "library-copy")
 	hitDatabaseWindowLibraryRename                = tree.ID(databaseWindowHits, "library-rename")
@@ -89,6 +90,7 @@ var (
 	hitDatabaseWindowLibraryFormSave              = tree.ID(databaseWindowHits, "library-form-save")
 	hitDatabaseWindowQueryFormName                = tree.ID(databaseWindowHits, "query-form-name")
 	hitDatabaseWindowQueryFormFolder              = tree.ID(databaseWindowHits, "query-form-folder")
+	hitDatabaseWindowFavoriteScope                = tree.ID(databaseWindowHits, "favorite-scope")
 	hitDatabaseWindowQueryFormSQL                 = tree.ID(databaseWindowHits, "query-form-sql")
 	hitDatabaseWindowQueryFormSave                = tree.ID(databaseWindowHits, "query-form-save")
 	hitDatabaseWindowLibraryRows                  = tree.Sub(databaseWindowHits, tree.Name("library-rows"))
@@ -314,6 +316,7 @@ type databaseWindow struct {
 	favoriteError            string
 	favoriteEditing          string
 	favoriteFolderChoice     string
+	favoriteScope            string
 	library                  databaseQueryLibraryUI
 	folderNameField          ui.Field
 	exportFormat             string
@@ -1527,9 +1530,12 @@ func (w *databaseWindow) syncDatabaseLibraryChoices() {
 			w.library.selected = rows[0].ID
 		}
 	}
-	if !slices.Contains(w.databaseLibraryFolderChoices(), w.library.folderChoice) {
-		w.library.folderChoice = ""
-		w.library.folderOnly = false
+	if w.library.folderChoice != "" {
+		if folder, ok := w.owner.databaseFolderByID(w.library.folderChoice); !ok ||
+			(databaseFolderGlobal(folder) != (w.library.scopeFilter == databaseLibraryScopeGlobal)) {
+			w.library.folderChoice = ""
+			w.library.folderOnly = false
+		}
 	}
 }
 

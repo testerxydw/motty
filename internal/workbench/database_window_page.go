@@ -51,6 +51,14 @@ func (w *databaseWindow) connectionStatus() (string, gfx.Color) {
 func (w *databaseWindow) declareToolbar(c ui.C) {
 	m := w.owner.messages.Database
 	ui.Row(c).Height(38).Shrink(0).Gap(8).Items(ui.Center).MarginSides(0, 0, 0, 12).Children(func() {
+		// 连接信息条：类型图标 + host:port · 用户名，先于连接状态展示。
+		capability := databaseCapabilityFor(w.profile.Kind)
+		ui.Icon(c, lucideIcons[capability.Icon]).Size(14, 14).Color(c.Theme().MutedForeground).Shrink(0)
+		info := w.profile.Address
+		if w.profile.Username != "" {
+			info = fmt.Sprintf(m.ConnectionInfoFmt, w.profile.Address, w.profile.Username)
+		}
+		ui.Text(c, info).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(1).Ellipsis()
 		status, tint := w.connectionStatus()
 		ui.Text(c, status).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
 		if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
@@ -291,6 +299,26 @@ func (w *databaseWindow) declareFavoriteDialog(c ui.C) {
 			w.favoriteField.Secure = false
 			w.favoriteField.Disabled = false
 			ui.TextField(c, &w.favoriteField, m.FavoriteNamePlaceholder, m.FavoriteNamePlaceholder, ui.WithID(hitDatabaseWindowQueryFormName)).FillWidth()
+			ui.Text(c, m.FavoriteScope).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+			ui.Row(c).FillWidth().Height(30).Gap(6).Items(ui.Center).Children(func() {
+				scopeOptions := []struct {
+					value string
+					label string
+				}{
+					{databaseLibraryScopeConnection, m.ScopeConnection},
+					{databaseLibraryScopeGlobal, m.ScopeGlobal},
+				}
+				for _, option := range scopeOptions {
+					selected := w.favoriteScope == option.value
+					if selected {
+						if ui.Button(c, option.label).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowFavoriteScope, option.label).Clicked() {
+							c.After(func() { w.setFavoriteScope(option.value) })
+						}
+					} else if ui.Button(c, option.label).Small().Ghost().Hit(hitDatabaseWindowFavoriteScope, option.label).Clicked() {
+						c.After(func() { w.setFavoriteScope(option.value) })
+					}
+				}
+			})
 			ui.Text(c, m.Folders).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
 			ui.Select(c, &w.favoriteFolderChoice, w.databaseLibraryFolderChoices(), w.databaseLibraryFolderLabel).FillWidth().Height(32)
 			ui.Text(c, m.Query).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)

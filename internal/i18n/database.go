@@ -30,6 +30,7 @@ type DatabaseMessages struct {
 	Password, PasswordKeep                                 string
 	Credential, Transport                                  string
 	RemoveSavedPassword, OpenAfterSave, SaveBookmark       string
+	NavSessions, NavBookmarks, NavHistory                  string
 	TypePlannedFmt, CustomPortKeptFmt                      string
 	ReadOnlyWarning                                        string
 	ProductionHint                                         string
@@ -80,6 +81,7 @@ type DatabaseMessages struct {
 	HostDeleteBlockedDatabaseFmt  string
 
 	WindowTitle, Reconnect, Close                             string
+	ConnectionInfoFmt                                         string
 	Query, QueryPlaceholder                                   string
 	Run, CancelRun, Running                                   string
 	Connected, Connecting, ConnectFailed                      string
@@ -95,6 +97,7 @@ type DatabaseMessages struct {
 	HistoryClear, HistoryOK, HistoryFail                      string
 	Favorites, FavoriteAdd, FavoriteRemove                    string
 	FavoriteTitle, FavoriteNamePlaceholder                    string
+	FavoriteScope, ScopeConnection, ScopeGlobal               string
 	ErrorFavorite                                             string
 	QuerySave, QueryLibrary, SavedQueries                     string
 	LibraryTitle, LibraryHint                                 string
@@ -270,6 +273,7 @@ type DatabaseMessages struct {
 	RedisDeleteMessage, RedisSummaryUnavailable               string
 	RedisDeleteSelected, RedisDeleteSelectedMessage           string
 	RedisSwitchDatabaseFmt, Actions, BrowseStatsFmt           string
+	RowsThisPageFmt, RowsTotalFmt                             string
 	RedisCursorHint                                           string
 	KindMySQL, KindRedis                                      string
 	TabIcon, TabColor, TabIconAuto                            string
@@ -304,6 +308,7 @@ var englishDatabase = DatabaseMessages{
 	Password: "Password", PasswordKeep: "Saved; leave empty to keep it",
 	Credential: "Identity", Transport: "Transport",
 	RemoveSavedPassword: "Remove saved password", OpenAfterSave: "Open connection after saving", SaveBookmark: "Save connection",
+	NavSessions: "Sessions", NavBookmarks: "Bookmarks", NavHistory: "Recent",
 	TypePlannedFmt: "Planned types: %s", CustomPortKeptFmt: "Kept the custom port %s.",
 	ReadOnlyWarning: "Read-only does not replace database permissions. It applies to this connection's interface and execution gate.",
 	ProductionHint:  "Every write asks for confirmation again.",
@@ -362,7 +367,8 @@ var englishDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "Remove the database profiles using %s before deleting this host.",
 
 	WindowTitle: "%s — %s", Reconnect: "Reconnect", Close: "Close",
-	KindMySQL: "MySQL", KindRedis: "Redis",
+	ConnectionInfoFmt: "%s · %s",
+	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "Tab icon", TabColor: "Tab color", TabIconAuto: "Auto",
 	TabIconStyleHint: "Auto follows the database type. Presets are generic glyphs and colours, not vendor logos.", TabColorHint: "Choose a theme token; custom colours are not supported.",
 	RedisCursorHint: "The cursor is a SCAN protocol value; use the page buttons for everyday browsing.",
@@ -381,6 +387,7 @@ var englishDatabase = DatabaseMessages{
 	HistoryClear: "Clear history", HistoryOK: "OK", HistoryFail: "Failed",
 	Favorites: "Favorites", FavoriteAdd: "Save query", FavoriteRemove: "Remove saved query",
 	FavoriteTitle: "Save query", FavoriteNamePlaceholder: "Query name",
+	FavoriteScope: "Scope", ScopeConnection: "This connection", ScopeGlobal: "All connections",
 	ErrorFavorite: "Enter a query name and query, and stay within the saved-query limit.",
 	QuerySave:     "Save query", QueryLibrary: "Query library", SavedQueries: "Saved queries",
 	LibraryTitle: "Query library", LibraryHint: "Local to this connection and database type. Management never runs SQL or adds history.",
@@ -534,7 +541,8 @@ var englishDatabase = DatabaseMessages{
 	RedisDeleteMessage: "Delete key %s?", RedisSummaryUnavailable: "Type/TTL unavailable (EVAL disabled)",
 	RedisDeleteSelected: "Delete selected", RedisDeleteSelectedMessage: "Delete %d selected Redis keys?",
 	RedisSwitchDatabaseFmt: "Switched to db%d", Actions: "Actions",
-	BrowseStatsFmt: "Rows: %d Total: %d Editable: %dx",
+	BrowseStatsFmt:  "Rows: %d Total: %d Editable: %dx",
+	RowsThisPageFmt: "%d rows", RowsTotalFmt: "Total: %d",
 }
 
 var chineseDatabase = DatabaseMessages{
@@ -565,6 +573,7 @@ var chineseDatabase = DatabaseMessages{
 	Password: "密码", PasswordKeep: "已保存，留空不修改",
 	Credential: "身份", Transport: "传输方式",
 	RemoveSavedPassword: "移除已保存密码", OpenAfterSave: "保存后打开连接", SaveBookmark: "保存连接",
+	NavSessions: "会话", NavBookmarks: "书签", NavHistory: "最近访问",
 	TypePlannedFmt: "规划中的类型：%s", CustomPortKeptFmt: "已保留自定义端口 %s。",
 	ReadOnlyWarning: "只读模式不能替代数据库权限设置，仅对此连接的界面与执行门禁生效。",
 	ProductionHint:  "每次写入都需要重新确认。",
@@ -623,7 +632,8 @@ var chineseDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "请先删除使用“%s”的数据库配置，再删除此主机。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新连接", Close: "关闭",
-	KindMySQL: "MySQL", KindRedis: "Redis",
+	ConnectionInfoFmt: "%s · %s",
+	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "标签图标", TabColor: "标签颜色", TabIconAuto: "自动",
 	TabIconStyleHint: "自动按数据库类型显示；预设为通用图形与配色，不使用厂商 logo。", TabColorHint: "从主题色中选择，不支持自定义颜色。",
 	RedisCursorHint: "游标是 SCAN 协议内部值；日常浏览用上/下页即可。",
@@ -642,6 +652,7 @@ var chineseDatabase = DatabaseMessages{
 	HistoryClear: "清空历史", HistoryOK: "成功", HistoryFail: "失败",
 	Favorites: "收藏", FavoriteAdd: "收藏查询", FavoriteRemove: "移除收藏查询",
 	FavoriteTitle: "收藏查询", FavoriteNamePlaceholder: "查询名称",
+	FavoriteScope: "范围", ScopeConnection: "当前连接", ScopeGlobal: "所有连接",
 	ErrorFavorite: "请输入查询名称和内容，并确保收藏数量未超过上限。",
 	QuerySave:     "保存查询", QueryLibrary: "查询资料", SavedQueries: "已保存查询",
 	LibraryTitle: "查询资料管理", LibraryHint: "仅限当前连接与数据库类型；管理操作不执行 SQL，也不新增历史。",
@@ -795,7 +806,8 @@ var chineseDatabase = DatabaseMessages{
 	RedisDeleteMessage: "删除键 %s？", RedisSummaryUnavailable: "类型/TTL 不可用（服务器未启用 EVAL）",
 	RedisDeleteSelected: "删除选中", RedisDeleteSelectedMessage: "删除选中的 %d 个 Redis 键？",
 	RedisSwitchDatabaseFmt: "已切换到 db%d", Actions: "动作",
-	BrowseStatsFmt: "统计: %d 总: %d 编辑: %dx",
+	BrowseStatsFmt:  "统计: %d 总: %d 编辑: %dx",
+	RowsThisPageFmt: "本页 %d 行", RowsTotalFmt: "总 %d 行",
 }
 
 var traditionalDatabase = DatabaseMessages{
@@ -826,6 +838,7 @@ var traditionalDatabase = DatabaseMessages{
 	Password: "密碼", PasswordKeep: "已儲存，留空不修改",
 	Credential: "身分", Transport: "傳輸方式",
 	RemoveSavedPassword: "移除已儲存的密碼", OpenAfterSave: "儲存後開啟連線", SaveBookmark: "儲存連線",
+	NavSessions: "連線", NavBookmarks: "書籤", NavHistory: "最近造訪",
 	TypePlannedFmt: "規劃中的類型：%s", CustomPortKeptFmt: "已保留自訂連接埠 %s。",
 	ReadOnlyWarning: "唯讀模式不能取代資料庫權限設定，僅對此連線的介面與執行門禁生效。",
 	ProductionHint:  "每次寫入都需要重新確認。",
@@ -884,7 +897,8 @@ var traditionalDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "請先刪除使用「%s」的資料庫設定，再刪除此主機。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新連線", Close: "關閉",
-	KindMySQL: "MySQL", KindRedis: "Redis",
+	ConnectionInfoFmt: "%s · %s",
+	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "標籤圖示", TabColor: "標籤顏色", TabIconAuto: "自動",
 	TabIconStyleHint: "自動依資料庫類型顯示；預設為通用圖形與配色，不使用廠商 logo。", TabColorHint: "請選擇主題色彩，不支援自訂顏色。",
 	RedisCursorHint: "游標是 SCAN 協定內部值；日常瀏覽用上/下頁即可。",
@@ -903,6 +917,7 @@ var traditionalDatabase = DatabaseMessages{
 	HistoryClear: "清空歷史", HistoryOK: "成功", HistoryFail: "失敗",
 	Favorites: "收藏", FavoriteAdd: "收藏查詢", FavoriteRemove: "移除收藏查詢",
 	FavoriteTitle: "收藏查詢", FavoriteNamePlaceholder: "查詢名稱",
+	FavoriteScope: "範圍", ScopeConnection: "目前連線", ScopeGlobal: "所有連線",
 	ErrorFavorite: "請輸入查詢名稱和內容，並確保收藏數量未超過上限。",
 	QuerySave:     "儲存查詢", QueryLibrary: "查詢資料", SavedQueries: "已儲存查詢",
 	LibraryTitle: "查詢資料管理", LibraryHint: "僅限目前連線與資料庫類型；管理操作不執行 SQL，也不新增歷史。",
@@ -1056,5 +1071,6 @@ var traditionalDatabase = DatabaseMessages{
 	RedisDeleteMessage: "刪除鍵 %s？", RedisSummaryUnavailable: "類型/TTL 無法取得（伺服器未啟用 EVAL）",
 	RedisDeleteSelected: "刪除選取", RedisDeleteSelectedMessage: "刪除選取的 %d 個 Redis 鍵？",
 	RedisSwitchDatabaseFmt: "已切換至 db%d", Actions: "動作",
-	BrowseStatsFmt: "統計: %d 總: %d 編輯: %dx",
+	BrowseStatsFmt:  "統計: %d 總: %d 編輯: %dx",
+	RowsThisPageFmt: "本頁 %d 行", RowsTotalFmt: "總 %d 行",
 }

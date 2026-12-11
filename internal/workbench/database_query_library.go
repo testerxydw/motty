@@ -13,13 +13,17 @@ import (
 )
 
 type databaseQueryLibraryUI struct {
-	open           bool
-	history        bool
-	search         text.Editor
-	searchField    ui.Field
-	selected       string
-	folderOnly     bool
-	folderChoice   string
+	open         bool
+	history      bool
+	search       text.Editor
+	searchField  ui.Field
+	selected     string
+	folderOnly   bool
+	folderChoice string
+	// scopeFilter narrows the saved-queries view: "" shows connection + global,
+	// "global" only global, "connection" only the current connection's own.
+	scopeFilter    string
+	folderScope    string
 	list           ui.ListState
 	folderForm     bool
 	folderDeleting bool
@@ -47,10 +51,16 @@ func databaseLibraryMatches(query, name, statement, folder, status string) bool 
 	return strings.Contains(strings.ToLower(strings.Join([]string{name, statement, folder, status}, "\n")), query)
 }
 
+// databaseLibraryFolderChoices lists folders a favorite can live in. A global
+// favorite only offers global folders (and the root), a connection one only the
+// folders of this connection, so scope never crosses kinds.
 func (w *databaseWindow) databaseLibraryFolderChoices() []string {
+	global := normalizeDatabaseLibraryScope(w.favoriteScope) == databaseLibraryScopeGlobal
 	choices := []string{""}
-	for _, folder := range w.owner.databaseFoldersFor(w.profile.ID, w.profile.Kind) {
-		choices = append(choices, folder.ID)
+	for _, folder := range w.owner.databaseFoldersFor(w.profile.ID, w.profile.Kind, databaseLibraryScopeConnection) {
+		if databaseFolderGlobal(folder) == global {
+			choices = append(choices, folder.ID)
+		}
 	}
 	return choices
 }
@@ -86,7 +96,7 @@ func (w *databaseWindow) databaseLibraryRows() []databaseLibraryRow {
 		}
 		return rows
 	}
-	for _, entry := range w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind) {
+	for _, entry := range w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind, w.library.scopeFilter) {
 		if w.library.folderOnly && entry.FolderID != w.library.folderChoice {
 			continue
 		}
@@ -99,8 +109,14 @@ func (w *databaseWindow) databaseLibraryRows() []databaseLibraryRow {
 			updated = fmt.Sprintf(m.LibraryUpdatedFmt, entry.UpdatedAt.Format("2006-01-02 15:04"))
 		}
 		badge := ""
+		if databaseFavoriteGlobal(entry) {
+			badge = m.ScopeGlobal
+		}
 		if entry.FolderID != "" {
-			badge = folder
+			if badge != "" {
+				badge += " · "
+			}
+			badge += folder
 		}
 		rows = append(rows, databaseLibraryRow{
 			ID: entry.ID, Title: entry.Name, Badge: badge,
@@ -123,6 +139,15 @@ func (w *databaseWindow) openQueryLibrary() {
 	w.library.open = true
 	w.library.folderForm = false
 	w.library.history = false
+	w.library.scopeFilter = databaseLibraryScopeConnection
+	w.syncDatabaseLibraryChoices()
+	w.invalidate()
+}
+
+func (w *databaseWindow) setDatabaseLibraryScope(scope string) {
+	w.library.scopeFilter = normalizeDatabaseLibraryScope(scope)
+	w.library.folderOnly = false
+	w.library.folderChoice = ""
 	w.syncDatabaseLibraryChoices()
 	w.invalidate()
 }
@@ -150,11 +175,13 @@ func (w *databaseWindow) openFavoriteDialog(id string) {
 	w.favoriteName = text.Editor{}
 	w.favoriteStatement = text.Editor{}
 	w.favoriteFolderChoice = ""
+	w.favoriteScope = databaseLibraryScopeConnection
 	if id != "" {
 		if entry, ok := w.owner.databaseFavoriteByID(id); ok {
 			w.favoriteName.Insert(entry.Name)
 			w.favoriteStatement.Insert(entry.Statement)
 			w.favoriteFolderChoice = entry.FolderID
+			w.favoriteScope = normalizeDatabaseLibraryScope(entry.Scope)
 		}
 	} else {
 		statement := w.query.String()
@@ -169,6 +196,16 @@ func (w *databaseWindow) openFavoriteDialog(id string) {
 	w.invalidate()
 }
 
+func (w *databaseWindow) setFavoriteScope(scope string) {
+	w.favoriteScope = normalizeDatabaseLibraryScope(scope)
+	if w.favoriteScope == databaseLibraryScopeGlobal && w.favoriteFolderChoice != "" {
+		if folder, ok := w.owner.databaseFolderByID(w.favoriteFolderChoice); ok && !databaseFolderGlobal(folder) {
+			w.favoriteFolderChoice = ""
+		}
+	}
+	w.invalidate()
+}
+
 func (w *databaseWindow) submitFavorite() {
 	statement := w.favoriteStatement.String()
 	if len(statement) > databaseStatementMaxBytes {
@@ -176,11 +213,12 @@ func (w *databaseWindow) submitFavorite() {
 		w.invalidate()
 		return
 	}
+	scope := normalizeDatabaseLibraryScope(w.favoriteScope)
 	var ok bool
 	if w.favoriteEditing != "" {
 		_, ok = w.owner.updateDatabaseFavorite(w.favoriteEditing, w.favoriteName.String(), statement, w.favoriteFolderChoice, time.Now())
 	} else {
-		_, ok = w.owner.saveDatabaseFavoriteInFolder(w.profile.ID, w.profile.Kind, w.favoriteName.String(), statement, w.favoriteFolderChoice)
+		_, ok = w.owner.saveDatabaseFavoriteInFolderScoped(w.profile.ID, w.profile.Kind, scope, w.favoriteName.String(), statement, w.favoriteFolderChoice)
 	}
 	if !ok {
 		w.favoriteError = w.owner.messages.Database.ErrorFavorite
@@ -277,11 +315,15 @@ func (w *databaseWindow) openLibraryFolderForm(id gfx.ID) {
 	w.library.folderEditing = ""
 	w.library.folderName = text.Editor{}
 	w.library.folderError = ""
+	w.library.folderScope = databaseLibraryScopeConnection
 	if id == hitDatabaseWindowFolderRename || id == hitDatabaseWindowFolderDelete {
 		if folder, ok := w.owner.databaseFolderByID(w.library.folderChoice); ok {
 			w.library.folderEditing = folder.ID
 			w.library.folderName.Insert(folder.Name)
+			w.library.folderScope = folder.Scope
 		}
+	} else if w.library.scopeFilter == databaseLibraryScopeGlobal {
+		w.library.folderScope = databaseLibraryScopeGlobal
 	}
 	w.folderNameField.Bind(&w.library.folderName)
 }
@@ -303,7 +345,7 @@ func (w *databaseWindow) actLibraryFolder(id gfx.ID) {
 				w.invalidate()
 				return
 			}
-		} else if _, ok := w.owner.saveDatabaseFolder(w.profile.ID, w.profile.Kind, w.library.folderName.String()); !ok {
+		} else if _, ok := w.owner.saveDatabaseFolderScoped(w.profile.ID, w.profile.Kind, w.library.folderScope, w.library.folderName.String()); !ok {
 			w.library.folderError = w.owner.messages.Database.ErrorFolderLimit
 			w.invalidate()
 			return
@@ -360,7 +402,7 @@ func (w *databaseWindow) declareLibraryDialog(c ui.C) {
 		return
 	}
 	rows := w.databaseLibraryRows()
-	favorites := w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind)
+	favorites := w.owner.databaseFavoritesFor(w.profile.ID, w.profile.Kind, w.library.scopeFilter)
 	history := w.owner.databaseHistoryFor(w.profile.ID, w.profile.Kind)
 	counts := make(map[string]int, len(favorites))
 	for _, entry := range favorites {
@@ -392,6 +434,24 @@ func (w *databaseWindow) declareLibraryDialog(c ui.C) {
 					if ui.Button(c, m.HistoryTab).Small().Ghost().Hit(hitDatabaseWindowLibraryHistory, m.HistoryTab).Clicked() {
 						c.After(func() { w.act(hitDatabaseWindowLibraryHistory) })
 					}
+					ui.Spacer(c)
+					scopeLabels := []struct {
+						value string
+						label string
+					}{
+						{databaseLibraryScopeConnection, m.ScopeConnection},
+						{databaseLibraryScopeGlobal, m.ScopeGlobal},
+					}
+					for _, option := range scopeLabels {
+						selected := w.library.scopeFilter == option.value
+						if selected {
+							if ui.Button(c, option.label).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowLibraryScope, option.label).Clicked() {
+								c.After(func() { w.setDatabaseLibraryScope(option.value) })
+							}
+						} else if ui.Button(c, option.label).Small().Ghost().Hit(hitDatabaseWindowLibraryScope, option.label).Clicked() {
+							c.After(func() { w.setDatabaseLibraryScope(option.value) })
+						}
+					}
 				}
 			})
 			ui.Row(c).Grow(1).Shrink(1).Gap(8).Children(func() {
@@ -414,7 +474,7 @@ func (w *databaseWindow) declareLibraryDialog(c ui.C) {
 						} else if ui.Button(c, rootLabel).Small().Ghost().FillWidth().Clicked() {
 							selectFolder(false, "")
 						}
-						for _, folder := range w.owner.databaseFoldersFor(w.profile.ID, w.profile.Kind) {
+						for _, folder := range w.owner.databaseFoldersFor(w.profile.ID, w.profile.Kind, w.library.scopeFilter) {
 							label := fmt.Sprintf("%s  %d", folder.Name, counts[folder.ID])
 							if w.library.folderOnly && w.library.folderChoice == folder.ID {
 								if ui.Button(c, label).Small().Variant(components.ButtonSecondary).FillWidth().Clicked() {

@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 type databaseLibrarySectionUI struct {
 	emptyDraw func(*ui.DrawContext)
+	section   string
 }
 
 func (state *State) declareDatabaseLibrary(c ui.C) {
@@ -33,6 +35,29 @@ func (state *State) declareDatabaseLibrary(c ui.C) {
 				button.Size(40, toolbarHeight)
 			} else {
 				button.Size(150, toolbarHeight)
+			}
+		})
+		ui.Row(c).Height(36).Shrink(0).Gap(4).Items(ui.Center).Children(func() {
+			navSections := []struct {
+				value string
+				label string
+			}{
+				{"", m.NavBookmarks},
+				{"sessions", m.NavSessions},
+				{"history", m.NavHistory},
+			}
+			for _, section := range navSections {
+				selected := state.database.catalogUI.section == section.value
+				button := ui.Button(c, section.label).Small().Shrink(0)
+				if selected {
+					button = button.Variant(components.ButtonSecondary)
+				} else {
+					button = button.Ghost()
+				}
+				if button.Clicked() {
+					value := section.value
+					c.After(func() { state.database.catalogUI.section = value; state.invalidateWindow() })
+				}
 			}
 		})
 		if len(state.database.profiles) == 0 {
@@ -127,15 +152,35 @@ func (state *State) databaseCatalogEntries() []databaseCatalogEntry {
 	library := &state.database.library
 	query := strings.ToLower(strings.TrimSpace(library.search.String()))
 	kind := library.kindFilter
+	section := state.database.catalogUI.section
+	openIDs := make(map[string]bool)
+	if section == "sessions" {
+		for _, window := range state.database.windows {
+			if !window.closed {
+				openIDs[window.profile.ID] = true
+			}
+		}
+	}
 	entries := make([]databaseCatalogEntry, 0, len(state.database.profiles))
 	for index, profile := range state.database.profiles {
 		if kind != "" && kind != "all" && string(profile.Kind) != kind {
+			continue
+		}
+		if section == "sessions" && !openIDs[profile.ID] {
+			continue
+		}
+		if section == "history" && profile.LastOpenedAt <= 0 {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(databaseCatalogEntryText(profile)), query) {
 			continue
 		}
 		entries = append(entries, databaseCatalogEntry{index: index, profile: profile})
+	}
+	if section == "history" {
+		slices.SortStableFunc(entries, func(a, b databaseCatalogEntry) int {
+			return int(b.profile.LastOpenedAt - a.profile.LastOpenedAt)
+		})
 	}
 	return entries
 }

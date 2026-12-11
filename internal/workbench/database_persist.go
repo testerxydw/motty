@@ -294,11 +294,16 @@ func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, 
 		value := databaseQueryFolder(entry)
 		kind := dbclient.Kind(value.Kind)
 		name := cleanDatabaseLibraryName(value.Name)
-		if !validCatalogID(value.ID) || value.ProfileID == "" || name == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFolders[value.ID] {
+		global := databaseFolderGlobal(value)
+		if !validCatalogID(value.ID) || (!global && value.ProfileID == "") || name == "" || kind != dbclient.MySQL && kind != dbclient.Redis || seenFolders[value.ID] {
 			continue
 		}
+		if global {
+			value.ProfileID = ""
+			value.Scope = databaseLibraryScopeGlobal
+		}
 		if slices.ContainsFunc(state.database.folders, func(have databaseQueryFolder) bool {
-			return have.ProfileID == value.ProfileID && have.Kind == value.Kind && strings.EqualFold(have.Name, name)
+			return databaseFolderProfileID(have) == databaseFolderProfileID(value) && have.Kind == value.Kind && databaseFolderGlobal(have) == global && strings.EqualFold(have.Name, name)
 		}) {
 			continue
 		}
@@ -315,8 +320,13 @@ func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, 
 		value := databaseFavorite(entry)
 		name := cleanDatabaseLibraryName(value.Name)
 		kind := dbclient.Kind(value.Kind)
-		if value.ProfileID == "" || name == "" || strings.TrimSpace(value.Statement) == "" || len(value.Statement) > databaseStatementMaxBytes || kind != dbclient.MySQL && kind != dbclient.Redis {
+		global := databaseFavoriteGlobal(value)
+		if (!global && value.ProfileID == "") || name == "" || strings.TrimSpace(value.Statement) == "" || len(value.Statement) > databaseStatementMaxBytes || kind != dbclient.MySQL && kind != dbclient.Redis {
 			continue
+		}
+		if global {
+			value.ProfileID = ""
+			value.Scope = databaseLibraryScopeGlobal
 		}
 		if value.ID == "" || !validCatalogID(value.ID) {
 			value.ID = freshDatabaseLibraryID("database_favorite_", state.databaseLibraryIDTaken)
@@ -324,8 +334,11 @@ func (state *State) restoreDatabaseLibrary(history []savedDatabaseHistoryEntry, 
 		if seenFavorites[value.ID] || slices.ContainsFunc(state.database.folders, func(folder databaseQueryFolder) bool { return folder.ID == value.ID }) {
 			continue
 		}
-		if _, ok := state.databaseFolderByID(value.FolderID); !ok {
-			value.FolderID = ""
+		if value.FolderID != "" {
+			folder, ok := state.databaseFolderByID(value.FolderID)
+			if !ok || folder.Kind != string(kind) || databaseFolderGlobal(folder) != global {
+				value.FolderID = ""
+			}
 		}
 		value.Kind, value.Name = string(kind), name
 		seenFavorites[value.ID] = true

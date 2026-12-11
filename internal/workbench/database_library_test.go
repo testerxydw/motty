@@ -1083,3 +1083,114 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 func gfxTextRange(editor *text.Editor) text.Range {
 	return text.Range{Start: 0, End: editor.RuneCount()}
 }
+
+func TestDatabaseFavoriteScopesFilterAndSurviveProfileDeletion(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	profile := databaseProfile{ID: "database_scope_a", Kind: dbclient.MySQL, Name: "Scope A", Address: "127.0.0.1:3306", Username: "root"}
+	other := databaseProfile{ID: "database_scope_b", Kind: dbclient.MySQL, Name: "Scope B", Address: "127.0.0.1:3307", Username: "root"}
+	state.database.profiles = append(state.database.profiles, profile, other)
+
+	localFolder, ok := state.saveDatabaseFolder(profile.ID, profile.Kind, "Local reports")
+	if !ok {
+		t.Fatal("local folder save failed")
+	}
+	globalFolder, ok := state.saveDatabaseFolderScoped("", profile.Kind, databaseLibraryScopeGlobal, "Shared reports")
+	if !ok {
+		t.Fatal("global folder save failed")
+	}
+	local, ok := state.saveDatabaseFavoriteInFolder(profile.ID, profile.Kind, "Local query", "SELECT 1", localFolder.ID)
+	if !ok {
+		t.Fatal("local favorite save failed")
+	}
+	global, ok := state.saveDatabaseFavoriteInFolderScoped("", profile.Kind, databaseLibraryScopeGlobal, "Global query", "SELECT 2", globalFolder.ID)
+	if !ok {
+		t.Fatal("global favorite save failed")
+	}
+	if !databaseFavoriteGlobal(global) || databaseFavoriteGlobal(local) {
+		t.Fatalf("scope detection wrong: local=%+v global=%+v", local, global)
+	}
+	if global.ProfileID != "" || local.ProfileID != profile.ID {
+		t.Fatalf("profile ids wrong: local=%q global=%q", local.ProfileID, global.ProfileID)
+	}
+
+	visible := state.databaseFavoritesFor(profile.ID, profile.Kind)
+	if len(visible) != 2 || !slices.ContainsFunc(visible, func(entry databaseFavorite) bool { return entry.ID == global.ID }) {
+		t.Fatalf("profile A sees %+v", visible)
+	}
+	otherVisible := state.databaseFavoritesFor(other.ID, profile.Kind)
+	if len(otherVisible) != 1 || otherVisible[0].ID != global.ID {
+		t.Fatalf("profile B sees %+v", otherVisible)
+	}
+	globalOnly := state.databaseFavoritesFor(profile.ID, profile.Kind, databaseLibraryScopeGlobal)
+	if len(globalOnly) != 1 || globalOnly[0].ID != global.ID {
+		t.Fatalf("global filter sees %+v", globalOnly)
+	}
+	connOnly := state.databaseFavoritesFor(profile.ID, profile.Kind, databaseLibraryScopeConnection)
+	if len(connOnly) != 1 || connOnly[0].ID != local.ID {
+		t.Fatalf("connection filter sees %+v", connOnly)
+	}
+	globalFolders := state.databaseFoldersFor(profile.ID, profile.Kind, databaseLibraryScopeGlobal)
+	if len(globalFolders) != 1 || globalFolders[0].ID != globalFolder.ID {
+		t.Fatalf("global folders sees %+v", globalFolders)
+	}
+
+	if _, ok := state.renameDatabaseFolder(globalFolder.ID, "Renamed shared"); !ok {
+		t.Fatal("rename global folder failed")
+	}
+	state.deleteDatabaseProfile(profile.ID)
+	if got, ok := state.databaseFavoriteByID(global.ID); !ok || got.Statement != "SELECT 2" {
+		t.Fatalf("global favorite lost after profile delete: %+v", got)
+	}
+	if got, ok := state.databaseFavoriteByID(local.ID); ok {
+		t.Fatalf("local favorite survived profile delete: %+v", got)
+	}
+	if _, ok := state.databaseFolderByID(localFolder.ID); ok {
+		t.Fatal("local folder survived profile delete")
+	}
+	if got := state.databaseFavoritesFor(other.ID, profile.Kind); len(got) != 1 || got[0].ID != global.ID {
+		t.Fatalf("global favorite not shared after deletion: %+v", got)
+	}
+
+	state.deleteDatabaseFolder(globalFolder.ID)
+	if got, ok := state.databaseFavoriteByID(global.ID); !ok || got.FolderID != "" {
+		t.Fatalf("global favorite folder not detached: %+v", got)
+	}
+}
+
+func TestRestoreDatabaseLibraryKeepsGlobalScopeEntries(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.database.profiles = []databaseProfile{{ID: "database_scope_c", Kind: dbclient.Redis, Name: "Scope C", Address: "127.0.0.1:6379"}}
+	folder, ok := state.saveDatabaseFolderScoped("", dbclient.Redis, databaseLibraryScopeGlobal, "Shared folder")
+	if !ok {
+		t.Fatal("global folder save failed")
+	}
+	entry, ok := state.saveDatabaseFavoriteInFolderScoped("", dbclient.Redis, databaseLibraryScopeGlobal, "Shared query", "PING", folder.ID)
+	if !ok {
+		t.Fatal("global favorite save failed")
+	}
+
+	restarted := newTestState(t, options)
+	restoredFolder, ok := restarted.databaseFolderByID(folder.ID)
+	if !ok || !databaseFolderGlobal(restoredFolder) || restoredFolder.ProfileID != "" {
+		t.Fatalf("restored global folder = %+v", restoredFolder)
+	}
+	restored, ok := restarted.databaseFavoriteByID(entry.ID)
+	if !ok || !databaseFavoriteGlobal(restored) || restored.ProfileID != "" || restored.FolderID != folder.ID {
+		t.Fatalf("restored global favorite = %+v", restored)
+	}
+	if got := restarted.databaseFavoritesFor("database_scope_c", dbclient.Redis); len(got) != 1 || got[0].ID != entry.ID {
+		t.Fatalf("restored global favorite not shared: %+v", got)
+	}
+
+	legacy, _ := state.saveDatabaseFavoriteInFolder("database_scope_c", dbclient.Redis, "Legacy", "PING", "")
+	if legacy.ID == "" {
+		t.Fatal("legacy favorite save failed")
+	}
+	restarted2 := newTestState(t, options)
+	got, ok := restarted2.databaseFavoriteByID(legacy.ID)
+	if !ok || databaseFavoriteGlobal(got) {
+		t.Fatalf("legacy favorite misclassified: %+v", got)
+	}
+}
