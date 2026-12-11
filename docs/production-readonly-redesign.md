@@ -294,4 +294,8 @@ go test ./internal/workbench ./internal/ai/gate ./internal/ai/mcp ./internal/ai/
 - [x] 输出状态矩阵与界面草图
 - [x] 用户确认范围与方案
 - [x] 确认后分点修改、补测、本地静态验证
-- [ ] CI 打包、下载校验、安装、Xvfb 验收
+- [x] CI 打包、下载校验、安装、Xvfb 验收
+
+CI / 验收记录：run `48781122983`；deb `0.4.73~test.20261211T121845Z.5f67463a08c8`；
+`SHA256SUMS` 与 `dpkg-deb` 检查通过；已安装到 `/usr/bin/motty`。Xvfb 截图与步骤见
+`artifacts/ui/dark/README.md`。
