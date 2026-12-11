@@ -53,19 +53,10 @@ func (w *databaseWindow) declareBrowserWindow(c ui.C) {
 						Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
 						c.After(func() { w.act(hitDatabaseWindowReconnect) })
 					}
-					if w.profile.ReadOnly {
-						if w.declareUnlockButton(c).Clicked() {
-							id := hitDatabaseWindowUnlock
-							if w.readOnlyUnlockRemaining(time.Now()) > 0 {
-								id = hitDatabaseWindowLock
-							}
-							c.After(func() { w.act(id) })
-						}
-					}
 					w.declareSecurityBadges(c)
 				})
-				if w.profile.ProductionProtection {
-					w.declareProductionBanner(c)
+				if w.profile.ReadOnly || w.profile.ProductionProtection {
+					w.declareSecurityBanner(c)
 				}
 				if previous != w.browserTab {
 					previous, current := previous, w.browserTab
@@ -346,15 +337,6 @@ func (w *databaseWindow) declareBrowserConnectionActions(c ui.C) {
 	databaseActionButton(c, m.Edit, lucideIcons[iconPencil], hitDatabaseWindowEditProfile, w.profile.ID == "", func() {
 		w.owner.openDatabaseProfileDialog(w.profile.ID)
 	})
-	if w.profile.ReadOnly {
-		if w.declareUnlockButton(c).Clicked() {
-			id := hitDatabaseWindowUnlock
-			if w.readOnlyUnlockRemaining(time.Now()) > 0 {
-				id = hitDatabaseWindowLock
-			}
-			c.After(func() { w.act(id) })
-		}
-	}
 }
 
 // declareExportMenu turns the export scope and format pickers into one menu,

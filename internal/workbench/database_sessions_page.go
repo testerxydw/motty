@@ -61,16 +61,6 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 				hint = m.SelectSessionHint
 			}
 			ui.Text(c, hint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
-			if w.profile.ReadOnly {
-				button := w.declareUnlockButton(c)
-				if button.Clicked() {
-					id := hitDatabaseWindowUnlock
-					if w.readOnlyUnlockRemaining(time.Now()) > 0 {
-						id = hitDatabaseWindowLock
-					}
-					c.After(func() { w.act(id) })
-				}
-			}
 			if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).
 				Disabled(w.connecting || w.running).Shrink(0).Clicked() {
 				c.After(func() { w.act(hitDatabaseWindowReconnect) })

@@ -288,16 +288,6 @@ func (w *databaseWindow) declareUnlockDialog(c ui.C) {
 	}
 }
 
-func (w *databaseWindow) declareUnlockButton(c ui.C) ui.Box {
-	m := w.owner.messages.Database
-	if remaining := w.readOnlyUnlockRemaining(time.Now()); remaining > 0 {
-		return ui.Button(c, fmt.Sprintf(m.WriteUnlockedFmt, int(remaining/time.Second))).Small().Variant(components.ButtonSecondary).
-			Hit(hitDatabaseWindowLock, m.LockWrites).Disabled(w.running)
-	}
-	return ui.Button(c, m.UnlockWrites).Small().Ghost().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
-		Disabled(w.client == nil || w.connecting || w.running)
-}
-
 // declareSecurityBadges paints the connection-level production and read-only
 // state beside the browser tabs, so it stays visible on every sub-page. Each
 // badge names its state in text and opens the shared security panel.
@@ -318,6 +308,9 @@ func (w *databaseWindow) declareSecurityBadges(c ui.C) {
 		variant := components.ButtonSecondary
 		if !w.profile.ReadOnly {
 			readOnlyLabel, variant = fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOff), components.ButtonGhost
+		} else if remaining := w.readOnlyUnlockRemaining(time.Now()); remaining > 0 {
+			readOnlyLabel = fmt.Sprintf(m.ReadOnlyStateFmt, fmt.Sprintf(m.GrantRemainingFmt, int(remaining/time.Second)))
+			variant = components.ButtonDestructiveOutline
 		}
 		if ui.Button(c, readOnlyLabel).Small().Variant(variant).Hit(hitDatabaseWindowReadOnlyBadge, m.ReadOnlyManageTitle).Clicked() {
 			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
@@ -437,8 +430,8 @@ func (w *databaseWindow) declareSecurityPanel(c ui.C) {
 								ui.Text(c, grantState).FontSize(c.Theme().Metrics.FontSizeS).Color(grantTint)
 							})
 							if readOnlyUnlocked {
-								if ui.Button(c, m.ReadOnlyRestore).Small().Ghost().Hit(hitDatabaseWindowReadOnlyRestore, m.ReadOnlyRestore).Clicked() {
-									c.After(func() { w.act(hitDatabaseWindowReadOnlyRestore) })
+								if ui.Button(c, m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
+									c.After(func() { w.act(hitDatabaseWindowLock) })
 								}
 							} else if ui.Button(c, m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
 								Disabled(w.client == nil || w.running).Clicked() {
@@ -471,25 +464,54 @@ func (w *databaseWindow) declareSecurityPanel(c ui.C) {
 	}
 }
 
-// declareProductionBanner is the persistent warning for production databases.
-// It is intentionally visible even when the tabs are switched.
-func (w *databaseWindow) declareProductionBanner(c ui.C) {
+// declareSecurityBanner is the single persistent write-state strip. It derives
+// every label from securityWriteSummary so badges and the panel stay in sync.
+func (w *databaseWindow) declareSecurityBanner(c ui.C) {
 	m, pal := w.owner.messages.Database, w.owner.pal
-	remaining := w.productionUnlockRemaining(time.Now())
-	message := m.ProductionLockedHint
-	if remaining > 0 {
-		message = fmt.Sprintf(m.ProductionUnlockedFmt, int(remaining/time.Second))
+	now := time.Now()
+	writeLabel, writeReason, writable := w.securityWriteSummary(now)
+	tint := pal.danger
+	icon := "⚠ "
+	if writable {
+		tint, icon = pal.success, "✓ "
+	} else if writeLabel != m.WritesLocked {
+		tint = pal.warning
 	}
 	ui.Row(c).Height(28).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 4, 4, 16).Background(pal.workspace).Children(func() {
-		ui.Text(c, "⚠ "+m.ProductionBadge).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.danger).Shrink(0)
-		ui.Text(c, message).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Grow(1).Ellipsis()
-		if remaining > 0 {
-			if ui.Button(c, m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+		ui.Text(c, icon+m.CurrentWrite).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Shrink(0)
+		ui.Badge(c, writeLabel).Height(18).PadX(6).PadY(0).Items(ui.Center).Radius(4).
+			Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).Shrink(0)
+		ui.Text(c, writeReason).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
+		if w.profile.ReadOnly && w.profile.ProductionProtection {
+			if w.readOnlyUnlockRemaining(now) <= 0 || w.productionUnlockRemaining(now) <= 0 {
+				if ui.Button(c, m.ApplyTemporaryWrite).Small().Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).
+					Disabled(w.client == nil || w.running).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowSecurityApply) })
+				}
+			} else if ui.Button(c, m.LockAllWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockAllWrites).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowLock) })
 			}
-		} else if ui.Button(c, m.ProductionUnlockAction).Small().Variant(components.ButtonDestructiveOutline).
-			Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).Disabled(w.client == nil || w.running).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
+		} else if w.profile.ReadOnly {
+			if w.readOnlyUnlockRemaining(now) > 0 {
+				if ui.Button(c, m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowLock) })
+				}
+			} else if ui.Button(c, m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
+				Disabled(w.client == nil || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowUnlock) })
+			}
+		} else if w.profile.ProductionProtection {
+			if w.productionUnlockRemaining(now) > 0 {
+				if ui.Button(c, m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
+					c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+				}
+			} else if ui.Button(c, m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
+				Disabled(w.client == nil || w.running).Clicked() {
+				c.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
+			}
+		}
+		if ui.Button(c, m.SecurityManage).Small().Ghost().Hit(hitDatabaseWindowSecurityPanel, m.SecurityManage).Clicked() {
+			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 		}
 	})
 }
