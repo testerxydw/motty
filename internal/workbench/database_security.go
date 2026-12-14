@@ -258,16 +258,16 @@ func (w *databaseWindow) readOnlyUnlockRemaining(now time.Time) time.Duration {
 	return remaining.Round(time.Second)
 }
 
-func (w *databaseWindow) declareUnlockDialog(c ui.C) {
+func (w *databaseWindow) declareUnlockDialog() {
 	m := w.owner.messages.Database
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.UnlockWriteTitle, Width: 460, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowUnlockSave,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			ui.Paragraph(c, m.UnlockWriteMessage, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
-			ui.Choice(c, &w.unlockChoice, []string{"1", "5"}, func(value string) string {
+		ui.Column().FillWidth().Gap(12).Children(func() {
+			ui.Paragraph(m.UnlockWriteMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
+			ui.Choice(&w.unlockChoice, []string{"1", "5"}, func(value string) string {
 				if value == "5" {
 					return m.UnlockFiveMinutes
 				}
@@ -276,49 +276,54 @@ func (w *databaseWindow) declareUnlockDialog(c ui.C) {
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Unlock, components.ButtonDefault, false).Hit(hitDatabaseWindowUnlockSave, m.Unlock).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowUnlockSave) })
+		if dialogButton(m.Unlock, components.ButtonDefault, false).Hit(hitDatabaseWindowUnlockSave, m.Unlock).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowUnlockSave) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 
 // declareSecurityBadges paints the connection-level production and read-only
 // state beside the browser tabs, so it stays visible on every sub-page. Each
 // badge names its state in text and opens the shared security panel.
-func (w *databaseWindow) declareSecurityBadges(c ui.C) {
+func (w *databaseWindow) declareSecurityBadges() {
 	m := w.owner.messages.Database
-	ui.Row(c).Height(24).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
+	ui.Row().Height(24).Shrink(0).Gap(6).Items(ui.Center).Children(func() {
 		if w.profile.ProductionProtection {
 			productionLabel := fmt.Sprintf(m.ProductionStateFmt, m.StateOn)
 			if remaining := w.productionUnlockRemaining(time.Now()); remaining > 0 {
 				productionLabel = fmt.Sprintf(m.ProductionUnlockedFmt, int(remaining/time.Second))
 			}
-			if ui.Button(c, productionLabel).Small().Variant(components.ButtonDestructiveOutline).
+			if ui.Button(productionLabel).Small().Variant(components.ButtonDanger).Outline().
 				Hit(hitDatabaseWindowProductionBadge, m.ProductionProtection).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
+				ui.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 			}
 		}
 		readOnlyLabel := fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOn)
 		variant := components.ButtonSecondary
+		outline := false
 		if !w.profile.ReadOnly {
 			readOnlyLabel, variant = fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOff), components.ButtonGhost
 		} else if remaining := w.readOnlyUnlockRemaining(time.Now()); remaining > 0 {
 			readOnlyLabel = fmt.Sprintf(m.ReadOnlyStateFmt, fmt.Sprintf(m.GrantRemainingFmt, int(remaining/time.Second)))
-			variant = components.ButtonDestructiveOutline
+			variant, outline = components.ButtonDanger, true
 		}
-		if ui.Button(c, readOnlyLabel).Small().Variant(variant).Hit(hitDatabaseWindowReadOnlyBadge, m.ReadOnlyManageTitle).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
+		button := ui.Button(readOnlyLabel).Small().Variant(variant)
+		if outline {
+			button = button.Outline()
+		}
+		if button.Hit(hitDatabaseWindowReadOnlyBadge, m.ReadOnlyManageTitle).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 		}
 		// 面板入口用 IconOnly：页签行右侧空间有限，完整文案在安全面板里。
-		if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconShield]).IconOnly().Size(24, 24).
+		if ui.Button("").Small().Ghost().Icon(lucideIcons[iconShield]).IconOnly().Size(24, 24).
 			Hit(hitDatabaseWindowSecurityPanel, m.SecurityManage).Tooltip(m.SecurityManage).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
+			ui.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 		}
 	})
 }
@@ -326,7 +331,7 @@ func (w *databaseWindow) declareSecurityBadges(c ui.C) {
 // declareSecurityPanel puts the resulting write state first, then separates
 // persistent profile switches from temporary per-tab grants. Turning a switch
 // on applies at once; turning it off still opens the existing confirmation.
-func (w *databaseWindow) declareSecurityPanel(c ui.C) {
+func (w *databaseWindow) declareSecurityPanel() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	now := time.Now()
 	productionUnlocked := w.productionUnlockRemaining(now) > 0
@@ -338,104 +343,104 @@ func (w *databaseWindow) declareSecurityPanel(c ui.C) {
 	} else if writeLabel != m.WritesLocked {
 		writeTint = pal.warning
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.SecurityPanelTitle, Width: 520, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowSecurityClose,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, w.profile.Name).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Grow(1).Shrink(1).Ellipsis()
+		ui.Column().FillWidth().Gap(12).Children(func() {
+			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(w.profile.Name).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Grow(1).Shrink(1).Ellipsis()
 				productionPill, productionTint := fmt.Sprintf(m.ProductionStateFmt, m.StateOff), pal.faint
 				if w.profile.ProductionProtection {
 					productionPill, productionTint = fmt.Sprintf(m.ProductionStateFmt, m.StateOn), pal.danger
 				}
-				ui.Badge(c, productionPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
-					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(productionTint).Shrink(0)
+				ui.Badge(productionPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(productionTint).Shrink(0)
 				readOnlyPill, readOnlyTint := fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOff), pal.faint
 				if w.profile.ReadOnly {
 					readOnlyPill, readOnlyTint = fmt.Sprintf(m.ReadOnlyStateFmt, m.StateOn), pal.muted
 				}
-				ui.Badge(c, readOnlyPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
-					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(readOnlyTint).Shrink(0)
+				ui.Badge(readOnlyPill).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+					Background(pal.surfaceSoft).Border(1, pal.line).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(readOnlyTint).Shrink(0)
 			})
-			ui.Column(c).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Pad(12).Children(func() {
-					ui.Text(c, m.CurrentWrite).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
-					ui.Badge(c, writeLabel).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
-						Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(writeTint).Shrink(0)
+			ui.Column().FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+				ui.Row().FillWidth().Gap(8).Items(ui.Center).Pad(12).Children(func() {
+					ui.Text(m.CurrentWrite).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+					ui.Badge(writeLabel).Height(20).PadX(8).PadY(0).Items(ui.Center).Radius(9).
+						Background(pal.surfaceSoft).Border(1, pal.line).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(writeTint).Shrink(0)
 				})
-				ui.Paragraph(c, writeReason, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+				ui.Paragraph(writeReason, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
 				if w.profile.ReadOnly || w.profile.ProductionProtection {
-					ui.Paragraph(c, m.WriteScopeHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+					ui.Paragraph(m.WriteScopeHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
 				}
 			})
-			ui.Text(c, m.SecuritySettingsHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted)
-			ui.Column(c).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-						ui.Text(c, m.ProductionProtection).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
-						ui.Paragraph(c, m.ProductionLockedHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+			ui.Text(m.SecuritySettingsHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted)
+			ui.Column().FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+				ui.Row().FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+					ui.Column().Grow(1).Shrink(1).Gap(2).Children(func() {
+						ui.Text(m.ProductionProtection).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground)
+						ui.Paragraph(m.ProductionLockedHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
 					})
-					if ui.Switch(c, &w.securityProductionSwitch, "").Label(m.ProductionProtection).
+					if ui.Switch(&w.securityProductionSwitch, "").Label(m.ProductionProtection).
 						Hit(hitDatabaseWindowProductionToggle, m.ProductionProtection).Changed() {
-						c.After(func() { w.act(hitDatabaseWindowProductionToggle) })
+						ui.After(func() { w.act(hitDatabaseWindowProductionToggle) })
 					}
 				})
-				ui.Divider(c).Background(pal.line)
-				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-						ui.Text(c, m.ReadOnly).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
-						ui.Paragraph(c, m.ReadOnlyWarning, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
+				ui.Divider().Background(pal.line)
+				ui.Row().FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+					ui.Column().Grow(1).Shrink(1).Gap(2).Children(func() {
+						ui.Text(m.ReadOnly).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground)
+						ui.Paragraph(m.ReadOnlyWarning, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(17)
 					})
-					if ui.Switch(c, &w.securityReadOnlySwitch, "").Label(m.ReadOnly).
+					if ui.Switch(&w.securityReadOnlySwitch, "").Label(m.ReadOnly).
 						Hit(hitDatabaseWindowReadOnlyToggle, m.ReadOnly).Changed() {
-						c.After(func() { w.act(hitDatabaseWindowReadOnlyToggle) })
+						ui.After(func() { w.act(hitDatabaseWindowReadOnlyToggle) })
 					}
 				})
 			})
 			if w.profile.ReadOnly || w.profile.ProductionProtection {
-				ui.Text(c, m.TemporaryGrantHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted)
-				ui.Column(c).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
+				ui.Text(m.TemporaryGrantHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted)
+				ui.Column().FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
 					if w.profile.ProductionProtection {
-						ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+						ui.Row().FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
 							grantState, grantTint := m.GrantNotUnlocked, pal.danger
 							if productionUnlocked {
 								grantState = fmt.Sprintf(m.GrantRemainingFmt, int(w.productionUnlockRemaining(now)/time.Second))
 								grantTint = pal.warning
 							}
-							ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-								ui.Text(c, m.ProductionProtection).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
-								ui.Text(c, grantState).FontSize(c.Theme().Metrics.FontSizeS).Color(grantTint)
+							ui.Column().Grow(1).Shrink(1).Gap(2).Children(func() {
+								ui.Text(m.ProductionProtection).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground)
+								ui.Text(grantState).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(grantTint)
 							})
 							if productionUnlocked {
-								if ui.Button(c, m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
-									c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+								if ui.Button(m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
+									ui.After(func() { w.act(hitDatabaseWindowProductionLock) })
 								}
-							} else if ui.Button(c, m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
+							} else if ui.Button(m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
 								Disabled(w.client == nil || w.running).Clicked() {
-								c.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
+								ui.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
 							}
 						})
 					}
 					if w.profile.ReadOnly {
-						ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
+						ui.Row().FillWidth().Gap(10).Items(ui.Center).Pad(12).Children(func() {
 							grantState, grantTint := m.GrantNotUnlocked, pal.danger
 							if readOnlyUnlocked {
 								grantState = fmt.Sprintf(m.GrantRemainingFmt, int(w.readOnlyUnlockRemaining(now)/time.Second))
 								grantTint = pal.warning
 							}
-							ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-								ui.Text(c, m.ReadOnly).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground)
-								ui.Text(c, grantState).FontSize(c.Theme().Metrics.FontSizeS).Color(grantTint)
+							ui.Column().Grow(1).Shrink(1).Gap(2).Children(func() {
+								ui.Text(m.ReadOnly).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground)
+								ui.Text(grantState).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(grantTint)
 							})
 							if readOnlyUnlocked {
-								if ui.Button(c, m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
-									c.After(func() { w.act(hitDatabaseWindowLock) })
+								if ui.Button(m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
+									ui.After(func() { w.act(hitDatabaseWindowLock) })
 								}
-							} else if ui.Button(c, m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
+							} else if ui.Button(m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
 								Disabled(w.client == nil || w.running).Clicked() {
-								c.After(func() { w.act(hitDatabaseWindowUnlock) })
+								ui.After(func() { w.act(hitDatabaseWindowUnlock) })
 							}
 						})
 					}
@@ -446,27 +451,27 @@ func (w *databaseWindow) declareSecurityPanel(c ui.C) {
 	dialog.Footer(func() {
 		if w.profile.ReadOnly && w.profile.ProductionProtection {
 			if !readOnlyUnlocked || !productionUnlocked {
-				if dialogButton(c, m.ApplyTemporaryWrite, components.ButtonDefault, false).
+				if dialogButton(m.ApplyTemporaryWrite, components.ButtonDefault, false).
 					Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).Disabled(w.client == nil || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowSecurityApply) })
+					ui.After(func() { w.act(hitDatabaseWindowSecurityApply) })
 				}
-			} else if dialogButton(c, m.LockAllWrites, components.ButtonSecondary, false).
+			} else if dialogButton(m.LockAllWrites, components.ButtonSecondary, false).
 				Hit(hitDatabaseWindowLock, m.LockAllWrites).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowLock) })
+				ui.After(func() { w.act(hitDatabaseWindowLock) })
 			}
 		}
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowSecurityClose, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSecurityClose) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowSecurityClose, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowSecurityClose) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowSecurityClose) })
+		ui.After(func() { w.act(hitDatabaseWindowSecurityClose) })
 	}
 }
 
 // declareSecurityBanner is the single persistent write-state strip. It derives
 // every label from securityWriteSummary so badges and the panel stay in sync.
-func (w *databaseWindow) declareSecurityBanner(c ui.C) {
+func (w *databaseWindow) declareSecurityBanner() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	now := time.Now()
 	writeLabel, writeReason, writable := w.securityWriteSummary(now)
@@ -477,91 +482,91 @@ func (w *databaseWindow) declareSecurityBanner(c ui.C) {
 	} else if writeLabel != m.WritesLocked {
 		tint = pal.warning
 	}
-	ui.Row(c).Height(28).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 4, 4, 16).Background(pal.workspace).Children(func() {
-		ui.Text(c, icon+m.CurrentWrite).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Shrink(0)
-		ui.Badge(c, writeLabel).Height(18).PadX(6).PadY(0).Items(ui.Center).Radius(4).
-			Background(pal.surfaceSoft).Border(1, pal.line).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).Shrink(0)
-		ui.Text(c, writeReason).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
+	ui.Row().Height(28).Shrink(0).Gap(8).Items(ui.Center).PadSides(16, 4, 4, 16).Background(pal.workspace).Children(func() {
+		ui.Text(icon + m.CurrentWrite).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Shrink(0)
+		ui.Badge(writeLabel).Height(18).PadX(6).PadY(0).Items(ui.Center).Radius(4).
+			Background(pal.surfaceSoft).Border(1, pal.line).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(tint).Shrink(0)
+		ui.Text(writeReason).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
 		if w.profile.ReadOnly && w.profile.ProductionProtection {
 			if w.readOnlyUnlockRemaining(now) <= 0 || w.productionUnlockRemaining(now) <= 0 {
-				if ui.Button(c, m.ApplyTemporaryWrite).Small().Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).
+				if ui.Button(m.ApplyTemporaryWrite).Small().Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).
 					Disabled(w.client == nil || w.running).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowSecurityApply) })
+					ui.After(func() { w.act(hitDatabaseWindowSecurityApply) })
 				}
-			} else if ui.Button(c, m.LockAllWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockAllWrites).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowLock) })
+			} else if ui.Button(m.LockAllWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockAllWrites).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowLock) })
 			}
 		} else if w.profile.ReadOnly {
 			if w.readOnlyUnlockRemaining(now) > 0 {
-				if ui.Button(c, m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowLock) })
+				if ui.Button(m.LockWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockWrites).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowLock) })
 				}
-			} else if ui.Button(c, m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
+			} else if ui.Button(m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
 				Disabled(w.client == nil || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowUnlock) })
+				ui.After(func() { w.act(hitDatabaseWindowUnlock) })
 			}
 		} else if w.profile.ProductionProtection {
 			if w.productionUnlockRemaining(now) > 0 {
-				if ui.Button(c, m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+				if ui.Button(m.ProductionLockNow).Small().Ghost().Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowProductionLock) })
 				}
-			} else if ui.Button(c, m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
+			} else if ui.Button(m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
 				Disabled(w.client == nil || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
+				ui.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
 			}
 		}
-		if ui.Button(c, m.SecurityManage).Small().Ghost().Hit(hitDatabaseWindowSecurityPanel, m.SecurityManage).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
+		if ui.Button(m.SecurityManage).Small().Ghost().Hit(hitDatabaseWindowSecurityPanel, m.SecurityManage).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowSecurityPanel) })
 		}
 	})
 }
 
-func (w *databaseWindow) declareSecurityDialog(c ui.C) {
+func (w *databaseWindow) declareSecurityDialog() {
 	if w.securityDialog == "panel" {
-		w.declareSecurityPanel(c)
+		w.declareSecurityPanel()
 		return
 	}
 	if w.securityDialog == "production" {
-		w.declareProductionDialog(c)
+		w.declareProductionDialog()
 		return
 	}
 	if w.securityDialog == "apply" {
-		w.declareSecurityApplyDialog(c)
+		w.declareSecurityApplyDialog()
 		return
 	}
-	w.declareReadOnlyDialog(c)
+	w.declareReadOnlyDialog()
 }
 
-func (w *databaseWindow) declareSecurityApplyDialog(c ui.C) {
+func (w *databaseWindow) declareSecurityApplyDialog() {
 	m, pal := w.owner.messages.Database, w.owner.pal
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: fmt.Sprintf(m.ApplyStepTitleFmt, w.securityApplyStep), Width: 480, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowSecurityApplyConfirm,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Column().FillWidth().Gap(10).Children(func() {
 			message, ack := m.ApplyReadOnlyMessage, m.ApplyReadOnlyAck
 			if w.securityApplyStep == 2 {
 				message, ack = m.ApplyProductionMessage, m.ApplyProductionAck
 			}
-			ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
-			ui.Checkbox(c, &w.securityAck, ack)
+			ui.Paragraph(message, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
+			ui.Checkbox(&w.securityAck, ack)
 			if !w.securityAck {
-				ui.Text(c, m.AckRequiredHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning)
+				ui.Text(m.AckRequiredHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.warning)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Unlock, components.ButtonDefault, !w.securityAck).
+		if dialogButton(m.Unlock, components.ButtonDefault, !w.securityAck).
 			Hit(hitDatabaseWindowSecurityApplyConfirm, m.Unlock).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSecurityApplyConfirm) })
+			ui.After(func() { w.act(hitDatabaseWindowSecurityApplyConfirm) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 
@@ -614,84 +619,84 @@ func (w *databaseWindow) toggleSecurityReadOnly() {
 	w.invalidate()
 }
 
-func (w *databaseWindow) declareProductionDialog(c ui.C) {
+func (w *databaseWindow) declareProductionDialog() {
 	m := w.owner.messages.Database
 	unlocked := w.productionUnlockRemaining(time.Now()) > 0
 	title := m.ProductionUnlockTitle
 	if unlocked {
 		title = m.ProductionProtectionTitle
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowProductionConfirm,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Column().FillWidth().Gap(10).Children(func() {
 			if unlocked {
-				ui.Paragraph(c, fmt.Sprintf(m.ProductionUnlockedFmt, int(w.productionUnlockRemaining(time.Now())/time.Second)), 0).
-					FontSize(c.Theme().Metrics.FontSizeM).Color(w.owner.pal.danger).LineHeight(22)
+				ui.Paragraph(fmt.Sprintf(m.ProductionUnlockedFmt, int(w.productionUnlockRemaining(time.Now())/time.Second)), 0).
+					FontSize(ui.PageTheme().Metrics.FontSizeM).Color(w.owner.pal.danger).LineHeight(22)
 			} else {
-				ui.Paragraph(c, m.ProductionUnlockMessage, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
-				ui.Checkbox(c, &w.securityAck, m.ProductionUnlockAck)
+				ui.Paragraph(m.ProductionUnlockMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
+				ui.Checkbox(&w.securityAck, m.ProductionUnlockAck)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		if unlocked {
-			if dialogButton(c, m.ProductionLockNow, components.ButtonSecondary, false).Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowProductionLock) })
+			if dialogButton(m.ProductionLockNow, components.ButtonSecondary, false).Hit(hitDatabaseWindowProductionLock, m.ProductionLockNow).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowProductionLock) })
 			}
 			return
 		}
-		if dialogButton(c, m.ProductionUnlockAction, components.ButtonDestructive, !w.securityAck).
+		if dialogButton(m.ProductionUnlockAction, components.ButtonDanger, !w.securityAck).
 			Hit(hitDatabaseWindowProductionConfirm, m.ProductionUnlockAction).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowProductionConfirm) })
+			ui.After(func() { w.act(hitDatabaseWindowProductionConfirm) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 
-func (w *databaseWindow) declareReadOnlyDialog(c ui.C) {
+func (w *databaseWindow) declareReadOnlyDialog() {
 	m := w.owner.messages.Database
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.ReadOnlyManageTitle, Width: 480, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowReadOnlyConfirm,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Paragraph(c, m.ReadOnlyWarning, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
+		ui.Column().FillWidth().Gap(10).Children(func() {
+			ui.Paragraph(m.ReadOnlyWarning, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
 			if w.profile.ProductionProtection {
-				ui.Paragraph(c, m.ProductionProtectionMessage, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
+				ui.Paragraph(m.ProductionProtectionMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
 			}
 			if w.profile.ReadOnly {
-				ui.Paragraph(c, m.ReadOnlyDisableMessage, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
-				ui.Checkbox(c, &w.securityAck, m.ReadOnlyDisableAck)
+				ui.Paragraph(m.ReadOnlyDisableMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
+				ui.Checkbox(&w.securityAck, m.ReadOnlyDisableAck)
 			} else {
-				ui.Paragraph(c, m.Writable, 0).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(22)
+				ui.Paragraph(m.Writable, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		if w.profile.ReadOnly {
-			if dialogButton(c, m.ReadOnlyDisable, components.ButtonDestructive, !w.securityAck).
+			if dialogButton(m.ReadOnlyDisable, components.ButtonDanger, !w.securityAck).
 				Hit(hitDatabaseWindowReadOnlyConfirm, m.ReadOnlyDisable).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowReadOnlyConfirm) })
+				ui.After(func() { w.act(hitDatabaseWindowReadOnlyConfirm) })
 			}
-		} else if dialogButton(c, m.ReadOnlyRestore, components.ButtonSecondary, false).
+		} else if dialogButton(m.ReadOnlyRestore, components.ButtonSecondary, false).
 			Hit(hitDatabaseWindowReadOnlyRestore, m.ReadOnlyRestore).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowReadOnlyRestore) })
+			ui.After(func() { w.act(hitDatabaseWindowReadOnlyRestore) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 

@@ -109,9 +109,9 @@ func (state *State) databaseSidebarScopeLabel(value string) string {
 
 // declareDatabaseSidebarScope declares the scope switch beside the protocol
 // filter and reports whether the choice changed.
-func (state *State) declareDatabaseSidebarScope(c ui.C) bool {
+func (state *State) declareDatabaseSidebarScope() bool {
 	scope := &state.database.sidebar.scope
-	return ui.Choice(c, scope, []string{hostsPanelScopeAll, hostsPanelScopeHosts, hostsPanelScopeDatabases}, state.databaseSidebarScopeLabel).
+	return ui.Choice(scope, []string{hostsPanelScopeAll, hostsPanelScopeHosts, hostsPanelScopeDatabases}, state.databaseSidebarScopeLabel).
 		Width(112).Shrink(0).Height(28).Changed()
 }
 
@@ -351,45 +351,45 @@ func (state *State) databaseSidebarRowLabel(i int) string {
 // chevron: the group's name and count, the empty hint, or a profile's badge,
 // name and status light. The badge and the light are painted into their slots
 // by the row's drawer.
-func (state *State) declareDatabaseSidebarRow(c ui.C, i int) {
+func (state *State) declareDatabaseSidebarRow(i int) {
 	row, ok := state.databaseSidebarRowAt(i)
-	if c == nil || !ok {
+	if !ok {
 		return
 	}
 	panel, sidebar, pal := &state.hostsPanel, &state.database.sidebar, state.pal
 	if row.profile == databaseSidebarGroupRow {
-		ui.Row(c).Fill().Gap(6).Items(ui.Center).Children(func() {
+		ui.Row().Fill().Gap(6).Items(ui.Center).Children(func() {
 			folder := lucideIcons[iconFolderSolid]
 			if sidebar.expanded {
 				folder = lucideIcons[iconFolderSolidOpen]
 			}
-			ui.Icon(c, folder).Size(16, 16).Shrink(0)
-			ui.Text(c, state.messages.Database.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
-			ui.Text(c, strconv.Itoa(sidebar.count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
+			ui.Icon(folder).Size(16, 16).Shrink(0)
+			ui.Text(state.messages.Database.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
+			ui.Text(strconv.Itoa(sidebar.count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
 		})
 		return
 	}
 	profile, ok := state.databaseSidebarProfile(row.profile)
 	if !ok {
-		ui.Row(c).Fill().Items(ui.Center).Children(func() {
-			ui.Text(c, state.messages.Database.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
+		ui.Row().Fill().Items(ui.Center).Children(func() {
+			ui.Text(state.messages.Database.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
 		})
 		return
 	}
 	d := panel.drawer(state, i)
-	ui.Row(c).Fill().Gap(8).Items(ui.Center).PadSides(0, 0, 0, 4).Draw(d.fn).Children(func() {
-		ui.Slot(c).Size(hostsPanelBadge, hostsPanelBadge).Shrink(0)
-		ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.text).Ellipsis().Shrink(1)
+	ui.Row().Fill().Gap(8).Items(ui.Center).PadSides(0, 0, 0, 4).Draw(d.fn).Children(func() {
+		ui.Slot().Size(hostsPanelBadge, hostsPanelBadge).Shrink(0)
+		ui.Text(profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.text).Ellipsis().Shrink(1)
 		if panel.bounds.Width >= 260 {
 			if profile.ProductionProtection {
-				state.declareDatabaseBadge(c, state.messages.Database.ProductionBadge, pal.warning)
+				state.declareDatabaseBadge(state.messages.Database.ProductionBadge, pal.warning)
 			}
 			if profile.ReadOnly {
-				state.declareDatabaseBadge(c, state.messages.Database.ReadOnly, pal.muted)
+				state.declareDatabaseBadge(state.messages.Database.ReadOnly, pal.muted)
 			}
 		}
-		ui.Spacer(c)
-		ui.Slot(c).Size(hostsPanelLight, hostsPanelLight).Shrink(0)
+		ui.Spacer()
+		ui.Slot().Size(hostsPanelLight, hostsPanelLight).Shrink(0)
 	})
 }
 
@@ -431,8 +431,8 @@ func (state *State) paintDatabaseHostsPanelRow(d *ui.DrawContext, i int) {
 
 // databaseSidebarToggled opens or closes the database group after the paint
 // that declared it.
-func (state *State) databaseSidebarToggled(c ui.C) {
-	c.After(func() {
+func (state *State) databaseSidebarToggled() {
+	ui.After(func() {
 		state.database.sidebar.expanded = !state.database.sidebar.expanded
 		state.hostsPanel.stale = true
 	})
@@ -440,13 +440,13 @@ func (state *State) databaseSidebarToggled(c ui.C) {
 
 // databaseSidebarChosen applies a click on a database row: the group opens or
 // closes, and a profile is remembered without joining the host batch.
-func (state *State) databaseSidebarChosen(c ui.C, i int) {
+func (state *State) databaseSidebarChosen(i int) {
 	row, ok := state.databaseSidebarRowAt(i)
 	if !ok {
 		return
 	}
 	if row.profile == databaseSidebarGroupRow {
-		state.databaseSidebarToggled(c)
+		state.databaseSidebarToggled()
 		return
 	}
 	if profile, ok := state.databaseSidebarProfile(row.profile); ok {
@@ -510,7 +510,7 @@ func (state *State) openDatabaseProfileFromPanel(profile databaseProfile) gfx.Ev
 
 // declareDatabaseSidebarMenu declares the secondary-press menu of a database
 // row; the entries all route through database_tabs.go's exposed functions.
-func (state *State) declareDatabaseSidebarMenu(c ui.C) {
+func (state *State) declareDatabaseSidebarMenu() {
 	menu := &state.database.sidebar.menu
 	if !menu.open {
 		return
@@ -525,7 +525,7 @@ func (state *State) declareDatabaseSidebarMenu(c ui.C) {
 	rows.add(components.ContextMenuItem{ID: hitDatabaseSidebarEdit, Label: m.SidebarEdit, Icon: lucideIcons[iconPencil]})
 	rows.add(components.ContextMenuItem{ID: hitDatabaseSidebarTest, Label: m.SidebarTest, Icon: lucideIcons[iconPlug]})
 	id := menu.id
-	state.declareRowsMenu(c, &menu.open, menu.at, hitDatabaseSidebarDismiss, &rows, func(hit gfx.ID) {
+	state.declareRowsMenu(&menu.open, menu.at, hitDatabaseSidebarDismiss, &rows, func(hit gfx.ID) {
 		state.chooseDatabaseSidebarMenu(id, hit)
 	})
 }

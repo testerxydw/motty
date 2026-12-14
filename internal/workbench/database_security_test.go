@@ -421,6 +421,7 @@ func TestDatabasePermissionErrorsAreDistinctFromReadOnlyRejection(t *testing.T) 
 func TestDatabaseUnlockDialogUsesNativeControlsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		w := &databaseWindow{

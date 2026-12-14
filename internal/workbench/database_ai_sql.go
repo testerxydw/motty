@@ -180,51 +180,51 @@ func databaseAISQLStatement(text string) string {
 	return strings.TrimSpace(trimmed)
 }
 
-func (w *databaseWindow) declareAISQL(c ui.C) {
+func (w *databaseWindow) declareAISQL() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	dialog := &w.aiSQL
-	modal := ui.Dialog(c, ui.DialogSpec{
+	modal := ui.Dialog(ui.DialogSpec{
 		Title: m.AISQLTitle, Width: 640, Height: 420,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowAISQLClose,
 		InitialFocusID: hitDatabaseWindowAISQLPrompt,
 	})
 	modal.Body(func() {
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
-			ui.Paragraph(c, m.AISQLHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
-			ui.Text(c, m.AISQLPrompt).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-			ui.Container(c).FillWidth().Height(96).Shrink(0).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-				ui.TextArea(c, &dialog.promptField, m.AISQLPrompt, "", ui.WithID(hitDatabaseWindowAISQLPrompt)).Fill().FontSize(c.Theme().Metrics.FontSizeM).Disabled(dialog.running)
+		ui.Column().FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
+			ui.Paragraph(m.AISQLHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
+			ui.Text(m.AISQLPrompt).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
+			ui.Container().FillWidth().Height(96).Shrink(0).Background(ui.PageTheme().Background).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+				ui.TextArea(&dialog.promptField, m.AISQLPrompt, "", ui.WithID(hitDatabaseWindowAISQLPrompt)).Fill().FontSize(ui.PageTheme().Metrics.FontSizeM).Disabled(dialog.running)
 			})
 			if dialog.running || dialog.statement != "" {
-				ui.Text(c, m.AISQLPreview).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-				ui.Container(c).FillWidth().Grow(1).Shrink(1).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-					ui.Scroll(c).Fill().Children(func() {
+				ui.Text(m.AISQLPreview).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
+				ui.Container().FillWidth().Grow(1).Shrink(1).Background(ui.PageTheme().Background).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+					ui.Scroll().Fill().Children(func() {
 						text := dialog.statement
 						if text == "" {
 							text = m.AISQLRunning
 						}
-						ui.Paragraph(c, text, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18).Pad(8)
+						ui.Paragraph(text, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18).Pad(8)
 					})
 				})
 			}
 			if dialog.error != "" {
-				w.owner.problemLineC(c, dialog.error)
+				w.owner.problemLineC(dialog.error)
 			}
 		})
 	})
 	modal.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowAISQLClose, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowAISQLClose) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowAISQLClose, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowAISQLClose) })
 		}
 		label := m.AISQLGenerate
 		if dialog.running {
 			label = m.AISQLRunning
 		}
-		if dialogButton(c, label, components.ButtonDefault, dialog.running).Hit(hitDatabaseWindowAISQLGenerate, label).Clicked() {
-			c.After(func() { w.generateAISQL() })
+		if dialogButton(label, components.ButtonDefault, dialog.running).Hit(hitDatabaseWindowAISQLGenerate, label).Clicked() {
+			ui.After(func() { w.generateAISQL() })
 		}
 	})
 	if modal.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowAISQLClose) })
+		ui.After(func() { w.act(hitDatabaseWindowAISQLClose) })
 	}
 }

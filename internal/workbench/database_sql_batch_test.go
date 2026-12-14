@@ -285,6 +285,7 @@ func TestDatabaseSQLBatchNativeLayoutShowsProgressAndPartialFailure(t *testing.T
 			return dbclient.Result{Columns: []string{"value"}, Rows: [][]string{{statement}}}, nil
 		}
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		w := &databaseWindow{owner: state, profile: databaseProfile{ID: "sql-batch-ui", Name: "Local", Kind: dbclient.MySQL}, client: client, ctx: ctx, cancel: cancel, browserTab: databaseBrowserSQL}
 		w.queryField.Bind(&w.query)

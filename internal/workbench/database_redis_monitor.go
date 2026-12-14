@@ -84,66 +84,66 @@ func (w *databaseWindow) redisMonitorState() *databaseRedisMonitor {
 	return w.redisMonitor
 }
 
-func (w *databaseWindow) declareRedisMonitor(c ui.C) {
+func (w *databaseWindow) declareRedisMonitor() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	monitor := w.redisMonitorState()
 	if w.redisMonitorMode == "" {
 		w.redisMonitorMode = "monitor"
 	}
-	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 8, 10, 16).Gap(8).Children(func() {
-		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Choice(c, &w.redisMonitorMode, []string{"monitor", "pubsub"}, func(value string) string {
+	ui.Column().Grow(1).Shrink(1).PadSides(16, 8, 10, 16).Gap(8).Children(func() {
+		ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Choice(&w.redisMonitorMode, []string{"monitor", "pubsub"}, func(value string) string {
 				if value == "pubsub" {
 					return m.RedisMonitorPubSub
 				}
 				return m.Monitor
 			}).Width(160).Disabled(monitor.running)
 			if w.redisMonitorMode == "pubsub" {
-				ui.TextField(c, &w.redisMonitorChannelField, m.RedisMonitorChannel, m.RedisMonitorChannelPlaceholder, ui.WithID(hitDatabaseWindowRedisMonitorChannel)).
+				ui.TextField(&w.redisMonitorChannelField, m.RedisMonitorChannel, m.RedisMonitorChannelPlaceholder, ui.WithID(hitDatabaseWindowRedisMonitorChannel)).
 					Width(200).Height(28).Disabled(monitor.running)
 			}
-			ui.Spacer(c)
+			ui.Spacer()
 			if monitor.running {
 				pauseLabel := m.RedisMonitorPause
 				if monitor.paused {
 					pauseLabel = m.RedisMonitorResume
 				}
-				if ui.Button(c, pauseLabel).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorPause, pauseLabel).Clicked() {
-					c.After(func() { w.toggleRedisMonitorPause() })
+				if ui.Button(pauseLabel).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorPause, pauseLabel).Clicked() {
+					ui.After(func() { w.toggleRedisMonitorPause() })
 				}
-				if ui.Button(c, m.RedisMonitorStop).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowRedisMonitorStop, m.RedisMonitorStop).Clicked() {
-					c.After(func() { w.stopRedisMonitor() })
+				if ui.Button(m.RedisMonitorStop).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowRedisMonitorStop, m.RedisMonitorStop).Clicked() {
+					ui.After(func() { w.stopRedisMonitor() })
 				}
-			} else if ui.Button(c, m.RedisMonitorStart).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMonitorStart, m.RedisMonitorStart).
+			} else if ui.Button(m.RedisMonitorStart).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMonitorStart, m.RedisMonitorStart).
 				Disabled(w.client == nil).Clicked() {
-				c.After(func() { w.startRedisMonitor() })
+				ui.After(func() { w.startRedisMonitor() })
 			}
-			if ui.Button(c, m.RedisMonitorClear).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorClear, m.RedisMonitorClear).Clicked() {
-				c.After(func() { w.clearRedisMonitor() })
+			if ui.Button(m.RedisMonitorClear).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorClear, m.RedisMonitorClear).Clicked() {
+				ui.After(func() { w.clearRedisMonitor() })
 			}
-			if ui.Button(c, m.RedisMonitorCopy).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorCopy, m.RedisMonitorCopy).
+			if ui.Button(m.RedisMonitorCopy).Small().Ghost().Hit(hitDatabaseWindowRedisMonitorCopy, m.RedisMonitorCopy).
 				Disabled(monitor.total() == 0).Clicked() {
-				c.After(func() { w.copyRedisMonitor() })
+				ui.After(func() { w.copyRedisMonitor() })
 			}
 		})
 		switch {
 		case monitor.error != "":
-			w.owner.problemLineC(c, monitor.error)
+			w.owner.problemLineC(monitor.error)
 		case monitor.running && !monitor.paused:
-			ui.Text(c, fmt.Sprintf(m.RedisMonitorLinesFmt, monitor.total())).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(fmt.Sprintf(m.RedisMonitorLinesFmt, monitor.total())).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 		default:
-			ui.Text(c, m.RedisMonitorHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(m.RedisMonitorHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 		}
-		ui.Container(c).Grow(1).Shrink(1).FillWidth().Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-			ui.Scroll(c).Fill().Children(func() {
+		ui.Container().Grow(1).Shrink(1).FillWidth().Background(ui.PageTheme().Background).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+			ui.Scroll().Fill().Children(func() {
 				lines := monitor.tail(databaseRedisMonitorRender)
 				if len(lines) == 0 {
-					ui.Paragraph(c, m.RedisMonitorEmpty, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Pad(10)
+					ui.Paragraph(m.RedisMonitorEmpty, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Pad(10)
 					return
 				}
-				ui.Column(c).FillWidth().Gap(2).Pad(8).Children(func() {
+				ui.Column().FillWidth().Gap(2).Pad(8).Children(func() {
 					for _, line := range lines {
-						ui.Paragraph(c, line, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).LineHeight(16)
+						ui.Paragraph(line, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).LineHeight(16)
 					}
 				})
 			})
@@ -286,7 +286,7 @@ func (w *databaseWindow) copyRedisMonitor() {
 
 // declareRedisConsoleHistory lists the profile's recent Redis commands under
 // the console editor: clicking one refills the editor, Clear forgets them.
-func (w *databaseWindow) declareRedisConsoleHistory(c ui.C) {
+func (w *databaseWindow) declareRedisConsoleHistory() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	entries := w.owner.databaseHistoryFor(w.profile.ID, dbclient.Redis)
 	if len(entries) > 50 {
@@ -296,27 +296,27 @@ func (w *databaseWindow) declareRedisConsoleHistory(c ui.C) {
 	if dbclient.StatementNeedsConfirmation(dbclient.Redis, w.query.String()) {
 		class, tint = m.RedisNeedsConfirm, pal.warning
 	}
-	ui.Row(c).Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, m.RedisConsoleHistory).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
-		ui.Text(c, class).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).Shrink(0)
-		ui.Spacer(c)
-		if ui.Button(c, m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowRedisConsoleClear, m.QueryClear).
+	ui.Row().Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(m.RedisConsoleHistory).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+		ui.Text(class).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(tint).Shrink(0)
+		ui.Spacer()
+		if ui.Button(m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowRedisConsoleClear, m.QueryClear).
 			Disabled(len(entries) == 0 || w.running).Clicked() {
-			c.After(func() { w.clearRedisConsoleHistory() })
+			ui.After(func() { w.clearRedisConsoleHistory() })
 		}
 	})
 	if len(entries) == 0 {
-		ui.Text(c, m.RedisConsoleEmpty).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+		ui.Text(m.RedisConsoleEmpty).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 		return
 	}
-	ui.Container(c).FillWidth().MaxHeight(56).Shrink(0).Children(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Flow(c).Gap(6).LineGap(4).FillWidth().Children(func() {
+	ui.Container().FillWidth().MaxHeight(56).Shrink(0).Children(func() {
+		ui.Scroll().Fill().Children(func() {
+			ui.Flow().Gap(6).LineGap(4).FillWidth().Children(func() {
 				for index, entry := range entries {
 					statement := entry.Statement
-					if ui.Button(c, databaseChoiceSnippet(statement, 24)).Small().Ghost().
+					if ui.Button(databaseChoiceSnippet(statement, 24)).Small().Ghost().
 						Hit(hitDatabaseWindowRedisConsoleHistory.At(index), statement).Clicked() {
-						c.After(func() { w.fillRedisConsole(statement) })
+						ui.After(func() { w.fillRedisConsole(statement) })
 					}
 				}
 			})

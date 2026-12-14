@@ -282,13 +282,13 @@ func (w *databaseWindow) databaseViewErrorMessage(err error) string {
 	}
 }
 
-func (w *databaseWindow) declareBrowserDataPanel(c ui.C) {
+func (w *databaseWindow) declareBrowserDataPanel() {
 	if w.dataPanel == databasePanelNone || w.browseTable == "" {
 		return
 	}
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(1).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Row(c).Height(38).Shrink(0).Gap(8).Items(ui.Center).PadSides(10, 0, 8, 10).Children(func() {
+	ui.Column().Grow(1).Shrink(1).FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+		ui.Row().Height(38).Shrink(0).Gap(8).Items(ui.Center).PadSides(10, 0, 8, 10).Children(func() {
 			title := m.Filter
 			switch w.dataPanel {
 			case databasePanelSorts:
@@ -296,106 +296,106 @@ func (w *databaseWindow) declareBrowserDataPanel(c ui.C) {
 			case databasePanelColumns:
 				title = m.Columns
 			}
-			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1)
-			if ui.Button(c, m.Close).Small().Ghost().Clicked() {
-				c.After(func() { w.setDataPanel(w.dataPanel) })
+			ui.Text(title).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground).Grow(1)
+			if ui.Button(m.Close).Small().Ghost().Clicked() {
+				ui.After(func() { w.setDataPanel(w.dataPanel) })
 			}
 		})
-		ui.Divider(c).Background(pal.line)
-		ui.Scroll(c).Grow(1).Sideways().Scrollbars().Pad(8).Children(func() {
+		ui.Divider().Background(pal.line)
+		ui.Scroll().Grow(1).Sideways().Scrollbars().Pad(8).Children(func() {
 			switch w.dataPanel {
 			case databasePanelConditions:
-				w.declareFilterConditions(c)
+				w.declareFilterConditions()
 			case databasePanelSorts:
-				w.declareSorts(c)
+				w.declareSorts()
 			case databasePanelColumns:
-				w.declareColumnView(c)
+				w.declareColumnView()
 			}
 		})
 	})
 }
 
-func (w *databaseWindow) declareFilterConditions(c ui.C) {
+func (w *databaseWindow) declareFilterConditions() {
 	m := w.owner.messages.Database
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+	ui.Column().FillWidth().Gap(8).Children(func() {
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			mode := w.filterMode
-			ui.Select(c, &mode, []databaseFilterMode{databaseFilterQuick, databaseFilterColumns}, func(value databaseFilterMode) string {
+			ui.Select(&mode, []databaseFilterMode{databaseFilterQuick, databaseFilterColumns}, func(value databaseFilterMode) string {
 				if value == databaseFilterColumns {
 					return m.FilterColumns
 				}
 				return m.FilterQuick
 			}).Width(260).Shrink(0)
 			if mode != w.filterMode {
-				c.After(func() { w.filterMode = mode; w.invalidate() })
+				ui.After(func() { w.filterMode = mode; w.invalidate() })
 			}
-			field := ui.TextField(c, &w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Height(30)
+			field := ui.TextField(&w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Height(30)
 			submitted := field.Submitted()
-			if ui.Button(c, m.Add).Small().Ghost().Disabled(w.running).Clicked() {
-				c.After(func() {
+			if ui.Button(m.Add).Small().Ghost().Disabled(w.running).Clicked() {
+				ui.After(func() {
 					if w.filterMode == databaseFilterQuick {
 						w.filterMode = databaseFilterColumns
 					}
 					w.addBrowserFilterCondition()
 				})
 			}
-			apply := ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked()
+			apply := ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked()
 			if apply || submitted && w.filterMode == databaseFilterQuick {
-				c.After(func() { w.act(hitDatabaseWindowFilterApply) })
+				ui.After(func() { w.act(hitDatabaseWindowFilterApply) })
 			}
-			if ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowFilterReset) })
+			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.running).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowFilterReset) })
 			}
 		})
 		if w.filterError != "" {
-			ui.Text(c, w.filterError).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().DangerForeground)
+			ui.Text(w.filterError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().DangerForeground)
 		}
 		if w.filterMode == databaseFilterColumns {
 			w.syncFilterConditionValues(false)
 			for index := range w.filterConditions {
 				condition := &w.filterConditions[index]
 				conditionIndex := index
-				ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
 					enabled := condition.enabled
-					if ui.Switch(c, &enabled, m.Enabled).Changed() {
-						c.After(func() { w.filterConditions[conditionIndex].enabled = enabled; w.invalidate() })
+					if ui.Switch(&enabled, m.Enabled).Changed() {
+						ui.After(func() { w.filterConditions[conditionIndex].enabled = enabled; w.invalidate() })
 					}
 					column := condition.column
-					ui.Select(c, &column, w.resultColumns, func(value string) string { return value }).Width(150).Shrink(0)
+					ui.Select(&column, w.resultColumns, func(value string) string { return value }).Width(150).Shrink(0)
 					if column != condition.column {
-						c.After(func() { w.filterConditions[conditionIndex].column = column; w.invalidate() })
+						ui.After(func() { w.filterConditions[conditionIndex].column = column; w.invalidate() })
 					}
 					operator := condition.operator
-					ui.Select(c, &operator, databaseFilterOperators, func(value string) string { return value }).Width(150).Shrink(0)
+					ui.Select(&operator, databaseFilterOperators, func(value string) string { return value }).Width(150).Shrink(0)
 					if operator != condition.operator {
-						c.After(func() { w.filterConditions[conditionIndex].operator = operator; w.invalidate() })
+						ui.After(func() { w.filterConditions[conditionIndex].operator = operator; w.invalidate() })
 					}
 					if operator != "IS NULL" && operator != "IS NOT NULL" {
 						w.filterValueFields[index].Bind(&w.filterValues[index])
-						field := ui.TextField(c, &w.filterValueFields[index], m.Value, m.FilterValuePlaceholder, ui.WithID(hitDatabaseWindowConditionValue.At(index))).Grow(1).Height(30)
+						field := ui.TextField(&w.filterValueFields[index], m.Value, m.FilterValuePlaceholder, ui.WithID(hitDatabaseWindowConditionValue.At(index))).Grow(1).Height(30)
 						if w.headerFilterFocus != "" && conditionIndex >= 0 && condition.column == w.headerFilterFocus {
-							c.Canvas().RequestFocus(hitDatabaseWindowConditionValue.At(index))
+							ui.Canvas().RequestFocus(hitDatabaseWindowConditionValue.At(index))
 							w.headerFilterFocus = ""
 						}
 						// 值框内回车等于点应用：草稿值已随 Changed 提交。
 						if field.Submitted() && !w.running {
-							c.After(func() { w.act(hitDatabaseWindowFilterApply) })
+							ui.After(func() { w.act(hitDatabaseWindowFilterApply) })
 						}
 						if field.Changed() {
 							valueIndex := index
-							c.After(func() { w.filterConditions[valueIndex].value = w.filterValues[valueIndex].String() })
+							ui.After(func() { w.filterConditions[valueIndex].value = w.filterValues[valueIndex].String() })
 						}
 					}
 					if index > 0 {
 						joiner := condition.joiner
-						ui.Choice(c, &joiner, []string{"AND", "OR"}, func(value string) string { return value }).Width(90).Shrink(0)
+						ui.Choice(&joiner, []string{"AND", "OR"}, func(value string) string { return value }).Width(90).Shrink(0)
 						if joiner != condition.joiner {
-							c.After(func() { w.filterConditions[conditionIndex].joiner = joiner; w.invalidate() })
+							ui.After(func() { w.filterConditions[conditionIndex].joiner = joiner; w.invalidate() })
 						}
 					}
-					if ui.Button(c, m.Remove).Small().Ghost().Clicked() {
+					if ui.Button(m.Remove).Small().Ghost().Clicked() {
 						conditionIndex := index
-						c.After(func() { w.removeBrowserFilterCondition(conditionIndex) })
+						ui.After(func() { w.removeBrowserFilterCondition(conditionIndex) })
 					}
 				})
 			}
@@ -403,137 +403,137 @@ func (w *databaseWindow) declareFilterConditions(c ui.C) {
 	})
 }
 
-func (w *databaseWindow) declareSorts(c ui.C) {
+func (w *databaseWindow) declareSorts() {
 	m := w.owner.messages.Database
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(c, m.AddSort).Small().Ghost().Icon(lucideIcons[iconPlus]).Disabled(w.running || len(w.sorts) >= databaseMaxSorts).Clicked() {
-				c.After(func() { w.addBrowserSort() })
+	ui.Column().FillWidth().Gap(8).Children(func() {
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			if ui.Button(m.AddSort).Small().Ghost().Icon(lucideIcons[iconPlus]).Disabled(w.running || len(w.sorts) >= databaseMaxSorts).Clicked() {
+				ui.After(func() { w.addBrowserSort() })
 			}
-			if ui.Button(c, m.Reset).Small().Ghost().Disabled(w.running || len(w.sorts) == 0).Clicked() {
-				c.After(func() { w.resetBrowserSorts() })
+			if ui.Button(m.Reset).Small().Ghost().Disabled(w.running || len(w.sorts) == 0).Clicked() {
+				ui.After(func() { w.resetBrowserSorts() })
 			}
-			ui.Spacer(c)
-			if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Disabled(w.running).Clicked() {
-				c.After(func() { w.applyBrowserSorts() })
+			ui.Spacer()
+			if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Disabled(w.running).Clicked() {
+				ui.After(func() { w.applyBrowserSorts() })
 			}
 		})
 		if w.sortError != "" {
-			ui.Text(c, w.sortError).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().DangerForeground)
+			ui.Text(w.sortError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().DangerForeground)
 		}
 		for index := range w.sorts {
 			sort := &w.sorts[index]
 			sortIndex := index
-			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, strconv.Itoa(index+1)).Width(24).Shrink(0)
+			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(strconv.Itoa(index + 1)).Width(24).Shrink(0)
 				column := sort.column
-				ui.Select(c, &column, w.resultColumns, func(value string) string { return value }).Grow(1).Shrink(1)
+				ui.Select(&column, w.resultColumns, func(value string) string { return value }).Grow(1).Shrink(1)
 				if column != sort.column {
-					c.After(func() { w.sorts[sortIndex].column = column; w.invalidate() })
+					ui.After(func() { w.sorts[sortIndex].column = column; w.invalidate() })
 				}
-				ascending := ui.Button(c, m.SortAscending).Small()
+				ascending := ui.Button(m.SortAscending).Small()
 				if sort.descending {
 					ascending = ascending.Ghost()
 				} else {
 					ascending = ascending.Variant(components.ButtonSecondary)
 				}
 				if ascending.Clicked() {
-					c.After(func() { w.sorts[sortIndex].descending = false; w.invalidate() })
+					ui.After(func() { w.sorts[sortIndex].descending = false; w.invalidate() })
 				}
-				descending := ui.Button(c, m.SortDescending).Small()
+				descending := ui.Button(m.SortDescending).Small()
 				if sort.descending {
 					descending = descending.Variant(components.ButtonSecondary)
 				} else {
 					descending = descending.Ghost()
 				}
 				if descending.Clicked() {
-					c.After(func() { w.sorts[sortIndex].descending = true; w.invalidate() })
+					ui.After(func() { w.sorts[sortIndex].descending = true; w.invalidate() })
 				}
-				if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Clicked() {
-					c.After(func() { w.removeBrowserSort(sortIndex) })
+				if ui.Button("").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Clicked() {
+					ui.After(func() { w.removeBrowserSort(sortIndex) })
 				}
 			})
 		}
 	})
 }
 
-func (w *databaseWindow) declareColumnView(c ui.C) {
+func (w *databaseWindow) declareColumnView() {
 	m := w.owner.messages.Database
 	view := databaseCloneColumnView(w.resultView)
 	w.syncColumnWidthSliders(false)
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+	ui.Column().FillWidth().Gap(8).Children(func() {
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			numberFormat := view.numberFormat
-			ui.Select(c, &numberFormat, []string{databaseNumberFormatRaw, databaseNumberFormatGroup}, func(value string) string {
+			ui.Select(&numberFormat, []string{databaseNumberFormatRaw, databaseNumberFormatGroup}, func(value string) string {
 				if value == databaseNumberFormatGroup {
 					return m.NumberGrouped
 				}
 				return m.NumberRaw
 			}).Width(160).Shrink(0)
 			if numberFormat != view.numberFormat {
-				c.After(func() {
+				ui.After(func() {
 					next := databaseCloneColumnView(w.resultView)
 					next.numberFormat = numberFormat
 					w.updateResultView(next)
 				})
 			}
 			dateFormat := view.dateFormat
-			ui.Select(c, &dateFormat, []string{databaseDateFormatRaw, databaseDateFormatISO8601}, func(value string) string {
+			ui.Select(&dateFormat, []string{databaseDateFormatRaw, databaseDateFormatISO8601}, func(value string) string {
 				if value == databaseDateFormatISO8601 {
 					return m.DateISO8601
 				}
 				return m.DateRaw
 			}).Width(160).Shrink(0)
 			if dateFormat != view.dateFormat {
-				c.After(func() {
+				ui.After(func() {
 					next := databaseCloneColumnView(w.resultView)
 					next.dateFormat = dateFormat
 					w.updateResultView(next)
 				})
 			}
-			if ui.Button(c, m.ResetView).Small().Ghost().Clicked() {
-				c.After(func() { w.resetResultColumnView() })
+			if ui.Button(m.ResetView).Small().Ghost().Clicked() {
+				ui.After(func() { w.resetResultColumnView() })
 			}
 		})
 		if w.columnError != "" {
-			ui.Text(c, w.columnError).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().DangerForeground)
+			ui.Text(w.columnError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().DangerForeground)
 		}
 		for index := range view.columns {
 			column := &view.columns[index]
-			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-				ui.Text(c, column.name).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Width(140).Ellipsis()
+			ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				ui.Text(column.name).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Width(140).Ellipsis()
 				visible := !column.hidden
-				if ui.Switch(c, &visible, m.Visible).Changed() {
+				if ui.Switch(&visible, m.Visible).Changed() {
 					columnIndex := index
-					c.After(func() { w.toggleResultColumnHidden(columnIndex) })
+					ui.After(func() { w.toggleResultColumnHidden(columnIndex) })
 				}
 				frozen := column.frozen
-				if ui.Switch(c, &frozen, m.Frozen).Disabled(column.hidden).Changed() {
+				if ui.Switch(&frozen, m.Frozen).Disabled(column.hidden).Changed() {
 					columnIndex := index
-					c.After(func() { w.toggleResultColumnFrozen(columnIndex) })
+					ui.After(func() { w.toggleResultColumnFrozen(columnIndex) })
 				}
-				if ui.Button(c, m.MoveUp).Small().Ghost().Disabled(index == 0).Clicked() {
+				if ui.Button(m.MoveUp).Small().Ghost().Disabled(index == 0).Clicked() {
 					columnIndex := index
-					c.After(func() { w.moveResultColumn(columnIndex, -1) })
+					ui.After(func() { w.moveResultColumn(columnIndex, -1) })
 				}
-				if ui.Button(c, m.MoveDown).Small().Ghost().Disabled(index == len(view.columns)-1).Clicked() {
+				if ui.Button(m.MoveDown).Small().Ghost().Disabled(index == len(view.columns)-1).Clicked() {
 					columnIndex := index
-					c.After(func() { w.moveResultColumn(columnIndex, 1) })
+					ui.After(func() { w.moveResultColumn(columnIndex, 1) })
 				}
-				if ui.Button(c, m.AutoWidth).Small().Ghost().Clicked() {
+				if ui.Button(m.AutoWidth).Small().Ghost().Clicked() {
 					columnIndex := index
-					c.After(func() { w.autoSizeResultColumn(columnIndex) })
+					ui.After(func() { w.autoSizeResultColumn(columnIndex) })
 				}
-				slider := ui.Slider(c, &w.columnWidthSliders[index]).Range(databaseMinColumnWidth, databaseMaxColumnWidth).Step(10).Width(120).Shrink(0).Label(column.name)
+				slider := ui.Slider(&w.columnWidthSliders[index]).Range(databaseMinColumnWidth, databaseMaxColumnWidth).Step(10).Width(120).Shrink(0).Label(column.name)
 				if slider.Changed() {
 					columnIndex, nextWidth := index, int(w.columnWidthSliders[index].Value)
-					c.After(func() {
+					ui.After(func() {
 						next := databaseCloneColumnView(w.resultView)
 						next.columns[columnIndex].width = nextWidth
 						w.updateResultView(next)
 					})
 				}
-				ui.Text(c, strconv.Itoa(int(w.columnWidthSliders[index].Value))).Width(40)
+				ui.Text(strconv.Itoa(int(w.columnWidthSliders[index].Value))).Width(40)
 			})
 		}
 	})

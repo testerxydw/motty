@@ -15,7 +15,7 @@ func (w *databaseWindow) bindSessionSources() {
 	w.sessionStatusSource.rows = &w.sessionStatusRows
 }
 
-func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
+func (w *databaseWindow) declareBrowserSessionsPage() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	w.bindSessionSources()
 	transport := m.Direct
@@ -27,60 +27,60 @@ func (w *databaseWindow) declareBrowserSessionsPage(c ui.C) {
 		{m.Username, w.profile.Username}, {m.Transport, transport},
 		{m.TLS, strconvBool(w.profile.TLS)}, {m.ReadOnly, strconvBool(w.profile.ReadOnly)},
 	}
-	ui.Column(c).Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(8).Children(func() {
-		ui.Row(c).Height(32).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			if ui.Switch(c, &w.sessionAutoRefresh, "").Label(m.AutoRefresh).
+	ui.Column().Grow(1).Shrink(1).PadSides(16, 10, 12, 16).Gap(8).Children(func() {
+		ui.Row().Height(32).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			if ui.Switch(&w.sessionAutoRefresh, "").Label(m.AutoRefresh).
 				Hit(hitDatabaseWindowSessionAutoRefresh, m.AutoRefresh).Disabled(w.client == nil).Shrink(0).Changed() {
 				enabled := w.sessionAutoRefresh
-				c.After(func() { w.setSessionAutoRefresh(enabled) })
+				ui.After(func() { w.setSessionAutoRefresh(enabled) })
 			}
-			ui.Text(c, fmt.Sprintf(m.AutoRefreshSecondsFmt, int(databaseSessionRefreshInterval/time.Second))).
-				FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Shrink(0)
-			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf(m.SessionLastOKFmt, w.sessionRefreshStatus())).
-				FontSize(c.Theme().Metrics.FontSizeS).Color(pal.faint).Shrink(1).Ellipsis()
+			ui.Text(fmt.Sprintf(m.AutoRefreshSecondsFmt, int(databaseSessionRefreshInterval/time.Second))).
+				FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Shrink(0)
+			ui.Spacer()
+			ui.Text(fmt.Sprintf(m.SessionLastOKFmt, w.sessionRefreshStatus())).
+				FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.faint).Shrink(1).Ellipsis()
 		})
-		w.declareBrowserActions(c)
-		ui.Row(c).FillWidth().Gap(14).Items(ui.Center).Children(func() {
+		w.declareBrowserActions()
+		ui.Row().FillWidth().Gap(14).Items(ui.Center).Children(func() {
 			for _, row := range summary {
-				ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-					ui.Text(c, row[0]).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
-					ui.Text(c, row[1]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Ellipsis()
+				ui.Column().Grow(1).Shrink(1).Gap(2).Children(func() {
+					ui.Text(row[0]).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+					ui.Text(row[1]).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Ellipsis()
 				})
 			}
 		})
 		if w.sessionRefreshError != "" {
-			ui.Text(c, w.sessionRefreshError).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
+			ui.Text(w.sessionRefreshError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
 		}
 		if w.sessionTruncated() {
-			ui.Text(c, m.Truncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning)
+			ui.Text(m.Truncated).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.warning)
 		}
-		ui.Row(c).Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.Row().Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 			hint := m.SessionReadOnlyHint
 			if w.client != nil && w.sessionProcessTable.Selected() < 0 {
 				hint = m.SelectSessionHint
 			}
-			ui.Text(c, hint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
-			if ui.Button(c, m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).
+			ui.Text(hint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
+			if ui.Button(m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).
 				Disabled(w.connecting || w.running).Shrink(0).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowReconnect) })
+				ui.After(func() { w.act(hitDatabaseWindowReconnect) })
 			}
-			if ui.Button(c, m.Close).Small().Ghost().Hit(hitDatabaseWindowClose, m.Close).Shrink(0).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowClose) })
+			if ui.Button(m.Close).Small().Ghost().Hit(hitDatabaseWindowClose, m.Close).Shrink(0).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowClose) })
 			}
 		})
 		if w.profile.Kind == dbclient.Redis {
-			w.declareSessionTable(c, m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
+			w.declareSessionTable(m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
 				hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar)
 			return
 		}
-		ui.Row(c).Grow(1).Shrink(1).Gap(10).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).Children(func() {
-				w.declareSessionTable(c, m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
+		ui.Row().Grow(1).Shrink(1).Gap(10).Children(func() {
+			ui.Column().Grow(1).Shrink(1).Children(func() {
+				w.declareSessionTable(m.SessionClients, w.sessionProcessResult, &w.sessionProcessSource, &w.sessionProcessTable,
 					hitDatabaseWindowSessionRows, hitDatabaseWindowSessionScrollbar, hitDatabaseWindowSessionHorizontalScrollbar)
 			})
-			ui.Column(c).Grow(1).Shrink(1).Children(func() {
-				w.declareSessionTable(c, m.ServerStatus, w.sessionStatusResult, &w.sessionStatusSource, &w.sessionStatusTable,
+			ui.Column().Grow(1).Shrink(1).Children(func() {
+				w.declareSessionTable(m.ServerStatus, w.sessionStatusResult, &w.sessionStatusSource, &w.sessionStatusTable,
 					hitDatabaseWindowStatusRows, hitDatabaseWindowStatusScrollbar, hitDatabaseWindowStatusHorizontalScrollbar)
 			})
 		})
@@ -91,20 +91,20 @@ func (w *databaseWindow) sessionTruncated() bool {
 	return w.sessionProcessResult.Truncated || w.sessionStatusResult.Truncated
 }
 
-func (w *databaseWindow) declareSessionTable(c ui.C, title string, result dbclient.Result, source *databaseResultSource, state *ui.TableState, rows gfx.Scope, scrollbar, horizontal gfx.ID) {
+func (w *databaseWindow) declareSessionTable(title string, result dbclient.Result, source *databaseResultSource, state *ui.TableState, rows gfx.Scope, scrollbar, horizontal gfx.ID) {
 	m := w.owner.messages.Database
-	ui.Column(c).Grow(1).Shrink(1).Children(func() {
-		ui.Row(c).Height(26).Shrink(0).Items(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-			ui.Text(c, fmt.Sprintf(m.RowsFmt, len(result.Rows))).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted)
+	ui.Column().Grow(1).Shrink(1).Children(func() {
+		ui.Row().Height(26).Shrink(0).Items(ui.Center).Children(func() {
+			ui.Text(title).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
+			ui.Text(fmt.Sprintf(m.RowsFmt, len(result.Rows))).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted)
 		})
 		if len(result.Rows) == 0 {
 			message := m.EmptyResult
 			if w.sessionRefreshRunning {
 				message = m.Running
 			}
-			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, message).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted)
+			ui.Column().Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(message).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted)
 			})
 			return
 		}
@@ -119,7 +119,7 @@ func (w *databaseWindow) declareSessionTable(c ui.C, title string, result dbclie
 			}
 			columns[index] = components.TableColumn{Title: name, Width: width}
 		}
-		ui.Table(c, state, ui.TableSpec{
+		ui.Table(state, ui.TableSpec{
 			Rows: rows, Columns: columns, Source: source, Scrollbar: scrollbar,
 			HorizontalScrollbar: horizontal, HorizontalScrollbarLabel: m.StructureColumns,
 			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, FitHeadings: true, Striped: true,

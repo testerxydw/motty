@@ -300,6 +300,7 @@ func TestDatabaseSessionsCloseClearsSnapshot(t *testing.T) {
 func TestDatabaseSessionsNativeMinimumWindow(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		client := &sessionDatabaseClient{kind: dbclient.Redis}

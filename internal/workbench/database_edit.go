@@ -1221,10 +1221,10 @@ func (w *databaseWindow) copySelectedResultInsert() {
 
 // declareExportActions is the export group of the action row: one export entry
 // plus the scope/format menu anchor.
-func (w *databaseWindow) declareExportActions(c ui.C) {
+func (w *databaseWindow) declareExportActions() {
 	m := w.owner.messages.Database
-	databaseActionButton(c, m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
-	exportMenu := ui.Button(c, m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
+	databaseActionButton(m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
+	exportMenu := ui.Button(m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
 		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
 	if exportMenu.Clicked() {
 		w.exportMenu = !w.exportMenu
@@ -1232,20 +1232,20 @@ func (w *databaseWindow) declareExportActions(c ui.C) {
 	w.exportAnchor = exportMenu
 }
 
-func (w *databaseWindow) declareResultActions(c ui.C) {
+func (w *databaseWindow) declareResultActions() {
 	m := w.owner.messages.Database
 	// 顺序对齐 electerm：新增数据 → 复制 → 编辑 → 删除 → 导入 → 批量。
 	if w.profile.Kind == dbclient.MySQL {
-		databaseActionButton(c, m.AddRow, lucideIcons[iconPlus], hitDatabaseWindowAddRow, !w.canAddResult(), func() { w.act(hitDatabaseWindowAddRow) })
+		databaseActionButton(m.AddRow, lucideIcons[iconPlus], hitDatabaseWindowAddRow, !w.canAddResult(), func() { w.act(hitDatabaseWindowAddRow) })
 	}
 	// 三种复制合并成一个菜单，动作条只留一个入口。
-	copyButton := ui.Button(c, m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
+	copyButton := ui.Button(m.Copy).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowCopyMenu, m.Copy).
 		Disabled(!w.canCopyResultRow() && !w.canCopyResults() && !w.canCopyInsertResult())
 	if copyButton.Clicked() {
 		w.copyMenu = !w.copyMenu
 	}
 	w.copyAnchor = copyButton
-	databaseActionButton(c, m.Edit, gfx.Icon{}, hitDatabaseWindowEdit, !w.canEditResult(), func() { w.act(hitDatabaseWindowEdit) })
+	databaseActionButton(m.Edit, gfx.Icon{}, hitDatabaseWindowEdit, !w.canEditResult(), func() { w.act(hitDatabaseWindowEdit) })
 	deleteLabel := m.DeleteRow
 	if w.canBatchResult() {
 		deleteLabel = fmt.Sprintf("%s (%d)", m.DeleteRow, w.resultSelection.Len())
@@ -1253,63 +1253,63 @@ func (w *databaseWindow) declareResultActions(c ui.C) {
 	if w.profile.Kind == dbclient.Redis {
 		deleteLabel = m.DeleteKey
 	}
-	databaseActionButton(c, deleteLabel, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.act(hitDatabaseWindowDelete) })
+	databaseActionButton(deleteLabel, lucideIcons[iconTrash], hitDatabaseWindowDelete, !w.canDeleteResult(), func() { w.act(hitDatabaseWindowDelete) })
 	if w.profile.Kind == dbclient.MySQL {
-		databaseActionButton(c, m.ImportTitle, gfx.Icon{}, hitDatabaseWindowImport, !w.canImportResult(), func() { w.act(hitDatabaseWindowImport) })
+		databaseActionButton(m.ImportTitle, gfx.Icon{}, hitDatabaseWindowImport, !w.canImportResult(), func() { w.act(hitDatabaseWindowImport) })
 	}
 	if w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.resultSelection.Len() > 0 {
-		ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
-		databaseActionButton(c, m.BatchSet, gfx.Icon{}, hitDatabaseWindowBatchSet, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchSet) })
-		databaseActionButton(c, m.BatchFindReplace, gfx.Icon{}, hitDatabaseWindowBatchFindReplace, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchFindReplace) })
+		ui.Text(fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Ellipsis()
+		databaseActionButton(m.BatchSet, gfx.Icon{}, hitDatabaseWindowBatchSet, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchSet) })
+		databaseActionButton(m.BatchFindReplace, gfx.Icon{}, hitDatabaseWindowBatchFindReplace, !w.canBatchResult(), func() { w.act(hitDatabaseWindowBatchFindReplace) })
 	}
 }
 
 // declareCopyMenu is the copy entry of the result row: the row, every shown
 // result or an INSERT statement, chosen from one place.
-func (w *databaseWindow) declareCopyMenu(c ui.C) {
+func (w *databaseWindow) declareCopyMenu() {
 	m := w.owner.messages.Database
 	if !w.copyAnchor.Valid() {
 		w.copyMenu = false
 		return
 	}
-	ui.PopupLayer(c, popupLayer)
-	ui.Menu(c, w.copyAnchor, &w.copyMenu, func(menu *ui.MenuItems) {
+	ui.PopupLayer(popupLayer)
+	ui.Menu(w.copyAnchor, &w.copyMenu, func(menu *ui.MenuItems) {
 		menu.WidthRange(168, 168)
 		if menu.Item(m.CopyRow).Disabled(!w.canCopyResultRow()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCopyRow) })
+			ui.After(func() { w.act(hitDatabaseWindowCopyRow) })
 		}
 		if menu.Item(m.CopyResults).Disabled(!w.canCopyResults()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCopyResults) })
+			ui.After(func() { w.act(hitDatabaseWindowCopyResults) })
 		}
 		if w.profile.Kind == dbclient.MySQL {
 			if menu.Item(m.CopyInsert).Disabled(!w.canCopyInsertResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowCopyInsert) })
+				ui.After(func() { w.act(hitDatabaseWindowCopyInsert) })
 			}
 		}
 	})
 }
 
-func (w *databaseWindow) declareRowEditor(c ui.C) {
+func (w *databaseWindow) declareRowEditor() {
 	m := w.owner.messages.Database
 	title, hint, save := m.EditTitle, m.EditHint, m.Save
 	if w.inserting {
 		title, hint, save = m.AddRowTitle, m.AddRowHint, m.AddRow
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: title, Width: 620, BodyHeight: 380, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowEditFields.At(0),
 	})
 	dialog.Body(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Paragraph(c, hint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(19)
+		ui.Scroll().Fill().Children(func() {
+			ui.Column().FillWidth().Gap(8).Children(func() {
+				ui.Paragraph(hint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(19)
 				for index := range w.editFields {
 					field := &w.editFields[index]
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
-						ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-							ui.Text(c, field.column).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Grow(1).Ellipsis()
+					ui.Column().FillWidth().Gap(4).Children(func() {
+						ui.Row().FillWidth().Items(ui.Center).Children(func() {
+							ui.Text(field.column).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground).Grow(1).Ellipsis()
 							if w.inserting {
-								ui.Choice(c, &field.mode, []string{"default", "value", "null"}, func(value string) string {
+								ui.Choice(&field.mode, []string{"default", "value", "null"}, func(value string) string {
 									switch value {
 									case "value":
 										return m.ValueOption
@@ -1319,29 +1319,29 @@ func (w *databaseWindow) declareRowEditor(c ui.C) {
 										return m.DefaultOption
 									}
 								}).Width(150).Shrink(0)
-							} else if w.profile.Kind == dbclient.MySQL && ui.Switch(c, &field.null, "").Label(m.NullValue).Changed() {
+							} else if w.profile.Kind == dbclient.MySQL && ui.Switch(&field.null, "").Label(m.NullValue).Changed() {
 								field.field.Disabled = field.null
 							}
 						})
 						field.field.Disabled = field.null || w.inserting && field.mode != "value"
-						ui.TextArea(c, &field.field, field.column, m.NullValue, ui.WithID(hitDatabaseWindowEditFields.At(index))).Height(52).FillWidth().Shrink(0)
+						ui.TextArea(&field.field, field.column, m.NullValue, ui.WithID(hitDatabaseWindowEditFields.At(index))).Height(52).FillWidth().Shrink(0)
 					})
 				}
 				if w.editError != "" {
-					w.owner.problemLineC(c, w.editError)
+					w.owner.problemLineC(w.editError)
 				}
 			})
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, save, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, save).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowEditSave) })
+		if dialogButton(save, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, save).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowEditSave) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }

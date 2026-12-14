@@ -90,41 +90,41 @@ func (w *databaseWindow) submitSessionKill() {
 	w.invalidate()
 }
 
-func (w *databaseWindow) declareSessionKill(c ui.C) {
+func (w *databaseWindow) declareSessionKill() {
 	m := w.owner.messages.Database
 	kill := w.sessionKill
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: kill.title, Width: 480,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowSessionKillCancel,
 		InitialFocusID: hitDatabaseWindowSessionKillCancel,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Paragraph(c, kill.message, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
+		ui.Column().FillWidth().Gap(10).Children(func() {
+			ui.Paragraph(kill.message, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(18)
 			for _, row := range [][2]string{
 				{m.SessionId, kill.id}, {m.Username, kill.user}, {m.Address, kill.host},
 				{m.Database, kill.database}, {m.SessionCommand, kill.command},
 			} {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, row[0]).Width(90).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground)
-					ui.Text(c, row[1]).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
+				ui.Row().FillWidth().Gap(8).Children(func() {
+					ui.Text(row[0]).Width(90).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground)
+					ui.Text(row[1]).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Grow(1).Shrink(1).Ellipsis()
 				})
 			}
 			if kill.error != "" {
-				w.owner.problemLineC(c, kill.error)
+				w.owner.problemLineC(kill.error)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowSessionKillCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSessionKillCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowSessionKillCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowSessionKillCancel) })
 		}
-		if dialogButton(c, m.KillSession, components.ButtonDestructive, false).Hit(hitDatabaseWindowSessionKillConfirm, m.KillSession).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowSessionKillConfirm) })
+		if dialogButton(m.KillSession, components.ButtonDanger, false).Hit(hitDatabaseWindowSessionKillConfirm, m.KillSession).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowSessionKillConfirm) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowSessionKillCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowSessionKillCancel) })
 	}
 }
 

@@ -72,6 +72,7 @@ func TestDatabaseBrowserSchemaTreeExpandsAndFilters(t *testing.T) {
 func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL}
 		client.onQuery = func(statement string) dbclient.Result {
@@ -119,6 +120,7 @@ func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 func TestDatabaseBrowserStructureKeepsDataAndReportsOwnErrors(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		client := &scriptedDatabaseClient{kind: dbclient.MySQL}
@@ -222,6 +224,7 @@ func TestDatabaseStructureRowsPreserveNullsAndIndexColumnOrder(t *testing.T) {
 func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		started, finished := make(chan struct{}), make(chan struct{})
@@ -279,6 +282,7 @@ func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
 func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -383,6 +387,7 @@ func TestDatabaseBrowserStructurePaintsViewsAtMinimumSize(t *testing.T) {
 func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{Kind: dbclient.MySQL, Name: "Local", Address: "127.0.0.1:3306"}, ctx: ctx, cancel: cancel,
@@ -447,6 +452,7 @@ func TestDatabaseBrowserNativeWindowPaintsNavigationAndRoutesInputs(t *testing.T
 func TestDatabaseBrowserPageSizeChoiceReloadsTheTable(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -500,6 +506,7 @@ func TestDatabaseBrowserPageSizeChoiceReloadsTheTable(t *testing.T) {
 func TestDatabaseBrowserNativeDataPanelsHandleInputsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -1551,6 +1558,7 @@ func Example_databaseBrowserFilterWhere() {
 func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL}
@@ -1627,6 +1635,7 @@ func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 func TestDatabaseBrowserDataTableHorizontalScrollbarDrags(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL}
@@ -1737,6 +1746,7 @@ func TestDatabaseBrowserDataTableHorizontalScrollbarDrags(t *testing.T) {
 func TestDatabaseBrowserDataTableHorizontalScrollbarDragsWithInspector(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL}
@@ -1947,6 +1957,7 @@ func TestDatabaseBrowserDataTableHorizontalScrollbarDragsWithInspector(t *testin
 func TestDatabaseWindowResultTableHorizontalScrollbarDrags(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		m := state.messages.Database
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

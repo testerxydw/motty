@@ -77,34 +77,34 @@ func (w *databaseWindow) generateDuplicateSQL() {
 	w.closeDuplicateTable()
 }
 
-func (w *databaseWindow) declareDuplicateTable(c ui.C) {
+func (w *databaseWindow) declareDuplicateTable() {
 	m := w.owner.messages.Database
 	w.duplicate.nameField.Bind(&w.duplicate.nameText)
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.DuplicateTable + " · " + w.duplicate.table, Width: 480,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowDuplicateClose,
 		InitialFocusID: hitDatabaseWindowDuplicateName,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Paragraph(c, m.DuplicateTableHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
-			ui.Text(c, m.DuplicateTableName).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightRegular).Color(c.Theme().Foreground)
-			ui.TextField(c, &w.duplicate.nameField, m.DuplicateTableName, m.DuplicateTableName, ui.WithID(hitDatabaseWindowDuplicateName)).FillWidth()
-			ui.Switch(c, &w.duplicate.withData, "").Label(m.DuplicateTableWithData).Hit(hitDatabaseWindowDuplicateData, m.DuplicateTableWithData)
+		ui.Column().FillWidth().Gap(10).Children(func() {
+			ui.Paragraph(m.DuplicateTableHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(18)
+			ui.Text(m.DuplicateTableName).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightRegular).Color(ui.PageTheme().Foreground)
+			ui.TextField(&w.duplicate.nameField, m.DuplicateTableName, m.DuplicateTableName, ui.WithID(hitDatabaseWindowDuplicateName)).FillWidth()
+			ui.Switch(&w.duplicate.withData, "").Label(m.DuplicateTableWithData).Hit(hitDatabaseWindowDuplicateData, m.DuplicateTableWithData)
 			if w.duplicate.error != "" {
-				w.owner.problemLineC(c, w.duplicate.error)
+				w.owner.problemLineC(w.duplicate.error)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.DesignerDiscard, components.ButtonSecondary, false).Hit(hitDatabaseWindowDuplicateClose, m.DesignerDiscard).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowDuplicateClose) })
+		if dialogButton(m.DesignerDiscard, components.ButtonSecondary, false).Hit(hitDatabaseWindowDuplicateClose, m.DesignerDiscard).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowDuplicateClose) })
 		}
-		if dialogButton(c, m.DesignerGenerateSQL, components.ButtonDefault, false).Hit(hitDatabaseWindowDuplicateGenerate, m.DesignerGenerateSQL).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowDuplicateGenerate) })
+		if dialogButton(m.DesignerGenerateSQL, components.ButtonDefault, false).Hit(hitDatabaseWindowDuplicateGenerate, m.DesignerGenerateSQL).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowDuplicateGenerate) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowDuplicateClose) })
+		ui.After(func() { w.act(hitDatabaseWindowDuplicateClose) })
 	}
 }

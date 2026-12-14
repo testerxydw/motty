@@ -304,6 +304,10 @@ type terminal struct {
 	// slice at most: a key is never made to wait for a backlog, whose echo of it
 	// would queue behind the backlog anyway, and a frame takes the rest.
 	takeOutput func()
+	// focusKnown and focusReported track the last xterm focus state reported to
+	// this terminal so CSI I / CSI O are sent only when focus actually changes.
+	focusKnown    bool
+	focusReported bool
 	// completionFeed says whether the recorder must follow typing for command
 	// completion even when the history itself is not wanted: the built-in
 	// catalog is public data and works with learning off.
@@ -1609,6 +1613,7 @@ func (state *State) shellOpened(session *Session, shell Shell, err error) {
 	// integration and no prompt: a session that hands the terminal straight to a
 	// full-screen program is covered too.
 	t.screen.ReclaimApplicationModes()
+	clear(t.acceptedKeys)
 	state.submitSessionLogEvent(session, sessionlog.EventShellOpened, 0)
 	session.logStatus = sessionlog.StatusActive
 	forwardNotes := 0
@@ -2182,6 +2187,52 @@ func (state *State) terminalSideRailSession() (*Session, bool) {
 	return session, true
 }
 
+// syncTerminalFocus reports xterm focus events (DECSET 1004) whenever the
+// visible active terminal changes due to window activation, tab or pane
+// switches, section switches, or application lock transitions.
+func (state *State) syncTerminalFocus() {
+	var focusedID uint32
+	if !state.windowInactive && !state.appAccessBlocked() {
+		if session, ok := state.terminalSideRailSession(); ok {
+			focusedID = session.ID
+		}
+	}
+	for i := range state.sessions {
+		session := &state.sessions[i]
+		t := session.term
+		if t == nil || t.shell == nil || t.ended {
+			continue
+		}
+		want := session.ID == focusedID
+		if !t.focusKnown {
+			t.focusKnown = true
+			t.focusReported = want
+			continue
+		}
+		if t.focusReported == want || t.transferHoldsInput || session.transfer.ownsRead {
+			continue
+		}
+		// A bounded pump can leave part of the mode change in rx or in the shell.
+		backlogged := len(t.rx) >= maxPumpBacklog
+		if t.takeOutput != nil {
+			t.takeOutput()
+		}
+		if t.ended || t.transferHoldsInput || session.transfer.ownsRead || backlogged || len(t.rx) > 0 {
+			continue
+		}
+		if t.screen.Modes().FocusReporting {
+			report := "\x1b[O"
+			if want {
+				report = "\x1b[I"
+			}
+			if !t.sendProtocol([]byte(report)) {
+				continue // Leave the transition pending for the next Wake.
+			}
+		}
+		t.focusReported = want
+	}
+}
+
 // paneIsInactive reports a pane that shares its workspace without being the
 // active one, which keeps only a compact identity in its bar.
 func (state *State) paneIsInactive(sessionID uint32) bool {
@@ -2424,8 +2475,8 @@ func (state *State) terminalTextInputFor(session *Session) *app.TextInput {
 	}
 	geometry := state.layoutForSession(session.ID)
 	cursor := t.screen.Cursor()
-	if _, cells, ok := t.prediction.overlay(state.now()); ok {
-		cursor.X += cells
+	if caretX, ok := t.prediction.caretX(state.now()); ok {
+		cursor.X = caretX
 	}
 	cells := 1
 	if t.preedit.Composing {
@@ -2641,13 +2692,15 @@ func (t *terminal) noteAcceptedKey(event gfx.KeyEvent) {
 	}
 }
 
-// holds reports whether event ends the press the terminal consumed, or repeats
-// it: it is that key's release or a repeat, with the same text.
+// consumeAcceptedKey reports whether event repeats or ends a press consumed by
+// the application. A fresh non-repeat press clears any stale entry left when
+// the terminal did not receive key releases, so subsequent repeats reach the shell.
 func (t *terminal) consumeAcceptedKey(event gfx.KeyEvent) bool {
+	key := acceptedKey{key: event.Key, text: event.Text}
 	if !event.Release && !event.Repeat {
+		delete(t.acceptedKeys, key)
 		return false
 	}
-	key := acceptedKey{key: event.Key, text: event.Text}
 	if _, ok := t.acceptedKeys[key]; !ok {
 		return false
 	}
@@ -2813,14 +2866,31 @@ func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventR
 		if win32Key {
 			logical = term.Win32LogicalKey(event)
 		}
-		handled.Repaint = t.prepareTypedKey(logical)
+		scrolled := t.screen.ViewOffset() > 0
+		proof := t.inputLine && !session.isLocal()
+		var accepted bool
 		if win32Key {
-			state.typedWin32Key(session, bytes, logical, true)
+			accepted = state.typedWin32Key(session, bytes, logical, true)
 		} else {
-			state.typed(session, bytes)
+			accepted = state.typed(session, bytes)
+		}
+		if accepted {
+			handled.Repaint = t.applyTypedKeyPrediction(logical, state.now(), proof) || scrolled
+		} else {
+			handled.Repaint = scrolled
 		}
 	}
 	return handled
+}
+
+// applyTypedKeyPrediction updates the prediction overlay after a key was
+// accepted by the shell: editing/cursor keys are predicted locally, Tab/Enter
+// seal an existing guess, and all other keys reset it.
+func (t *terminal) applyTypedKeyPrediction(logical []byte, now time.Duration, proof bool) bool {
+	if handled, redraw := t.prediction.key(t.screen, logical, now, proof, t.lastInputID); handled {
+		return redraw
+	}
+	return t.prepareTypedKey(logical)
 }
 
 // prepareTypedKey reports whether typing will change the view or its prediction.
@@ -2964,8 +3034,10 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	if state.modal == modalPasteReview {
 		return state.scrollPasteReview(event)
 	}
-	if result := state.notesScroll(event); result.Handled {
-		return result
+	if state.activeDocumentTabWindow() == nil {
+		if result := state.notesScroll(event); result.Handled {
+			return result
+		}
 	}
 	if state.modal == modalFileProperties {
 		return gfx.EventResult{Handled: true}
@@ -3106,6 +3178,9 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	if result, handled := state.databaseTabScroll(event); handled {
 		return result
 	}
+	if result, handled := state.documentTabScroll(event); handled {
+		return result
+	}
 	if state.tabOrientation == tabsVertical && pointInRect(event.X, event.Y, state.verticalTabs.bounds) {
 		return gfx.EventResult{Handled: true}
 	}
@@ -3140,6 +3215,13 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil &&
 		state.activeSection == sectionTerminal && pointInRect(event.X, event.Y, state.contextRect) {
 		return state.scrollSFTP(session.files, event)
+	}
+	// The session manager's tree takes its own scrollable wheels through the
+	// page; any wheel left over inside the panel (its header, search/filter
+	// bars, an unfilled list, a list at its end, or a modifier+wheel) stays in
+	// the panel instead of leaking to the desktop or terminal behind/beside it.
+	if state.hostsPanelVisible() && pointInRect(event.X, event.Y, state.hostsPanel.bounds) {
+		return gfx.EventResult{Handled: true}
 	}
 	if _, local, ok := state.decodePaneHit(event.Target); ok {
 		// The wheel scrolls the pane under the pointer and leaves the active

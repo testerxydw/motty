@@ -673,6 +673,7 @@ func TestDatabaseExportRejectsTruncationAndUnavailableSQLBeforePicker(t *testing
 func TestDatabaseNativeWindowExportsSelectedFormatsAtWorkingSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Alice"}}, Nulls: [][]bool{{false, false}},
 		}}
@@ -858,6 +859,7 @@ func TestRedisScanInspectionMarksContinuationAndSkipsCursor(t *testing.T) {
 func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		profile := databaseProfile{ID: "database_layout", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
 		state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT * FROM a_very_long_table_name WHERE status = 'pending' ORDER BY created_at DESC", true, time.Now())
 		state.recordDatabaseHistory(profile.ID, profile.Kind, "SELECT another_very_long_column_name FROM a_very_long_table_name WHERE created_at > '2026-01-01'", true, time.Now().Add(-time.Minute))

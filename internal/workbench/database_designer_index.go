@@ -186,19 +186,19 @@ func (w *databaseWindow) designerIndexClauses(m i18n.DatabaseMessages) ([]string
 	return clauses, nil
 }
 
-func (w *databaseWindow) declareDesignerIndexes(c ui.C) {
+func (w *databaseWindow) declareDesignerIndexes() {
 	m := w.owner.messages.Database
-	ui.Divider(c).Background(c.Theme().Border)
-	ui.Text(c, m.DesignerIndexes).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+	ui.Divider().Background(ui.PageTheme().Border)
+	ui.Text(m.DesignerIndexes).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
 	for position := range w.designer.indexes {
 		index := w.designer.indexes[position]
 		if index.removed {
-			ui.Container(c).FillWidth().Pad(8).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-					ui.Text(c, index.original).FontSize(c.Theme().Metrics.FontSizeM).Color(w.owner.pal.danger).Ellipsis()
-					ui.Text(c, m.DesignerWillRemove).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Grow(1).Ellipsis()
-					if ui.Button(c, m.DesignerRestore).Small().Ghost().Hit(hitDatabaseWindowDesignerIndexRestore.At(position), m.DesignerRestore).Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowDesignerIndexRestore.At(position)) })
+			ui.Container().FillWidth().Pad(8).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+				ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.Text(index.original).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(w.owner.pal.danger).Ellipsis()
+					ui.Text(m.DesignerWillRemove).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted).Grow(1).Ellipsis()
+					if ui.Button(m.DesignerRestore).Small().Ghost().Hit(hitDatabaseWindowDesignerIndexRestore.At(position), m.DesignerRestore).Clicked() {
+						ui.After(func() { w.act(hitDatabaseWindowDesignerIndexRestore.At(position)) })
 					}
 				})
 			})
@@ -208,30 +208,30 @@ func (w *databaseWindow) declareDesignerIndexes(c ui.C) {
 		index.columnsField.Disabled = false
 		index.nameField.Bind(&index.nameText)
 		index.columnsField.Bind(&index.columnsText)
-		ui.Container(c).FillWidth().Pad(8).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-					ui.TextField(c, &index.nameField, m.DesignerIndexName, m.DesignerIndexName, ui.WithID(hitDatabaseWindowDesignerIndexName.At(position))).Grow(1).Shrink(1)
+		ui.Container().FillWidth().Pad(8).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+			ui.Column().FillWidth().Gap(6).Children(func() {
+				ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.TextField(&index.nameField, m.DesignerIndexName, m.DesignerIndexName, ui.WithID(hitDatabaseWindowDesignerIndexName.At(position))).Grow(1).Shrink(1)
 					if index.primary {
-						ui.Text(c, m.DesignerIndexPrimary).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(1).Ellipsis()
+						ui.Text(m.DesignerIndexPrimary).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(1).Ellipsis()
 					} else {
-						ui.Switch(c, &index.unique, "").Label(m.DesignerIndexUnique)
+						ui.Switch(&index.unique, "").Label(m.DesignerIndexUnique)
 					}
-					if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().
+					if ui.Button("").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().
 						Hit(hitDatabaseWindowDesignerIndexRemove.At(position), m.DesignerRemove).Disabled(index.primary).Clicked() {
-						c.After(func() { w.act(hitDatabaseWindowDesignerIndexRemove.At(position)) })
+						ui.After(func() { w.act(hitDatabaseWindowDesignerIndexRemove.At(position)) })
 					}
 				})
-				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-					ui.TextField(c, &index.columnsField, m.DesignerIndexColumns, m.DesignerIndexColumns, ui.WithID(hitDatabaseWindowDesignerIndexColumns.At(position))).Grow(1).Shrink(1)
+				ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					ui.TextField(&index.columnsField, m.DesignerIndexColumns, m.DesignerIndexColumns, ui.WithID(hitDatabaseWindowDesignerIndexColumns.At(position))).Grow(1).Shrink(1)
 					if index.kind != "" {
-						ui.Text(c, index.kind).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(0).Ellipsis()
+						ui.Text(index.kind).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(0).Ellipsis()
 					}
 				})
 			})
 		})
 	}
-	if ui.Button(c, m.DesignerAddIndex).Small().Ghost().Hit(hitDatabaseWindowDesignerIndexAdd, m.DesignerAddIndex).Clicked() {
-		c.After(func() { w.act(hitDatabaseWindowDesignerIndexAdd) })
+	if ui.Button(m.DesignerAddIndex).Small().Ghost().Hit(hitDatabaseWindowDesignerIndexAdd, m.DesignerAddIndex).Clicked() {
+		ui.After(func() { w.act(hitDatabaseWindowDesignerIndexAdd) })
 	}
 }

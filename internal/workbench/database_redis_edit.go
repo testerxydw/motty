@@ -643,26 +643,26 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) b
 	return true
 }
 
-func (w *databaseWindow) declareRedisEditor(c ui.C) {
+func (w *databaseWindow) declareRedisEditor() {
 	editor := w.redisEditor
 	m := w.owner.messages.Database
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.EditTitle, Width: 720, BodyHeight: 520, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowEditFields.At(0),
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Fill().Gap(8).Children(func() {
-			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, editor.kind+" · "+editor.key).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
-				if ui.Button(c, m.RedisPreviousPage).Small().Ghost().Hit(hitDatabaseWindowRedisPrevious, m.RedisPreviousPage).Disabled(editor.loading || w.running || !editor.canPrevious()).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowRedisPrevious) })
+		ui.Column().FillWidth().Fill().Gap(8).Children(func() {
+			ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(editor.kind + " · " + editor.key).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Grow(1).Ellipsis()
+				if ui.Button(m.RedisPreviousPage).Small().Ghost().Hit(hitDatabaseWindowRedisPrevious, m.RedisPreviousPage).Disabled(editor.loading || w.running || !editor.canPrevious()).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowRedisPrevious) })
 				}
-				if ui.Button(c, m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(editor.loading || w.running || !editor.hasMore).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowNextPage) })
+				if ui.Button(m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(editor.loading || w.running || !editor.hasMore).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowNextPage) })
 				}
 			})
 			if editor.loading {
-				ui.Text(c, m.Running).FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().MutedForeground).Pad(12)
+				ui.Text(m.Running).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().MutedForeground).Pad(12)
 			} else if len(editor.columns) > 0 {
 				columns := make([]components.TableColumn, len(editor.columns))
 				for index, title := range editor.columns {
@@ -672,7 +672,7 @@ func (w *databaseWindow) declareRedisEditor(c ui.C) {
 					}
 					columns[index] = components.TableColumn{Title: title, Width: width}
 				}
-				ui.Table(c, &editor.table, ui.TableSpec{
+				ui.Table(&editor.table, ui.TableSpec{
 					Rows: hitDatabaseWindowRedisRows, Columns: columns, Source: &editor.source,
 					Scrollbar: hitDatabaseWindowRedisScrollbar, ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8,
 					HorizontalScrollbar: hitDatabaseWindowRedisHorizontalScrollbar, HorizontalScrollbarLabel: m.StructureColumns,
@@ -682,36 +682,36 @@ func (w *databaseWindow) declareRedisEditor(c ui.C) {
 				}
 			}
 			if editor.error != "" {
-				w.owner.problemLineC(c, editor.error)
+				w.owner.problemLineC(editor.error)
 			}
-			w.declareRedisEditorInputs(c)
+			w.declareRedisEditorInputs()
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		if editor.kind == "list" {
-			if dialogButton(c, m.RedisPushLeft, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushLeft, m.RedisPushLeft).Disabled(w.running || !editor.baselineValid).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisPushLeft) })
+			if dialogButton(m.RedisPushLeft, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushLeft, m.RedisPushLeft).Disabled(w.running || !editor.baselineValid).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowRedisPushLeft) })
 			}
-			if dialogButton(c, m.RedisPushRight, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushRight, m.RedisPushRight).Disabled(w.running || !editor.baselineValid).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisPushRight) })
+			if dialogButton(m.RedisPushRight, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushRight, m.RedisPushRight).Disabled(w.running || !editor.baselineValid).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowRedisPushRight) })
 			}
 		}
 		saveLabel := m.Save
 		if editor.kind == "set" {
 			saveLabel = m.RedisAdd
 		}
-		if dialogButton(c, saveLabel, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, saveLabel).Disabled(w.running || !editor.baselineValid).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowEditSave) })
+		if dialogButton(saveLabel, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, saveLabel).Disabled(w.running || !editor.baselineValid).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowEditSave) })
 		}
-		if editor.kind != "list" && dialogButton(c, m.Delete, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisDelete, m.Delete).Disabled(w.running || !editor.baselineValid || !editor.selectedOK()).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowRedisDelete) })
+		if editor.kind != "list" && dialogButton(m.Delete, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisDelete, m.Delete).Disabled(w.running || !editor.baselineValid || !editor.selectedOK()).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowRedisDelete) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 
@@ -727,27 +727,27 @@ func (editor *databaseRedisEditor) canPrevious() bool {
 	return editor.offset > 0
 }
 
-func (w *databaseWindow) declareRedisEditorInputs(c ui.C) {
+func (w *databaseWindow) declareRedisEditorInputs() {
 	editor := w.redisEditor
 	m := w.owner.messages.Database
 	disabled := w.running || !editor.baselineValid
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+	ui.Column().FillWidth().Gap(6).Children(func() {
 		switch editor.kind {
 		case "hash":
-			redisEditorTextField(c, &editor.primaryField, &editor.primary, m.RedisField, 0, disabled)
-			redisEditorTextField(c, &editor.valueField, &editor.value, "Value", 1, disabled)
+			redisEditorTextField(&editor.primaryField, &editor.primary, m.RedisField, 0, disabled)
+			redisEditorTextField(&editor.valueField, &editor.value, "Value", 1, disabled)
 		case "set":
-			redisEditorTextField(c, &editor.primaryField, &editor.primary, m.RedisMember, 0, disabled)
+			redisEditorTextField(&editor.primaryField, &editor.primary, m.RedisMember, 0, disabled)
 		case "zset":
-			redisEditorTextField(c, &editor.primaryField, &editor.primary, m.RedisMember, 0, disabled)
-			redisEditorTextField(c, &editor.scoreField, &editor.score, m.RedisScore, 1, disabled)
+			redisEditorTextField(&editor.primaryField, &editor.primary, m.RedisMember, 0, disabled)
+			redisEditorTextField(&editor.scoreField, &editor.score, m.RedisScore, 1, disabled)
 		case "list":
-			redisEditorTextField(c, &editor.valueField, &editor.value, "Value", 0, disabled)
+			redisEditorTextField(&editor.valueField, &editor.value, "Value", 0, disabled)
 		}
 	})
 }
 
-func redisEditorTextField(c ui.C, field *ui.Field, editor *text.Editor, label string, index int, disabled bool) {
+func redisEditorTextField(field *ui.Field, editor *text.Editor, label string, index int, disabled bool) {
 	field.Disabled = disabled
-	ui.TextField(c, field, label, label, ui.WithID(hitDatabaseWindowEditFields.At(index))).FillWidth()
+	ui.TextField(field, label, label, ui.WithID(hitDatabaseWindowEditFields.At(index))).FillWidth()
 }

@@ -239,7 +239,7 @@ func databaseImportPreview(dialog *databaseImportDialog, mapped databaseImportDa
 	return rows[0], rows[1:]
 }
 
-func (w *databaseWindow) declareImportDialog(c ui.C) {
+func (w *databaseWindow) declareImportDialog() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	dialog := w.importDialog
 	if dialog.step < 2 {
@@ -247,29 +247,29 @@ func (w *databaseWindow) declareImportDialog(c ui.C) {
 	}
 	mapped, mappingErr := databaseMappedImport(dialog)
 	validation := w.databaseImportMappingError(dialog, mappingErr)
-	modal := ui.Dialog(c, ui.DialogSpec{
+	modal := ui.Dialog(ui.DialogSpec{
 		Title: m.ImportTitle, Width: 720, Height: 520, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowCancel,
 	})
 	modal.Body(func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, fmt.Sprintf(m.ImportFileFmt, dialog.path, len(dialog.source.rows), len(dialog.source.columns))).
-				FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
-			ui.Text(c, fmt.Sprintf(m.ImportStepFmt, dialog.step-1, 2)).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted)
+		ui.Column().FillWidth().Gap(8).Children(func() {
+			ui.Text(fmt.Sprintf(m.ImportFileFmt, dialog.path, len(dialog.source.rows), len(dialog.source.columns))).
+				FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(fmt.Sprintf(m.ImportStepFmt, dialog.step-1, 2)).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted)
 			if dialog.step < 3 {
-				w.declareImportMappingStep(c, dialog, m)
+				w.declareImportMappingStep(dialog, m)
 				return
 			}
-			w.declareImportPreviewStep(c, dialog, mapped, validation, m)
+			w.declareImportPreviewStep(dialog, mapped, validation, m)
 		})
 	})
 	modal.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		if dialog.step >= 3 {
-			if dialogButton(c, m.ImportBack, components.ButtonSecondary, false).Hit(hitDatabaseWindowImportBack, m.ImportBack).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowImportBack) })
+			if dialogButton(m.ImportBack, components.ButtonSecondary, false).Hit(hitDatabaseWindowImportBack, m.ImportBack).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowImportBack) })
 			}
 		}
 		label := m.ImportNext
@@ -278,26 +278,26 @@ func (w *databaseWindow) declareImportDialog(c ui.C) {
 			label = m.ImportExecute
 			disabled = validation != "" || (w.profile.ProductionProtection && !dialog.productionAck)
 		}
-		if dialogButton(c, label, components.ButtonDefault, disabled).Hit(hitDatabaseWindowImportNext, label).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowImportNext) })
+		if dialogButton(label, components.ButtonDefault, disabled).Hit(hitDatabaseWindowImportNext, label).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowImportNext) })
 		}
 	})
 	if modal.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }
 
-func (w *databaseWindow) declareImportMappingStep(c ui.C, dialog *databaseImportDialog, m i18n.DatabaseMessages) {
+func (w *databaseWindow) declareImportMappingStep(dialog *databaseImportDialog, m i18n.DatabaseMessages) {
 	pal := w.owner.pal
 	header, preview := databaseImportPreview(dialog, mustDatabaseMappedImport(dialog), m.NullValue, 5)
-	ui.Paragraph(c, m.ImportMappingHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
-	ui.Scroll(c).FillWidth().Height(200).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+	ui.Paragraph(m.ImportMappingHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
+	ui.Scroll().FillWidth().Height(200).Shrink(0).Children(func() {
+		ui.Column().FillWidth().Gap(6).Children(func() {
 			choices := append([]string{""}, dialog.targetColumns...)
 			for index, source := range dialog.source.columns {
-				ui.Row(c).FillWidth().Height(32).Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, source).Width(180).Shrink(1).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Ellipsis()
-					ui.Select(c, &dialog.mappings[index], choices, func(value string) string {
+				ui.Row().FillWidth().Height(32).Gap(10).Items(ui.Center).Children(func() {
+					ui.Text(source).Width(180).Shrink(1).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Ellipsis()
+					ui.Select(&dialog.mappings[index], choices, func(value string) string {
 						if value == "" {
 							return m.ImportSkip
 						}
@@ -307,19 +307,19 @@ func (w *databaseWindow) declareImportMappingStep(c ui.C, dialog *databaseImport
 			}
 		})
 	})
-	ui.Text(c, m.ImportPreviewTitle).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-	w.declareImportPreviewBox(c, header, preview, "")
+	ui.Text(m.ImportPreviewTitle).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
+	w.declareImportPreviewBox(header, preview, "")
 	if dialog.error != "" {
-		ui.Text(c, dialog.error).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Ellipsis()
+		ui.Text(dialog.error).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).Ellipsis()
 	}
 }
 
-func (w *databaseWindow) declareImportPreviewStep(c ui.C, dialog *databaseImportDialog, mapped databaseImportData, validation string, m i18n.DatabaseMessages) {
+func (w *databaseWindow) declareImportPreviewStep(dialog *databaseImportDialog, mapped databaseImportData, validation string, m i18n.DatabaseMessages) {
 	pal := w.owner.pal
 	header, preview := databaseImportPreview(dialog, mapped, m.NullValue, 20)
-	ui.Text(c, m.ImportPreviewTitle).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
-	w.declareImportPreviewBox(c, header, preview, validation)
-	ui.Text(c, m.ImportPreviewSQL).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+	ui.Text(m.ImportPreviewTitle).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
+	w.declareImportPreviewBox(header, preview, validation)
+	ui.Text(m.ImportPreviewSQL).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
 	statement := ""
 	if validation == "" {
 		context := dialog.context
@@ -328,35 +328,35 @@ func (w *databaseWindow) declareImportPreviewStep(c ui.C, dialog *databaseImport
 			statement, _ = databaseInsertStatement(table, mapped)
 		}
 	}
-	ui.Container(c).FillWidth().Height(72).Shrink(0).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Paragraph(c, databaseChoiceSnippet(statement, 400), 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18).Pad(8)
+	ui.Container().FillWidth().Height(72).Shrink(0).Background(ui.PageTheme().Background).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+		ui.Scroll().Fill().Children(func() {
+			ui.Paragraph(databaseChoiceSnippet(statement, 400), 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18).Pad(8)
 		})
 	})
 	if w.profile.ProductionProtection {
-		ui.Switch(c, &dialog.productionAck, "").Label(m.ImportProductionAck).Hit(hitDatabaseWindowImportAck, m.ImportProductionAck)
+		ui.Switch(&dialog.productionAck, "").Label(m.ImportProductionAck).Hit(hitDatabaseWindowImportAck, m.ImportProductionAck)
 	}
 	if dialog.error != "" || validation != "" {
 		text := dialog.error
 		if text == "" {
 			text = validation
 		}
-		ui.Text(c, text).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).Ellipsis()
+		ui.Text(text).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).Ellipsis()
 	}
 }
 
-func (w *databaseWindow) declareImportPreviewBox(c ui.C, header string, preview []string, validation string) {
+func (w *databaseWindow) declareImportPreviewBox(header string, preview []string, validation string) {
 	pal := w.owner.pal
-	ui.Container(c).FillWidth().Grow(1).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Pad(10).Children(func() {
+	ui.Container().FillWidth().Grow(1).Background(ui.PageTheme().Background).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+		ui.Scroll().Fill().Children(func() {
+			ui.Column().FillWidth().Gap(4).Pad(10).Children(func() {
 				if validation == "" {
-					ui.Paragraph(c, header, 0).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
+					ui.Paragraph(header, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
 					for _, row := range preview {
-						ui.Paragraph(c, row, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
+						ui.Paragraph(row, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(18)
 					}
 				} else {
-					ui.Paragraph(c, validation, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.danger).LineHeight(18)
+					ui.Paragraph(validation, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).LineHeight(18)
 				}
 			})
 		})

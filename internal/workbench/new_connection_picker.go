@@ -41,7 +41,7 @@ func (state *State) newConnectionChoices() []gfx.ID {
 	return append(choices, hitNewConnectionNewProfile)
 }
 
-func (state *State) declareNewConnectionPicker(c ui.C) {
+func (state *State) declareNewConnectionPicker() {
 	if state.modal != modalNewConnection {
 		return
 	}
@@ -53,88 +53,88 @@ func (state *State) declareNewConnectionPicker(c ui.C) {
 	if picker.selected < 0 {
 		picker.selected = 0
 	}
-	ui.PopupLayer(c, dialogLayer)
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	ui.PopupLayer(dialogLayer)
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: state.messages.Database.PickerTitle, Width: 460, Height: 480,
 		Layer: dialogLayer, Scope: dialogScope,
 		DismissID: hitNewConnectionDismiss, CloseID: hitNewConnectionClose,
 		InitialFocusID: hitNewConnectionProtocol.At(0),
 	})
-	dialog.Body(func() { state.declareNewConnectionPickerBody(c) })
+	dialog.Body(func() { state.declareNewConnectionPickerBody() })
 	if dialog.Dismissed() {
 		state.closeModal()
 	}
 }
 
-func (state *State) declareNewConnectionPickerBody(c ui.C) {
+func (state *State) declareNewConnectionPickerBody() {
 	picker := &state.newConnection
 	m, pal := state.messages.Database, state.pal
 	protocolCount := len(hostConnectionChoices)
-	ui.Column(c).Fill().Children(func() {
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, m.PickerHosts).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.faint).MarginSides(10, 6, 0, 0)
-				ui.Grid(c, 118).FillWidth().Gap(6).Children(func() {
+	ui.Column().Fill().Children(func() {
+		ui.Scroll().Grow(1).FillWidth().Children(func() {
+			ui.Column().FillWidth().Gap(6).Children(func() {
+				ui.Text(m.PickerHosts).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.faint).MarginSides(10, 6, 0, 0)
+				ui.Grid(118).FillWidth().Gap(6).Children(func() {
 					for index, kind := range hostConnectionChoices {
-						state.declareNewConnectionProtocol(c, kind, index, picker.selected == index)
+						state.declareNewConnectionProtocol(kind, index, picker.selected == index)
 					}
 				})
-				ui.Text(c, m.PickerDatabases).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.faint).MarginSides(10, 8, 0, 0)
+				ui.Text(m.PickerDatabases).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.faint).MarginSides(10, 8, 0, 0)
 				if len(state.database.profiles) == 0 {
-					ui.Text(c, m.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).MarginSides(10, 0, 0, 0)
+					ui.Text(m.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).MarginSides(10, 0, 0, 0)
 				}
 				for index, profile := range state.database.profiles {
-					state.declareNewConnectionProfile(c, profile, index, picker.selected == protocolCount+index)
+					state.declareNewConnectionProfile(profile, index, picker.selected == protocolCount+index)
 				}
-				state.declareNewConnectionNewProfile(c, picker.selected == protocolCount+len(state.database.profiles))
+				state.declareNewConnectionNewProfile(picker.selected == protocolCount+len(state.database.profiles))
 			})
 		})
 	})
 }
 
 // declareNewConnectionProtocol paints one host protocol as a compact choice.
-func (state *State) declareNewConnectionProtocol(c ui.C, kind hostConnectionType, index int, selected bool) {
+func (state *State) declareNewConnectionProtocol(kind hostConnectionType, index int, selected bool) {
 	label := state.hostConnectionChoiceLabel(kind)
 	id := hitNewConnectionProtocol.At(index)
 	color := state.pal.text
-	row := ui.Row(c).Height(30).PadX(8).Gap(6).Items(ui.Center).Shrink(0)
+	row := ui.Row().Height(30).PadX(8).Gap(6).Items(ui.Center).Shrink(0)
 	if selected {
 		row.Background(state.pal.accent).Radius(radius.item)
 		color = state.pal.onAccent
 	}
 	row.HitWith(id, label, gfx.HitOptions{Role: gfx.RoleButton, SkipTab: true}).Children(func() {
-		ui.Text(c, label).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis()
+		ui.Text(label).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis()
 	})
 }
 
 // declareNewConnectionProfile paints one saved profile: MY/RE glyph, name and
 // the same detail line the database catalog shows.
-func (state *State) declareNewConnectionProfile(c ui.C, profile databaseProfile, index int, selected bool) {
+func (state *State) declareNewConnectionProfile(profile databaseProfile, index int, selected bool) {
 	id := hitNewConnectionProfile.At(index)
 	color, detailColor := state.pal.text, state.pal.muted
-	row := ui.Row(c).Height(32).PadX(10).Gap(8).Items(ui.Center).Shrink(0)
+	row := ui.Row().Height(32).PadX(10).Gap(8).Items(ui.Center).Shrink(0)
 	if selected {
 		row.Background(state.pal.accent).Radius(radius.item)
 		color, detailColor = state.pal.onAccent, state.pal.onAccent
 	}
 	row.HitWith(id, profile.Name, gfx.HitOptions{Role: gfx.RoleButton, SkipTab: true}).Children(func() {
-		ui.Text(c, databaseKindGlyph(profile.Kind)).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(color).Shrink(0)
-		ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis().Shrink(1)
-		ui.Text(c, databaseCatalogDetail(profile)).FontSize(metrics.FontSizeS).Color(detailColor).Ellipsis().Shrink(1)
+		ui.Text(databaseKindGlyph(profile.Kind)).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(color).Shrink(0)
+		ui.Text(profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis().Shrink(1)
+		ui.Text(databaseCatalogDetail(profile)).FontSize(metrics.FontSizeS).Color(detailColor).Ellipsis().Shrink(1)
 	})
 }
 
-func (state *State) declareNewConnectionNewProfile(c ui.C, selected bool) {
+func (state *State) declareNewConnectionNewProfile(selected bool) {
 	m, pal := state.messages.Database, state.pal
 	color := pal.accent
-	row := ui.Row(c).Height(32).PadX(10).Gap(8).Items(ui.Center).Shrink(0)
+	row := ui.Row().Height(32).PadX(10).Gap(8).Items(ui.Center).Shrink(0)
 	if selected {
 		row.Background(pal.accent).Radius(radius.item)
 		color = pal.onAccent
 	}
 	row.HitWith(hitNewConnectionNewProfile, m.PickerNewDatabase, gfx.HitOptions{Role: gfx.RoleButton, SkipTab: true}).Children(func() {
-		ui.Icon(c, lucideIcons[iconPlus]).Size(14, 14).Color(color).Shrink(0)
-		ui.Text(c, m.PickerNewDatabase).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis()
+		ui.Icon(lucideIcons[iconPlus]).Size(14, 14).Color(color).Shrink(0)
+		ui.Text(m.PickerNewDatabase).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(color).Ellipsis()
 	})
 }
 

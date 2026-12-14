@@ -398,37 +398,36 @@ func (state *State) launchKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 
 // declareLaunchDialog declares the link confirmation as a dialog of the
 // workbench page.
-func (state *State) declareLaunchDialog(c ui.C) {
+func (state *State) declareLaunchDialog() {
 	m := state.messages
-	viewport := dialogViewport(c)
+	viewport := dialogViewport()
 	// The warnings take the lines their words wrap to at the body's width,
 	// measured the way they are drawn, so the dialog has no empty band under
 	// them in a language whose sentences are short.
-	probe := dialogContentRect(c.Canvas(), *c.Theme(), viewport, 520, state.launchDescription(), 0)
+	probe := dialogContentRect(ui.Canvas(), *ui.PageTheme(), viewport, 520, state.launchDescription(), 0)
 	width := max(probe.Body.Width, 1)
 	var scratch [3]string
-	lines := len(c.Canvas().WrapLines(scratch[:0], m.Tools.LaunchWarning, metrics.FontSizeS, gfx.WeightRegular, width, 3))
+	lines := len(ui.Canvas().WrapLines(scratch[:0], m.Tools.LaunchWarning, metrics.FontSizeS, gfx.WeightRegular, width, 3))
 	if state.launchTarget.password != "" {
 		// The link carries a password, and that is worth saying.
-		lines += len(c.Canvas().WrapLines(scratch[:0], m.Tools.LaunchPasswordWarning, metrics.FontSizeS, gfx.WeightRegular, width, 3))
+		lines += len(ui.Canvas().WrapLines(scratch[:0], m.Tools.LaunchPasswordWarning, metrics.FontSizeS, gfx.WeightRegular, width, 3))
 	}
-	height := dialogContentHeight(c.Canvas(), *c.Theme(), viewport, 520, state.launchDescription(), float32(lines*18))
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	height := dialogContentHeight(ui.Canvas(), *ui.PageTheme(), viewport, 520, state.launchDescription(), float32(lines*18))
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.Tools.LaunchTitle, Description: state.launchDescription(),
 		Width: 520, Height: height, Layer: dialogLayer,
 		Scope: dialogScope, DismissID: hitLaunchDismiss, CloseID: hitLaunchClose, InitialFocusID: hitLaunchCancel,
 	})
 	dialog.Body(func() {
-		ui.Column(c).Fill().Children(func() {
-			ui.Paragraph(c, m.Tools.LaunchWarning, 3).FontSize(metrics.FontSizeS).Color(state.pal.muted).LineHeight(18)
+		ui.Column().Fill().Children(func() {
+			ui.Paragraph(m.Tools.LaunchWarning, 3).FontSize(metrics.FontSizeS).Color(state.pal.muted).LineHeight(18)
 			if state.launchTarget.password != "" {
-				ui.Paragraph(c, m.Tools.LaunchPasswordWarning, 3).FontSize(metrics.FontSizeS).Color(state.pal.muted).LineHeight(18)
+				ui.Paragraph(m.Tools.LaunchPasswordWarning, 3).FontSize(metrics.FontSizeS).Color(state.pal.muted).LineHeight(18)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		state.dialogActionFooter(c,
-			components.ButtonAction{ID: hitLaunchCancel, Label: m.Cancel, Variant: components.ButtonSecondary},
+		state.dialogActionFooter(components.ButtonAction{ID: hitLaunchCancel, Label: m.Cancel, Variant: components.ButtonSecondary},
 			components.ButtonAction{ID: hitLaunchConnect, Label: m.Tools.LaunchConnect},
 		)
 	})
@@ -522,9 +521,9 @@ func (state *State) paintUpdateRows(page *settingsPage) {
 	if state.update.text != "" {
 		description = state.update.text
 	}
-	actions := []components.ButtonAction{{ID: hitSettingsUpdateCheck, Label: m.GeneralUpdateCheck, Variant: components.ButtonOutline, Disabled: state.update.checking}}
+	actions := []components.ButtonAction{{ID: hitSettingsUpdateCheck, Label: m.GeneralUpdateCheck, Variant: components.ButtonDefault, Disabled: state.update.checking}}
 	if state.update.proxyFailed && !state.update.checking {
-		actions = append(actions, components.ButtonAction{ID: hitSettingsUpdateDirectRetry, Label: m.GeneralUpdateDirectRetry, Variant: components.ButtonOutline})
+		actions = append(actions, components.ButtonAction{ID: hitSettingsUpdateDirectRetry, Label: m.GeneralUpdateDirectRetry, Variant: components.ButtonDefault})
 	}
 	if state.update.available {
 		label := m.GeneralUpdateDownload
@@ -541,7 +540,7 @@ func (state *State) paintUpdateRows(page *settingsPage) {
 func (state *State) paintDiagnosticsSetting(page *settingsPage) {
 	m := state.messages.Tools
 	page.group("", func() {
-		page.actionRow(m.DiagnosticsRow, m.DiagnosticsDescription, false, components.ButtonAction{ID: hitSettingsDiagnostics, Label: m.DiagnosticsExport, Variant: components.ButtonOutline})
+		page.actionRow(m.DiagnosticsRow, m.DiagnosticsDescription, false, components.ButtonAction{ID: hitSettingsDiagnostics, Label: m.DiagnosticsExport, Variant: components.ButtonDefault})
 	})
 }
 

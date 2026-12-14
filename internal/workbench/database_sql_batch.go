@@ -295,26 +295,26 @@ func (w *databaseWindow) sqlBatchStateText(state string, m i18n.DatabaseMessages
 	}
 }
 
-func (w *databaseWindow) declareSQLBatchResults(c ui.C) {
+func (w *databaseWindow) declareSQLBatchResults() {
 	if w.sqlBatch == nil {
 		return
 	}
 	m := w.owner.messages.Database
 	ids, label := w.sqlBatchOptions(m)
-	ui.Row(c).Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(m.SQLBatchProgressFmt, w.sqlBatchProgress(), len(w.sqlBatch.statements))).
-			FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(0)
+	ui.Row().Height(30).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(fmt.Sprintf(m.SQLBatchProgressFmt, w.sqlBatchProgress(), len(w.sqlBatch.statements))).
+			FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted).Shrink(0)
 		if len(ids) <= databaseSQLBatchTabLimit {
 			// Short statements read better as tabs; the hit keeps the historical
 			// selector identity so input routing and tests still find the strip.
-			ui.Row(c).Grow(1).Shrink(1).FillHeight().Hit(hitDatabaseWindowSQLResults, m.Query).Children(func() {
-				if ui.Tabs(c, &w.sqlBatchChoice, ids, label).FillWidth().FillHeight().Changed() {
+			ui.Row().Grow(1).Shrink(1).FillHeight().Hit(hitDatabaseWindowSQLResults, m.Query).Children(func() {
+				if ui.Tabs(&w.sqlBatchChoice, ids, label).FillWidth().FillHeight().Changed() {
 					w.selectSQLBatchResult(w.sqlBatchChoice)
 				}
 			})
 			return
 		}
-		if ui.Select(c, &w.sqlBatchChoice, ids, label, ui.WithID(hitDatabaseWindowSQLResults)).Label(m.Query).Grow(1).Shrink(1).FillHeight().Changed() {
+		if ui.Select(&w.sqlBatchChoice, ids, label, ui.WithID(hitDatabaseWindowSQLResults)).Label(m.Query).Grow(1).Shrink(1).FillHeight().Changed() {
 			w.selectSQLBatchResult(w.sqlBatchChoice)
 		}
 	})

@@ -155,59 +155,59 @@ func (w *databaseWindow) loadCompareTable() {
 	}()
 }
 
-func (w *databaseWindow) declareCompareTable(c ui.C) {
+func (w *databaseWindow) declareCompareTable() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	compare := &w.compare
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.CompareTables + " · " + compare.table, Width: 760, Height: 520,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowCompareClose,
 		InitialFocusID: hitDatabaseWindowCompareClose,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().Height(32).Gap(10).Items(ui.Center).Children(func() {
-				ui.Text(c, m.ComparePickTable).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+		ui.Column().FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
+			ui.Row().FillWidth().Height(32).Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(m.ComparePickTable).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
 				if len(compare.tables) == 0 {
-					ui.Text(c, m.CompareEmpty).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
+					ui.Text(m.CompareEmpty).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Ellipsis()
 					return
 				}
-				if ui.Select(c, &compare.other, compare.tables, func(value string) string { return value },
+				if ui.Select(&compare.other, compare.tables, func(value string) string { return value },
 					ui.WithID(hitDatabaseWindowCompareTable)).Width(240).FillHeight().Changed() {
-					c.After(func() { w.loadCompareTable() })
+					ui.After(func() { w.loadCompareTable() })
 				}
 			})
-			ui.Paragraph(c, m.CompareHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
+			ui.Paragraph(m.CompareHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
 			if compare.loading {
-				ui.Text(c, m.Running).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted)
+				ui.Text(m.Running).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted)
 				return
 			}
 			if compare.error != "" {
-				w.owner.problemLineC(c, compare.error)
+				w.owner.problemLineC(compare.error)
 				return
 			}
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					w.declareCompareSection(c, m.StructureFields, compare.fields, m, pal)
-					w.declareCompareSection(c, m.StructureIndexes, compare.indexes, m, pal)
+			ui.Scroll().Fill().Children(func() {
+				ui.Column().FillWidth().Gap(10).Children(func() {
+					w.declareCompareSection(m.StructureFields, compare.fields, m, pal)
+					w.declareCompareSection(m.StructureIndexes, compare.indexes, m, pal)
 				})
 			})
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Close, components.ButtonSecondary, false).Hit(hitDatabaseWindowCompareClose, m.Close).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCompareClose) })
+		if dialogButton(m.Close, components.ButtonSecondary, false).Hit(hitDatabaseWindowCompareClose, m.Close).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCompareClose) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCompareClose) })
+		ui.After(func() { w.act(hitDatabaseWindowCompareClose) })
 	}
 }
 
-func (w *databaseWindow) declareCompareSection(c ui.C, title string, diffs []databaseCompareDiff, m i18n.DatabaseMessages, pal *palette) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+func (w *databaseWindow) declareCompareSection(title string, diffs []databaseCompareDiff, m i18n.DatabaseMessages, pal *palette) {
+	ui.Column().FillWidth().Gap(4).Children(func() {
+		ui.Text(title).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
 		if len(diffs) == 0 {
-			ui.Text(c, m.CompareEmpty).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(m.CompareEmpty).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 			return
 		}
 		for _, diff := range diffs {
@@ -218,16 +218,16 @@ func (w *databaseWindow) declareCompareSection(c ui.C, title string, diffs []dat
 			case databaseCompareOnlyRight:
 				change, tint = m.CompareOnlyRight, pal.success
 			}
-			ui.Row(c).FillWidth().Height(24).Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, change).Width(84).Shrink(0).FontSize(c.Theme().Metrics.FontSizeS).Color(tint).Ellipsis()
-				ui.Text(c, diff.name).Width(180).Shrink(0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().Foreground).Ellipsis()
+			ui.Row().FillWidth().Height(24).Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(change).Width(84).Shrink(0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(tint).Ellipsis()
+				ui.Text(diff.name).Width(180).Shrink(0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().Foreground).Ellipsis()
 				detail := diff.left
 				if diff.change == databaseCompareChanged {
 					detail = diff.left + "  →  " + diff.right
 				} else if diff.change == databaseCompareOnlyRight {
 					detail = diff.right
 				}
-				ui.Text(c, detail).Grow(1).Shrink(1).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+				ui.Text(detail).Grow(1).Shrink(1).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 			})
 		}
 	})

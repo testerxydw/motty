@@ -267,6 +267,7 @@ func TestDatabaseInsertMapsColumnsAndQuotesIdentifiers(t *testing.T) {
 func TestDatabaseRedisDeleteReportsActualAffectedCount(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.Redis, result: dbclient.Result{
 			Columns: []string{"Key", "Type", "TTL", "Value"}, Rows: [][]string{{"", "string", "-1", "value"}},
 		}}
@@ -321,6 +322,7 @@ func TestDatabaseRedisDeleteReportsActualAffectedCount(t *testing.T) {
 func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, false}},
 		}}
@@ -374,6 +376,7 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, false}},
 		}}
@@ -429,6 +432,7 @@ func TestDatabaseNativeWindowCellClickShowsInspector(t *testing.T) {
 func TestDatabaseNativeWindowImportsSelectedFileAfterConfirmation(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}}, Affected: 1,
 		}}
@@ -586,6 +590,7 @@ func TestDatabaseRedisIntegrationEditsPreserveTTLAndRejectUnsafeWrites(t *testin
 func TestDatabaseNativeWindowEditsRedisStringAndRefreshesInspection(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{
 			kind: dbclient.Redis,
 			result: dbclient.Result{
@@ -660,6 +665,7 @@ func TestDatabaseNativeWindowEditsRedisStringAndRefreshesInspection(t *testing.T
 func TestDatabaseNativeWindowEditsResultThroughRealInputPath(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "old"}}, Nulls: [][]bool{{false, false}}, Affected: 1,
 		}}

@@ -240,6 +240,7 @@ func TestDatabaseConnectResultClaimTransfersOwnership(t *testing.T) {
 func TestDatabaseWindowClosesPendingConnectResultWhenWindowCloses(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, _ *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newCloseCountingDatabaseClient(dbclient.Redis)
 		w := &databaseWindow{owner: state, profile: databaseProfile{Kind: dbclient.Redis}, ctx: ctx, cancel: cancel}
@@ -266,6 +267,7 @@ func TestDatabaseWindowClosesPendingConnectResultWhenWindowCloses(t *testing.T) 
 func TestDatabaseWindowClosesPendingConnectResultWhenCallbacksClose(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newCloseCountingDatabaseClient(dbclient.Redis)
 		w := &databaseWindow{owner: state, profile: databaseProfile{Kind: dbclient.Redis}, ctx: ctx, cancel: cancel}
@@ -291,8 +293,9 @@ func TestDatabaseWindowClosesPendingConnectResultWhenCallbacksClose(t *testing.T
 }
 
 func TestDatabaseWindowRejectedConnectResultClosesClientExactlyOnce(t *testing.T) {
-	withRemoteWindowApplication(t, func(application *app.Application, _ *remoteWindowHost) {
+	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newCloseCountingDatabaseClient(dbclient.Redis)
 		w := &databaseWindow{owner: state, profile: databaseProfile{Kind: dbclient.Redis, Address: "127.0.0.1:6379"}, ctx: ctx, cancel: cancel}
@@ -312,16 +315,9 @@ func TestDatabaseWindowRejectedConnectResultClosesClientExactlyOnce(t *testing.T
 		}
 		defer func() { connectDatabaseClient = originalConnect }()
 
-		filled := false
-		for range 1000 {
-			if !w.window.Post(func() {}) {
-				filled = true
-				break
-			}
-		}
-		if !filled {
-			t.Fatal("window post queue did not reach its limit")
-		}
+		// 新 Viva 的投递不再因窗口队列满而拒收（Delivery 只在应用级背压时拒绝）。
+		// 拒收路径改为直接验证：没有投递通道时结果必须当场丢弃。
+		state.options.Post = nil
 		w.startDatabaseClient(w.generation, nil, ctx)
 		select {
 		case <-started:
@@ -329,11 +325,7 @@ func TestDatabaseWindowRejectedConnectResultClosesClientExactlyOnce(t *testing.T
 			t.Fatal("database Connect did not start")
 		}
 		close(release)
-		select {
-		case <-client.done:
-		case <-time.After(3 * time.Second):
-			t.Fatal("rejected connect result was not closed")
-		}
+		host.until(t, func() bool { return client.closes.Load() == 1 })
 		w.close()
 		if client.closes.Load() != 1 || w.client != nil {
 			t.Fatalf("rejected connect result closes=%d client=%v", client.closes.Load(), w.client)
@@ -344,6 +336,7 @@ func TestDatabaseWindowRejectedConnectResultClosesClientExactlyOnce(t *testing.T
 func TestDatabaseWindowInvalidatedConnectResultClosesClientExactlyOnce(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newCloseCountingDatabaseClient(dbclient.Redis)
 		w := &databaseWindow{owner: state, profile: databaseProfile{Kind: dbclient.Redis, Address: "127.0.0.1:6379"}, ctx: ctx, cancel: cancel}
@@ -390,6 +383,7 @@ func TestDatabaseWindowInvalidatedConnectResultClosesClientExactlyOnce(t *testin
 func TestDatabaseWindowCompletedConnectResultTransfersOwnership(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		client := newCloseCountingDatabaseClient(dbclient.Redis)
 		w := &databaseWindow{owner: state, profile: databaseProfile{Kind: dbclient.Redis, Address: "127.0.0.1:6379"}, ctx: ctx, cancel: cancel}
@@ -442,6 +436,7 @@ func TestDatabaseCommandsUseBoundedReadsAndWrites(t *testing.T) {
 func TestDatabaseNativeWindowPaintsResultsAndConfirmsWrites(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		profile := databaseProfile{ID: "database_test", Name: "Local", Kind: dbclient.MySQL, Address: "127.0.0.1:3306"}
 		ctx, cancel := context.WithCancel(context.Background())
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}}
@@ -653,6 +648,7 @@ func TestDatabaseSSHTunnelDisablesShellAndSystemProbes(t *testing.T) {
 func TestDatabaseSSHDisconnectInvalidatesLateConnect(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		w := &databaseWindow{

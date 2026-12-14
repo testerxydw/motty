@@ -711,29 +711,29 @@ func (w *databaseWindow) redisDeleteActionBatch() bool {
 	return count > 0
 }
 
-func (w *databaseWindow) declareRedisActions(c ui.C) {
+func (w *databaseWindow) declareRedisActions() {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	m := w.owner.messages.Database
 	// 视图组：键空间级入口。
-	databaseActionButton(c, m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.running, func() {
+	databaseActionButton(m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.running, func() {
 		w.loadRedisKeyspace("0", true)
 	})
-	databaseActionButton(c, m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.running, func() {
+	databaseActionButton(m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.running, func() {
 		w.browserTab = databaseBrowserMonitor
 		w.invalidate()
 	})
-	databaseActionGroupSeparator(c)
+	databaseActionGroupSeparator()
 	// 键组：作用在选中键上的入口；复制键名/TTL/重命名 已迁到详情头部，对齐 ARDM。
-	databaseActionButton(c, m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
+	databaseActionButton(m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
 	_, selected := w.selectedObjectName()
-	databaseActionButton(c, m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
+	databaseActionButton(m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
 	// 删除单入口：多选显示批量并走批量路径，否则走单键删除，避免相邻按钮语义分叉。
 	batch := w.redisDeleteActionBatch()
 	deleteDisabled := w.running || (!batch && !w.canDeleteResult())
-	databaseActionButton(c, w.redisDeleteActionLabel(), lucideIcons[iconTrash], hitDatabaseWindowDelete, deleteDisabled, func() {
+	databaseActionButton(w.redisDeleteActionLabel(), lucideIcons[iconTrash], hitDatabaseWindowDelete, deleteDisabled, func() {
 		if w.redisDeleteActionBatch() {
 			w.deleteSelectedRedisKeys()
 			return
@@ -744,17 +744,17 @@ func (w *databaseWindow) declareRedisActions(c ui.C) {
 
 // declareRedisSearchBar is the MATCH row right above the key grid, where ARDM
 // puts filtering; the apply/reset behavior is the left column's old pair.
-func (w *databaseWindow) declareRedisSearchBar(c ui.C) {
+func (w *databaseWindow) declareRedisSearchBar() {
 	browser := w.redisBrowser
 	m := w.owner.messages.Database
-	ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-		ui.TextField(c, &w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(280).Height(28)
-		if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.running).Clicked() {
-			c.After(func() { w.loadRedisKeyspace("0", true) })
+	ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+		ui.TextField(&w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(280).Height(28)
+		if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.running).Clicked() {
+			ui.After(func() { w.loadRedisKeyspace("0", true) })
 		}
 		if browser.pattern != "" {
-			if ui.Button(c, m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.running).Clicked() {
-				c.After(func() { w.resetRedisKeyspaceMatch() })
+			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.running).Clicked() {
+				ui.After(func() { w.resetRedisKeyspaceMatch() })
 			}
 		}
 	})
@@ -770,73 +770,73 @@ func redisKeyColumns(m i18n.DatabaseMessages) []components.TableColumn {
 
 // declareRedisDataPage paints the breadcrumb, key grid and value pane. Actions
 // stay in the left column.
-func (w *databaseWindow) declareRedisDataPage(c ui.C) {
+func (w *databaseWindow) declareRedisDataPage() {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(1).Children(func() {
-		ui.Row(c).Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("db%d", browser.database)).FontSize(c.Theme().Metrics.FontSizeM).
-				Weight(gfx.WeightMedium).Color(c.Theme().Foreground).Shrink(0)
-			ui.Text(c, fmt.Sprintf(m.RowsFmt, len(browser.rows))).FontSize(c.Theme().Metrics.FontSizeS).
-				Color(c.Theme().MutedForeground).Shrink(0)
-			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("%d %s", databaseRedisKeyPageSize, m.RowsPerPage)).FontSize(c.Theme().Metrics.FontSizeS).
-				Color(c.Theme().MutedForeground).Shrink(0)
+	ui.Column().Grow(1).Shrink(1).Children(func() {
+		ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(fmt.Sprintf("db%d", browser.database)).FontSize(ui.PageTheme().Metrics.FontSizeM).
+				Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground).Shrink(0)
+			ui.Text(fmt.Sprintf(m.RowsFmt, len(browser.rows))).FontSize(ui.PageTheme().Metrics.FontSizeS).
+				Color(ui.PageTheme().MutedForeground).Shrink(0)
+			ui.Spacer()
+			ui.Text(fmt.Sprintf("%d %s", databaseRedisKeyPageSize, m.RowsPerPage)).FontSize(ui.PageTheme().Metrics.FontSizeS).
+				Color(ui.PageTheme().MutedForeground).Shrink(0)
 			// IconOnly 与 Small 写同一 ButtonSize 字段，后者会覆盖前者；只留 IconOnly。
-			if ui.Button(c, m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Ghost().Size(28, 28).
+			if ui.Button(m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPagePrevious, m.RedisPreviousPage).Tooltip(m.RedisPreviousPage).
 				Disabled(w.running || browser.page == 0).Clicked() {
-				c.After(func() { w.previousRedisKeyspacePage() })
+				ui.After(func() { w.previousRedisKeyspacePage() })
 			}
 			// 游标是 SCAN 协议内部值，常驻输入框挤占 Row A；收敛进面板，日常翻页用上/下页。
-			if jump := ui.Button(c, m.RedisCursor).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
+			if jump := ui.Button(m.RedisCursor).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
 				Hit(hitDatabaseWindowRedisJump, m.RedisCursor).Disabled(w.running).Clicked(); jump {
 				w.redisJumpPanel = !w.redisJumpPanel
 			}
-			if ui.Button(c, m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Ghost().Size(28, 28).
+			if ui.Button(m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPageNext, m.NextPage).Tooltip(m.NextPage).
 				Disabled(w.running || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
-				c.After(func() { w.nextRedisPage() })
+				ui.After(func() { w.nextRedisPage() })
 			}
 		})
 		if w.redisJumpPanel {
 			// 就地面板与数据页筛选面板一致，避免弹出锚点定位问题。
-			ui.Column(c).Shrink(0).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Pad(10).Children(func() {
-					field := ui.TextField(c, &w.redisJumpField, m.RedisCursor, "", ui.WithID(hitDatabaseWindowRedisJumpApply)).Width(140).Height(28)
+			ui.Column().Shrink(0).FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+				ui.Row().FillWidth().Gap(8).Items(ui.Center).Pad(10).Children(func() {
+					field := ui.TextField(&w.redisJumpField, m.RedisCursor, "", ui.WithID(hitDatabaseWindowRedisJumpApply)).Width(140).Height(28)
 					if field.Submitted() {
-						c.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
+						ui.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
 					}
-					if ui.Button(c, m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
-						c.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
+					if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
+						ui.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
 					}
-					if ui.Button(c, m.Close).Small().Ghost().Clicked() {
-						c.After(func() { w.redisJumpPanel = false })
+					if ui.Button(m.Close).Small().Ghost().Clicked() {
+						ui.After(func() { w.redisJumpPanel = false })
 					}
 				})
-				ui.Paragraph(c, m.RedisCursorHint, 0).FontSize(c.Theme().Metrics.FontSizeS).
-					Color(c.Theme().MutedForeground).LineHeight(17).PadSides(10, 0, 8, 10)
+				ui.Paragraph(m.RedisCursorHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).
+					Color(ui.PageTheme().MutedForeground).LineHeight(17).PadSides(10, 0, 8, 10)
 			})
 		}
-		w.declareBrowserActions(c)
+		w.declareBrowserActions()
 		if browser.error != "" {
-			w.owner.problemLineC(c, browser.error)
+			w.owner.problemLineC(browser.error)
 		} else if browser.summaryFail {
-			ui.Text(c, m.RedisSummaryUnavailable).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.warning).Shrink(0).Ellipsis()
+			ui.Text(m.RedisSummaryUnavailable).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.warning).Shrink(0).Ellipsis()
 		} else if browser.truncated {
-			ui.Text(c, m.RedisScanTruncated).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
+			ui.Text(m.RedisScanTruncated).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
 		} else if w.running {
-			ui.Text(c, m.RedisScanHint).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
+			ui.Text(m.RedisScanHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
 		}
 		// 复选框列挂在 TableState 的 Selection 上，与行点击查看值互不影响。
 		browser.table.Selection = &browser.keySelection
 		// MATCH 独立搜索栏：键表正上方一行，对齐 ARDM 布局。
-		w.declareRedisSearchBar(c)
+		w.declareRedisSearchBar()
 		// 类型列的彩色徽标是表格之上的覆盖绘制：几何来自上一次绘制的 CellRect 记录。
-		area := ui.Table(c, &browser.table, ui.TableSpec{
+		area := ui.Table(&browser.table, ui.TableSpec{
 			Rows: hitDatabaseWindowRedisKeys, Columns: redisKeyColumns(m),
 			Source: &browser.source, Scrollbar: hitDatabaseWindowRedisKeyScrollbar,
 			ScrollbarLabel: m.RowsFmt, ScrollbarGutter: 8, Striped: true,
@@ -847,11 +847,11 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 		}).Grow(1).Shrink(1)
 		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
 			key := browser.rows[row][0]
-			info, _ := c.Canvas().ClickInfo()
+			info, _ := ui.Canvas().ClickInfo()
 			if info.Clicks >= 2 {
 				browser.pendingEdit = true
 			}
-			c.After(func() { w.inspectRedisKey(key) })
+			ui.After(func() { w.inspectRedisKey(key) })
 		}
 		// 勾选变化按行号同步回按键名的选择集合，供重建/排序后重灌。
 		if browser.keySelection.Len() != len(browser.selectedKeys) || func() bool {
@@ -889,8 +889,8 @@ func (w *databaseWindow) declareRedisDataPage(c ui.C) {
 		if browser.detailSplit.Ratio <= 0 {
 			browser.detailSplit.Ratio = 0.62
 		}
-		ui.Splitter(c, &browser.detailSplit).Mins(160, 120).Label(m.Value)
-		w.declareRedisDetail(c)
+		ui.Splitter(&browser.detailSplit).Mins(160, 120).Label(m.Value)
+		w.declareRedisDetail()
 	})
 }
 
@@ -931,9 +931,9 @@ func (w *databaseWindow) deleteSelectedRedisKeys() {
 
 // declareRedisSidebarList keeps the left column at the db0–db15 list only;
 // keys are browsed in the main grid, not in the sidebar.
-func (w *databaseWindow) declareRedisSidebarList(c ui.C) {
+func (w *databaseWindow) declareRedisSidebarList() {
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Fill().Gap(8).Children(func() {
+	ui.Column().Fill().Gap(8).Children(func() {
 		if len(w.schemaRows) == 0 {
 			message := m.EmptyResult
 			if w.schemaLoading {
@@ -941,20 +941,20 @@ func (w *databaseWindow) declareRedisSidebarList(c ui.C) {
 			} else if w.schemaError != "" {
 				message = w.schemaError
 			}
-			ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
-				ui.Paragraph(c, message, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).Pad(8)
+			ui.Scroll().Grow(1).Shrink(1).Children(func() {
+				ui.Paragraph(message, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).Pad(8)
 			})
 			return
 		}
-		ui.Tree(c, &w.schemaTree, len(w.schemaRows), w.schemaTree.Label, nil).Grow(1).Shrink(1).FillWidth().AlwaysScrollbars().ScrollbarSize(10)
+		ui.Tree(&w.schemaTree, len(w.schemaRows), w.schemaTree.Label, nil).Grow(1).Shrink(1).FillWidth().AlwaysScrollbars().ScrollbarSize(10)
 		if index, ok := w.schemaTree.Toggled(); ok {
-			c.After(func() { w.toggleBrowserSchemaRow(index) })
+			ui.After(func() { w.toggleBrowserSchemaRow(index) })
 		}
 		if index, ok := w.schemaTree.Chosen(); ok {
-			c.After(func() { w.chooseBrowserSchemaRow(index) })
+			ui.After(func() { w.chooseBrowserSchemaRow(index) })
 		}
-		ui.Divider(c).Background(pal.line)
-		ui.Text(c, w.profile.Address).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+		ui.Divider().Background(pal.line)
+		ui.Text(w.profile.Address).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 	})
 }
 
@@ -968,7 +968,7 @@ func (w *databaseWindow) deleteRedisKey() {
 	w.pendingWrite.redisBrowser = true
 }
 
-func (w *databaseWindow) declareRedisKeyForm(c ui.C) {
+func (w *databaseWindow) declareRedisKeyForm() {
 	browser := w.redisBrowser
 	m := w.owner.messages.Database
 	title := m.RedisAddTitle
@@ -981,38 +981,38 @@ func (w *databaseWindow) declareRedisKeyForm(c ui.C) {
 	if browser.form == "rename" || browser.form == "ttl" {
 		initialFocus = hitDatabaseWindowRedisFormValue
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowCancel, InitialFocusID: initialFocus})
+	dialog := ui.Dialog(ui.DialogSpec{Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowCancel, InitialFocusID: initialFocus})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Column().FillWidth().Gap(10).Children(func() {
 			label := m.RedisKey
-			ui.Text(c, label).FontSize(c.Theme().Metrics.FontSizeS)
-			ui.TextField(c, &w.redisFormKeyField, label, "", ui.WithID(hitDatabaseWindowRedisFormKey)).FillWidth().Height(32).ReadOnly(browser.form != "add")
+			ui.Text(label).FontSize(ui.PageTheme().Metrics.FontSizeS)
+			ui.TextField(&w.redisFormKeyField, label, "", ui.WithID(hitDatabaseWindowRedisFormKey)).FillWidth().Height(32).ReadOnly(browser.form != "add")
 			if browser.form == "rename" {
-				ui.Text(c, m.RedisNewKey).FontSize(c.Theme().Metrics.FontSizeS)
-				ui.TextField(c, &w.redisFormValueField, m.RedisNewKey, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
+				ui.Text(m.RedisNewKey).FontSize(ui.PageTheme().Metrics.FontSizeS)
+				ui.TextField(&w.redisFormValueField, m.RedisNewKey, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
 			} else if browser.form == "ttl" {
-				ui.Paragraph(c, m.RedisTTLHint, 0).FontSize(c.Theme().Metrics.FontSizeS).LineHeight(20)
-				ui.TextField(c, &w.redisFormValueField, m.RedisTTLSeconds, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
+				ui.Paragraph(m.RedisTTLHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).LineHeight(20)
+				ui.TextField(&w.redisFormValueField, m.RedisTTLSeconds, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
 			} else {
-				ui.Text(c, m.Value).FontSize(c.Theme().Metrics.FontSizeS)
-				ui.TextField(c, &w.redisFormValueField, m.Value, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
-				ui.Text(c, m.RedisTTLSeconds).FontSize(c.Theme().Metrics.FontSizeS)
-				ui.TextField(c, &w.redisFormTTLField, m.RedisTTLSeconds, "", ui.WithID(hitDatabaseWindowRedisFormTTL)).FillWidth().Height(32)
+				ui.Text(m.Value).FontSize(ui.PageTheme().Metrics.FontSizeS)
+				ui.TextField(&w.redisFormValueField, m.Value, "", ui.WithID(hitDatabaseWindowRedisFormValue)).FillWidth().Height(32)
+				ui.Text(m.RedisTTLSeconds).FontSize(ui.PageTheme().Metrics.FontSizeS)
+				ui.TextField(&w.redisFormTTLField, m.RedisTTLSeconds, "", ui.WithID(hitDatabaseWindowRedisFormTTL)).FillWidth().Height(32)
 			}
 			if browser.formError != "" {
-				w.owner.problemLineC(c, browser.formError)
+				w.owner.problemLineC(browser.formError)
 			}
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Save, components.ButtonDefault, true).Hit(hitDatabaseWindowRedisFormSave, m.Save).Clicked() {
-			c.After(func() { w.submitRedisKeyForm() })
+		if dialogButton(m.Save, components.ButtonDefault, true).Hit(hitDatabaseWindowRedisFormSave, m.Save).Clicked() {
+			ui.After(func() { w.submitRedisKeyForm() })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }

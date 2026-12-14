@@ -364,6 +364,7 @@ func TestDatabaseRedisProductionProtectionCoversKeyManagement(t *testing.T) {
 func TestDatabaseRedisNativeMinimumWindowAndKeyForm(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		client := &sessionDatabaseClient{kind: dbclient.Redis}

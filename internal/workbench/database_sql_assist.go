@@ -297,12 +297,12 @@ func (w *databaseWindow) acceptSQLCompletion(version uint64, index int) {
 	w.invalidate()
 }
 
-func (w *databaseWindow) declareSQLCompletion(c ui.C, anchor ui.Box) {
+func (w *databaseWindow) declareSQLCompletion(anchor ui.Box) {
 	state := &w.sqlCompletion
 	if !state.open {
 		return
 	}
-	if !w.sqlCompletionEligible() || c.Canvas().Focused() != hitDatabaseWindowQuery {
+	if !w.sqlCompletionEligible() || ui.Canvas().Focused() != hitDatabaseWindowQuery {
 		w.closeSQLCompletion()
 		return
 	}
@@ -313,10 +313,10 @@ func (w *databaseWindow) declareSQLCompletion(c ui.C, anchor ui.Box) {
 		Padding: components.DropdownMenuPadding, KeepOpenOnAnchor: true, ConsumeOutsidePress: true,
 		Description: m.SQLCompletionHint, Instant: true,
 	}
-	if ui.Popover(c, anchor, &state.open, spec, func() {
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+	if ui.Popover(anchor, &state.open, spec, func() {
+		ui.Column().FillWidth().Gap(2).Children(func() {
 			if len(state.candidates) == 0 {
-				ui.Text(c, m.SQLCompletionEmpty).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).PadSides(8, 8, 6, 6)
+				ui.Text(m.SQLCompletionEmpty).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).PadSides(8, 8, 6, 6)
 				return
 			}
 			visible := min(len(state.candidates), databaseSQLCompletionRows)
@@ -328,26 +328,26 @@ func (w *databaseWindow) declareSQLCompletion(c ui.C, anchor ui.Box) {
 				if selected {
 					foreground, detail = pal.onAccent, pal.onAccent
 				}
-				item := ui.Row(c).Height(28).FillWidth().PadSides(8, 8, 0, 0).Gap(8).Items(ui.Center)
+				item := ui.Row().Height(28).FillWidth().PadSides(8, 8, 0, 0).Gap(8).Items(ui.Center)
 				if selected {
 					item.Background(pal.accent)
-				} else if c.Canvas().Hovered() == hitDatabaseWindowSQLCompletion.At(index) {
+				} else if ui.Canvas().Hovered() == hitDatabaseWindowSQLCompletion.At(index) {
 					item.Background(pal.surfaceHot)
 				}
 				item.HitWith(hitDatabaseWindowSQLCompletion.At(index), candidate.Label+" "+w.sqlCompletionKindLabel(candidate.Kind), gfx.HitOptions{
 					Role: gfx.RoleOption, SkipTab: true, SkipFocus: true, Selected: selected, Cursor: gfx.PointerCursorHand,
 				})
 				item.Children(func() {
-					ui.Text(c, candidate.Label).FontSize(c.Theme().Metrics.FontSizeS).Color(foreground).Grow(1).Shrink(1).Ellipsis()
-					ui.Text(c, w.sqlCompletionKindLabel(candidate.Kind)).FontSize(c.Theme().Metrics.FontSizeS).Color(detail).Width(88).Shrink(0)
+					ui.Text(candidate.Label).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(foreground).Grow(1).Shrink(1).Ellipsis()
+					ui.Text(w.sqlCompletionKindLabel(candidate.Kind)).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(detail).Width(88).Shrink(0)
 				})
 				if item.Clicked() {
 					version, chosen := state.version, index
-					c.After(func() { w.acceptSQLCompletion(version, chosen) })
+					ui.After(func() { w.acceptSQLCompletion(version, chosen) })
 				}
 			}
 			if len(state.candidates) == dbclient.DatabaseSQLCompletionLimit {
-				ui.Text(c, m.SQLCompletionLimit).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).PadSides(8, 8, 6, 6)
+				ui.Text(m.SQLCompletionLimit).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).PadSides(8, 8, 6, 6)
 			}
 		})
 	}) {

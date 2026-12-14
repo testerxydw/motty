@@ -162,7 +162,7 @@ const databaseHostRowLead = float32(hostAvatarLead + hostAvatarSize + hostAvatar
 // declareDatabaseHostPageRow declares a database row's content in the hosts
 // page's list: the group's name and count, or a profile's badge, name and
 // badges, with the status light and the edit pencil at the far end.
-func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left int, rowWidth float32) {
+func (state *State) declareDatabaseHostPageRow(d *hostRowDrawer, i, left int, rowWidth float32) {
 	row, ok := state.databaseHostPageRowAt(i)
 	if !ok {
 		return
@@ -180,19 +180,19 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 				count++
 			}
 		}
-		ui.Row(c).Fill().Height(hostGroupRowHeight).Gap(6).Items(ui.Center).Children(func() {
-			ui.Icon(c, folder).Size(16, 16).Shrink(0)
-			ui.Text(c, m.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
-			ui.Text(c, strconv.Itoa(count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
-			ui.Spacer(c)
-			state.declareDatabaseHostPageAdd(c)
+		ui.Row().Fill().Height(hostGroupRowHeight).Gap(6).Items(ui.Center).Children(func() {
+			ui.Icon(folder).Size(16, 16).Shrink(0)
+			ui.Text(m.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
+			ui.Text(strconv.Itoa(count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
+			ui.Spacer()
+			state.declareDatabaseHostPageAdd()
 		})
 		return
 	}
 	profile, ok := state.databaseSidebarProfile(row.profile)
 	if !ok {
-		ui.Row(c).Fill().Height(hostRowHeight).Items(ui.Center).Children(func() {
-			ui.Text(c, m.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
+		ui.Row().Fill().Height(hostRowHeight).Items(ui.Center).Children(func() {
+			ui.Text(m.SidebarEmpty).FontSize(metrics.FontSizeS).Color(pal.muted).Ellipsis()
 		})
 		return
 	}
@@ -201,12 +201,12 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 	// the buttons under it, drawing the pencil in the next row where that row's
 	// hit took the press. The pencil is placed absolutely so a narrow column can
 	// never squeeze it away.
-	ui.Stack(c).Width(rowWidth).Height(hostRowHeight).Children(func() {
-		ui.Row(c).Fill().Items(ui.Center).Children(func() {
-			d.avatar = ui.Slot(c).Size(hostsPanelBadge, hostsPanelBadge).Shrink(0).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
+	ui.Stack().Width(rowWidth).Height(hostRowHeight).Children(func() {
+		ui.Row().Fill().Items(ui.Center).Children(func() {
+			d.avatar = ui.Slot().Size(hostsPanelBadge, hostsPanelBadge).Shrink(0).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
 			nameWidth := max(rowWidth-float32(left)-databaseHostRowLead-hostRowTrail, 80)
-			ui.Column(c).Width(nameWidth).Shrink(0).Children(func() {
-				ui.Text(c, profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
+			ui.Column().Width(nameWidth).Shrink(0).Children(func() {
+				ui.Text(profile.Name).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
 				detail := databaseCatalogDetail(profile)
 				if profile.ProductionProtection {
 					detail += " · " + m.ProductionBadge
@@ -214,19 +214,19 @@ func (state *State) declareDatabaseHostPageRow(c ui.C, d *hostRowDrawer, i, left
 				if profile.ReadOnly {
 					detail += " · " + m.ReadOnly
 				}
-				ui.Text(c, detail).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
+				ui.Text(detail).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
 			})
 		})
 		edit := hitHostDatabaseEdit.At(row.profile)
 		var wash gfx.Color
-		if canvas := c.Canvas(); canvas != nil && (canvas.Hovered() == edit || canvas.FocusVisible() == edit) {
+		if canvas := ui.Canvas(); canvas != nil && (canvas.Hovered() == edit || canvas.FocusVisible() == edit) {
 			wash = pal.line
 		}
-		ui.Slot(c).Absolute().Left(rowWidth-hostRowTrail).Top((hostRowHeight-28)/2).Size(28, 28).
+		ui.Slot().Absolute().Left(rowWidth-hostRowTrail).Top((hostRowHeight-28)/2).Size(28, 28).
 			HitWith(edit, m.Edit, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Edit}).Children(func() {
-			ui.Row(c).Fill().Radius(radius.control).Background(wash)
-			ui.Row(c).Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Icon(c, lucideIcons[iconPencil]).Size(14, 14).Color(pal.muted).Shrink(0)
+			ui.Row().Fill().Radius(radius.control).Background(wash)
+			ui.Row().Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Icon(lucideIcons[iconPencil]).Size(14, 14).Color(pal.muted).Shrink(0)
 			})
 		})
 	})
@@ -241,17 +241,17 @@ const hostRowTrail = 28 + 8 + hostConnectionLight + 8
 // declareDatabaseHostPageAdd declares the "+" at the group row's end: it is the
 // hosts page's create entry for a database, matching the pencil the profile rows
 // carry and the new-connection picker every other protocol starts from.
-func (state *State) declareDatabaseHostPageAdd(c ui.C) {
+func (state *State) declareDatabaseHostPageAdd() {
 	m, pal := state.messages.Database, state.pal
 	add := hitHostDatabaseAdd
 	var wash gfx.Color
-	if canvas := c.Canvas(); canvas != nil && (canvas.Hovered() == add || canvas.FocusVisible() == add) {
+	if canvas := ui.Canvas(); canvas != nil && (canvas.Hovered() == add || canvas.FocusVisible() == add) {
 		wash = pal.line
 	}
-	ui.Stack(c).Size(28, 28).Shrink(0).HitWith(add, m.Add, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Add}).Children(func() {
-		ui.Row(c).Fill().Radius(radius.control).Background(wash)
-		ui.Row(c).Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Icon(c, lucideIcons[iconPlus]).Size(14, 14).Color(pal.muted).Shrink(0)
+	ui.Stack().Size(28, 28).Shrink(0).HitWith(add, m.Add, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.Add}).Children(func() {
+		ui.Row().Fill().Radius(radius.control).Background(wash)
+		ui.Row().Fill().Items(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(lucideIcons[iconPlus]).Size(14, 14).Color(pal.muted).Shrink(0)
 		})
 	})
 }
@@ -332,8 +332,8 @@ func (state *State) paintDatabaseHostPageRow(ctx *ui.DrawContext, i int) {
 }
 
 // databaseHostPageToggled flips the group after the paint that declared it.
-func (state *State) databaseHostPageToggled(c ui.C) {
-	c.After(func() {
+func (state *State) databaseHostPageToggled() {
+	ui.After(func() {
 		state.database.hostPage.expanded = !state.database.hostPage.expanded
 		state.rebuildHostTreeRows()
 	})
@@ -341,13 +341,13 @@ func (state *State) databaseHostPageToggled(c ui.C) {
 
 // databaseHostPageChosen applies a click on a database row: the group opens or
 // closes, and a profile row is remembered as the hosts page's selection.
-func (state *State) databaseHostPageChosen(c ui.C, i int) {
+func (state *State) databaseHostPageChosen(i int) {
 	row, ok := state.databaseHostPageRowAt(i)
 	if !ok {
 		return
 	}
 	if row.profile == databaseSidebarGroupRow {
-		state.databaseHostPageToggled(c)
+		state.databaseHostPageToggled()
 		return
 	}
 	if profile, ok := state.databaseSidebarProfile(row.profile); ok {

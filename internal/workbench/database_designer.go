@@ -272,30 +272,30 @@ func (w *databaseWindow) generateDesignerSQL() {
 	w.closeTableDesigner()
 }
 
-func (w *databaseWindow) declareTableDesigner(c ui.C) {
+func (w *databaseWindow) declareTableDesigner() {
 	m := w.owner.messages.Database
 	initialFocus := hitDatabaseWindowDesignerAdd
 	if len(w.designer.fields) > 0 {
 		initialFocus = hitDatabaseWindowDesignerName.At(0)
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.Designer + " · " + w.designer.table, Width: 680, BodyHeight: 430,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowDesignerClose,
 		InitialFocusID: initialFocus,
 	})
 	dialog.Body(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Paragraph(c, m.DesignerHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(18)
+		ui.Scroll().Fill().Children(func() {
+			ui.Column().FillWidth().Gap(8).Children(func() {
+				ui.Paragraph(m.DesignerHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(18)
 				for index := range w.designer.fields {
 					field := w.designer.fields[index]
 					if field.removed {
-						ui.Container(c).FillWidth().Pad(8).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-								ui.Text(c, field.original).FontSize(c.Theme().Metrics.FontSizeM).Color(w.owner.pal.danger).Ellipsis()
-								ui.Text(c, m.DesignerWillRemove).FontSize(c.Theme().Metrics.FontSizeS).Color(w.owner.pal.muted).Grow(1).Ellipsis()
-								if ui.Button(c, m.DesignerRestore).Small().Ghost().Hit(hitDatabaseWindowDesignerRestore.At(index), m.DesignerRestore).Clicked() {
-									c.After(func() { w.act(hitDatabaseWindowDesignerRestore.At(index)) })
+						ui.Container().FillWidth().Pad(8).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+							ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+								ui.Text(field.original).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(w.owner.pal.danger).Ellipsis()
+								ui.Text(m.DesignerWillRemove).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.muted).Grow(1).Ellipsis()
+								if ui.Button(m.DesignerRestore).Small().Ghost().Hit(hitDatabaseWindowDesignerRestore.At(index), m.DesignerRestore).Clicked() {
+									ui.After(func() { w.act(hitDatabaseWindowDesignerRestore.At(index)) })
 								}
 							})
 						})
@@ -305,45 +305,45 @@ func (w *databaseWindow) declareTableDesigner(c ui.C) {
 					field.typeField.Bind(&field.typeText)
 					field.defaultField.Bind(&field.defaultText)
 					field.commentField.Bind(&field.commentText)
-					ui.Container(c).FillWidth().Pad(8).Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-								ui.TextField(c, &field.nameField, m.ColumnName, m.ColumnName, ui.WithID(hitDatabaseWindowDesignerName.At(index))).Grow(1).Shrink(1)
-								ui.Switch(c, &field.nullable, "").Label(m.ColumnNullable)
-								if ui.Button(c, "").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Hit(hitDatabaseWindowDesignerRemove.At(index), m.DesignerRemove).Clicked() {
-									c.After(func() { w.act(hitDatabaseWindowDesignerRemove.At(index)) })
+					ui.Container().FillWidth().Pad(8).Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+						ui.Column().FillWidth().Gap(6).Children(func() {
+							ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+								ui.TextField(&field.nameField, m.ColumnName, m.ColumnName, ui.WithID(hitDatabaseWindowDesignerName.At(index))).Grow(1).Shrink(1)
+								ui.Switch(&field.nullable, "").Label(m.ColumnNullable)
+								if ui.Button("").Small().Ghost().Icon(lucideIcons[iconTrash]).IconOnly().Hit(hitDatabaseWindowDesignerRemove.At(index), m.DesignerRemove).Clicked() {
+									ui.After(func() { w.act(hitDatabaseWindowDesignerRemove.At(index)) })
 								}
 							})
-							ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-								ui.TextField(c, &field.typeField, m.ColumnType, m.ColumnType, ui.WithID(hitDatabaseWindowDesignerType.At(index))).Width(170).Shrink(0)
-								ui.TextField(c, &field.defaultField, m.ColumnDefault, m.ColumnDefault, ui.WithID(hitDatabaseWindowDesignerDefault.At(index))).Width(170).Shrink(0)
-								ui.TextField(c, &field.commentField, m.ColumnComment, m.ColumnComment, ui.WithID(hitDatabaseWindowDesignerComment.At(index))).Grow(1).Shrink(1)
+							ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+								ui.TextField(&field.typeField, m.ColumnType, m.ColumnType, ui.WithID(hitDatabaseWindowDesignerType.At(index))).Width(170).Shrink(0)
+								ui.TextField(&field.defaultField, m.ColumnDefault, m.ColumnDefault, ui.WithID(hitDatabaseWindowDesignerDefault.At(index))).Width(170).Shrink(0)
+								ui.TextField(&field.commentField, m.ColumnComment, m.ColumnComment, ui.WithID(hitDatabaseWindowDesignerComment.At(index))).Grow(1).Shrink(1)
 							})
 						})
 					})
 				}
-				if ui.Button(c, m.DesignerAddField).Small().Ghost().Icon(lucideIcons[iconPlus]).Hit(hitDatabaseWindowDesignerAdd, m.DesignerAddField).Clicked() {
-					c.After(func() { w.act(hitDatabaseWindowDesignerAdd) })
+				if ui.Button(m.DesignerAddField).Small().Ghost().Icon(lucideIcons[iconPlus]).Hit(hitDatabaseWindowDesignerAdd, m.DesignerAddField).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowDesignerAdd) })
 				}
-				w.declareDesignerIndexes(c)
+				w.declareDesignerIndexes()
 				if w.designer.error != "" {
-					w.owner.problemLineC(c, w.designer.error)
+					w.owner.problemLineC(w.designer.error)
 				}
 			})
 		})
 	})
 	dialog.Footer(func() {
 		added, modified, removed := w.designerChangeCounts()
-		ui.Text(c, fmt.Sprintf(m.DesignerChangesFmt, added, modified, removed)).
-			FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Grow(1).Ellipsis()
-		if dialogButton(c, m.DesignerDiscard, components.ButtonSecondary, false).Hit(hitDatabaseWindowDesignerClose, m.DesignerDiscard).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowDesignerClose) })
+		ui.Text(fmt.Sprintf(m.DesignerChangesFmt, added, modified, removed)).
+			FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Grow(1).Ellipsis()
+		if dialogButton(m.DesignerDiscard, components.ButtonSecondary, false).Hit(hitDatabaseWindowDesignerClose, m.DesignerDiscard).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowDesignerClose) })
 		}
-		if dialogButton(c, m.DesignerGenerateSQL, components.ButtonDefault, false).Hit(hitDatabaseWindowDesignerGenerate, m.DesignerGenerateSQL).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowDesignerGenerate) })
+		if dialogButton(m.DesignerGenerateSQL, components.ButtonDefault, false).Hit(hitDatabaseWindowDesignerGenerate, m.DesignerGenerateSQL).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowDesignerGenerate) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowDesignerClose) })
+		ui.After(func() { w.act(hitDatabaseWindowDesignerClose) })
 	}
 }

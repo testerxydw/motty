@@ -112,52 +112,52 @@ func databaseRelationRows(result dbclient.Result, outgoing bool) [][]string {
 	return rows
 }
 
-func (w *databaseWindow) declareRelations(c ui.C) {
+func (w *databaseWindow) declareRelations() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	relations := &w.relations
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.Relations + " · " + relations.table, Width: 760, Height: 480,
 		Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseWindowRelationsClose,
 		InitialFocusID: hitDatabaseWindowRelationsClose,
 	})
 	dialog.Body(func() {
-		ui.Column(c).FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
-			ui.Paragraph(c, m.RelationsHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
+		ui.Column().FillWidth().Grow(1).Shrink(1).Gap(8).Children(func() {
+			ui.Paragraph(m.RelationsHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(18)
 			if relations.loading {
-				ui.Text(c, m.Running).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted)
+				ui.Text(m.Running).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted)
 				return
 			}
 			if relations.error != "" {
-				w.owner.problemLineC(c, relations.error)
+				w.owner.problemLineC(relations.error)
 				return
 			}
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					w.declareRelationsSection(c, m.RelationsOutgoing, relations.outgoing, m, pal)
-					w.declareRelationsSection(c, m.RelationsIncoming, relations.incoming, m, pal)
+			ui.Scroll().Fill().Children(func() {
+				ui.Column().FillWidth().Gap(10).Children(func() {
+					w.declareRelationsSection(m.RelationsOutgoing, relations.outgoing, m, pal)
+					w.declareRelationsSection(m.RelationsIncoming, relations.incoming, m, pal)
 				})
 			})
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Close, components.ButtonSecondary, false).Hit(hitDatabaseWindowRelationsClose, m.Close).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowRelationsClose) })
+		if dialogButton(m.Close, components.ButtonSecondary, false).Hit(hitDatabaseWindowRelationsClose, m.Close).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowRelationsClose) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowRelationsClose) })
+		ui.After(func() { w.act(hitDatabaseWindowRelationsClose) })
 	}
 }
 
-func (w *databaseWindow) declareRelationsSection(c ui.C, title string, rows [][]string, m i18n.DatabaseMessages, pal *palette) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(c.Theme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(c.Theme().Foreground)
+func (w *databaseWindow) declareRelationsSection(title string, rows [][]string, m i18n.DatabaseMessages, pal *palette) {
+	ui.Column().FillWidth().Gap(4).Children(func() {
+		ui.Text(title).FontSize(ui.PageTheme().Metrics.FontSizeM).Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground)
 		if len(rows) == 0 {
-			ui.Text(c, m.RelationsEmpty).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
+			ui.Text(m.RelationsEmpty).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Ellipsis()
 			return
 		}
 		for _, row := range rows {
-			ui.Text(c, strings.Join(row, "  ·  ")).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Ellipsis()
+			ui.Text(strings.Join(row, "  ·  ")).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Ellipsis()
 		}
 	})
 }

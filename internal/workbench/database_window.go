@@ -17,6 +17,7 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/desktop"
 	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
 	"motty/internal/sshconn"
@@ -613,7 +614,7 @@ func (w *databaseWindow) config() app.Config {
 		Paint:      w.paint, OnKey: w.key, OnPointer: w.pointer, OnClosed: w.dispose, OnWake: w.wake,
 		OnShortcut: w.shortcut, TextInput: w.textInput,
 	}
-	config := ui.Configure(w.windowPage(), base)
+	config := desktop.Configure(w.windowPage(), base)
 	config.Paint = w.paint
 	config.OnScroll = w.scroll
 	return config
@@ -826,6 +827,12 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 }
 
 func (w *databaseWindow) post(generation uint64, update, discard func()) bool {
+	if w.owner.callbacksClosed.Load() {
+		if discard != nil {
+			discard()
+		}
+		return true
+	}
 	run := func() {
 		if w.closed || w.owner.callbacksClosed.Load() || generation != w.generation {
 			if discard != nil {
@@ -835,8 +842,9 @@ func (w *databaseWindow) post(generation uint64, update, discard func()) bool {
 		}
 		update()
 	}
-	if w.window != nil {
-		return w.window.Post(run)
+	if post := w.owner.post; post != nil {
+		post(run)
+		return true
 	}
 	if post := w.owner.options.Post; post != nil {
 		post(run)

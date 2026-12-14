@@ -399,61 +399,61 @@ func databaseBatchValuesText(values []any, nullLabel string) string {
 	return strings.Join(parts, " | ")
 }
 
-func (w *databaseWindow) declareBatchDialog(c ui.C) {
+func (w *databaseWindow) declareBatchDialog() {
 	m := w.owner.messages.Database
 	title, hint := m.BatchSetTitle, m.BatchSetHint
 	if w.batchMode == databaseBatchModeReplace {
 		title, hint = m.BatchFindReplaceTitle, m.BatchFindReplaceHint
 	}
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: title, Width: 560, BodyHeight: 300, Layer: dialogLayer, Scope: dialogScope,
 		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowBatchColumn,
 	})
 	dialog.Body(func() {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				ui.Paragraph(c, hint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).LineHeight(19)
-				ui.Text(c, m.BatchColumn).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium)
-				ui.Select(c, &w.batchEditor.column, w.resultColumns, func(value string) string { return value }, ui.WithID(hitDatabaseWindowBatchColumn)).FillWidth()
+		ui.Scroll().Fill().Children(func() {
+			ui.Column().FillWidth().Gap(10).Children(func() {
+				ui.Paragraph(hint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).LineHeight(19)
+				ui.Text(m.BatchColumn).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium)
+				ui.Select(&w.batchEditor.column, w.resultColumns, func(value string) string { return value }, ui.WithID(hitDatabaseWindowBatchColumn)).FillWidth()
 				if w.batchMode == databaseBatchModeSet {
-					ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
-						if ui.Switch(c, &w.batchEditor.null, "").Label(m.NullValue).Changed() {
+					ui.Row().FillWidth().Items(ui.Center).Gap(10).Children(func() {
+						if ui.Switch(&w.batchEditor.null, "").Label(m.NullValue).Changed() {
 							w.batchEditor.valueField.Disabled = w.batchEditor.null
 						}
-						ui.Text(c, m.NullValue).Grow(1)
+						ui.Text(m.NullValue).Grow(1)
 					})
 					w.batchEditor.valueField.Disabled = w.batchEditor.null
-					ui.TextField(c, &w.batchEditor.valueField, m.Value, m.Value, ui.WithID(hitDatabaseWindowBatchValue)).FillWidth()
+					ui.TextField(&w.batchEditor.valueField, m.Value, m.Value, ui.WithID(hitDatabaseWindowBatchValue)).FillWidth()
 				} else {
-					ui.TextField(c, &w.batchEditor.findField, m.BatchFind, m.BatchFind, ui.WithID(hitDatabaseWindowBatchFind)).FillWidth()
-					ui.TextField(c, &w.batchEditor.replaceField, m.BatchReplace, m.BatchReplace, ui.WithID(hitDatabaseWindowBatchReplace)).FillWidth()
-					ui.Row(c).FillWidth().Gap(20).Items(ui.Center).Children(func() {
-						if ui.Switch(c, &w.batchEditor.caseSensitive, "").Label(m.BatchCaseSensitive).Changed() {
+					ui.TextField(&w.batchEditor.findField, m.BatchFind, m.BatchFind, ui.WithID(hitDatabaseWindowBatchFind)).FillWidth()
+					ui.TextField(&w.batchEditor.replaceField, m.BatchReplace, m.BatchReplace, ui.WithID(hitDatabaseWindowBatchReplace)).FillWidth()
+					ui.Row().FillWidth().Gap(20).Items(ui.Center).Children(func() {
+						if ui.Switch(&w.batchEditor.caseSensitive, "").Label(m.BatchCaseSensitive).Changed() {
 							w.invalidate()
 						}
-						ui.Text(c, m.BatchCaseSensitive)
-						if ui.Switch(c, &w.batchEditor.wholeCell, "").Label(m.BatchWholeCell).Changed() {
+						ui.Text(m.BatchCaseSensitive)
+						if ui.Switch(&w.batchEditor.wholeCell, "").Label(m.BatchWholeCell).Changed() {
 							w.invalidate()
 						}
-						ui.Text(c, m.BatchWholeCell)
+						ui.Text(m.BatchWholeCell)
 					})
 				}
-				ui.Text(c, fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground)
+				ui.Text(fmt.Sprintf(m.SelectedRowsFmt, w.resultSelection.Len())).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground)
 				if w.batchError != "" {
-					w.owner.problemLineC(c, w.batchError)
+					w.owner.problemLineC(w.batchError)
 				}
 			})
 		})
 	})
 	dialog.Footer(func() {
-		if dialogButton(c, m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowCancel) })
+		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if dialogButton(c, m.Apply, components.ButtonDefault, false).Hit(hitDatabaseWindowBatchSave, m.Apply).Clicked() {
-			c.After(func() { w.act(hitDatabaseWindowBatchSave) })
+		if dialogButton(m.Apply, components.ButtonDefault, false).Hit(hitDatabaseWindowBatchSave, m.Apply).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowBatchSave) })
 		}
 	})
 	if dialog.Dismissed() {
-		c.After(func() { w.act(hitDatabaseWindowCancel) })
+		ui.After(func() { w.act(hitDatabaseWindowCancel) })
 	}
 }

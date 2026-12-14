@@ -62,21 +62,21 @@ func redisBreadcrumbSegments(key string) []redisBreadcrumbSegment {
 // declareRedisDetail is the read-only value pane under the key grid. Its header
 // carries the key path breadcrumb, the length/element note, the JSON/line/raw
 // view toggle and the TTL/copy/rename actions ARDM keeps next to the value.
-func (w *databaseWindow) declareRedisDetail(c ui.C) {
+func (w *databaseWindow) declareRedisDetail() {
 	browser := w.redisBrowser
 	if browser == nil {
 		return
 	}
 	m, pal := w.owner.messages.Database, w.owner.pal
-	ui.Column(c).Grow(1).Shrink(0).FillWidth().Border(1, c.Theme().Border).Radius(c.Theme().Metrics.RadiusControl).Children(func() {
-		ui.Row(c).Height(32).Shrink(0).Gap(10).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
+	ui.Column().Grow(1).Shrink(0).FillWidth().Border(1, ui.PageTheme().Border).Radius(ui.PageTheme().Metrics.RadiusControl).Children(func() {
+		ui.Row().Height(32).Shrink(0).Gap(10).Items(ui.Center).PadSides(10, 0, 4, 10).Children(func() {
 			if !browser.detailSet {
-				ui.Text(c, m.RedisSelectKeyHint).FontSize(c.Theme().Metrics.FontSizeS).Weight(gfx.WeightMedium).
-					Color(c.Theme().Foreground).Grow(1).Shrink(1).Ellipsis()
-				ui.Spacer(c)
+				ui.Text(m.RedisSelectKeyHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).
+					Color(ui.PageTheme().Foreground).Grow(1).Shrink(1).Ellipsis()
+				ui.Spacer()
 				return
 			}
-			w.declareRedisBreadcrumb(c)
+			w.declareRedisBreadcrumb()
 			meta := make([]string, 0, 3)
 			if kind := browser.types[browser.detailKey]; kind != "" {
 				meta = append(meta, kind)
@@ -87,39 +87,39 @@ func (w *databaseWindow) declareRedisDetail(c ui.C) {
 			if ttl, ok := browser.ttls[browser.detailKey]; ok {
 				meta = append(meta, redisTTLLabel(ttl, m.RedisNoExpiry))
 			}
-			ui.Text(c, strings.Join(meta, " · ")).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(1).Ellipsis()
-			w.declareRedisViewToggle(c)
+			ui.Text(strings.Join(meta, " · ")).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(1).Ellipsis()
+			w.declareRedisViewToggle()
 			_, selected := w.selectedObjectName()
-			if ui.Button(c, m.RedisTTL).Small().Ghost().Hit(hitDatabaseWindowRedisTTL, m.RedisTTL).Disabled(!selected || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisTTL) })
+			if ui.Button(m.RedisTTL).Small().Ghost().Hit(hitDatabaseWindowRedisTTL, m.RedisTTL).Disabled(!selected || w.running).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowRedisTTL) })
 			}
-			if ui.Button(c, m.RedisCopyKey).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopy, m.RedisCopyKey).Disabled(!selected || w.running).Clicked() {
-				c.After(func() { w.copyRedisKeyName() })
+			if ui.Button(m.RedisCopyKey).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopy, m.RedisCopyKey).Disabled(!selected || w.running).Clicked() {
+				ui.After(func() { w.copyRedisKeyName() })
 			}
-			if ui.Button(c, m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(!selected || w.running).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisRename) })
+			if ui.Button(m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(!selected || w.running).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowRedisRename) })
 			}
-			if ui.Button(c, m.RedisCopyValue).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopyValue, m.RedisCopyValue).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowRedisCopyValue) })
+			if ui.Button(m.RedisCopyValue).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopyValue, m.RedisCopyValue).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowRedisCopyValue) })
 			}
-			if ui.Button(c, m.Edit).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
-				c.After(func() { w.act(hitDatabaseWindowEdit) })
+			if ui.Button(m.Edit).Small().Variant(components.ButtonSecondary).Hit(hitDatabaseWindowEdit, m.Edit).Disabled(!w.canEditResult()).Clicked() {
+				ui.After(func() { w.act(hitDatabaseWindowEdit) })
 			}
 		})
-		ui.Divider(c).Background(pal.line)
+		ui.Divider().Background(pal.line)
 		if !browser.detailSet {
-			ui.Column(c).Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
-				ui.Icon(c, lucideIcons[iconHardDrive]).Size(30, 30).Color(pal.muted).Shrink(0)
-				ui.Paragraph(c, m.RedisSelectKeyHint, 0).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).TextCenter().Pad(8)
+			ui.Column().Grow(1).Shrink(1).Items(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+				ui.Icon(lucideIcons[iconHardDrive]).Size(30, 30).Color(pal.muted).Shrink(0)
+				ui.Paragraph(m.RedisSelectKeyHint, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).LineHeight(20).TextCenter().Pad(8)
 			})
 			return
 		}
-		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
+		ui.Scroll().Grow(1).Shrink(1).Children(func() {
 			value := w.redisDetailValue()
 			switch browser.detailView {
 			case redisViewJSON:
 				if pretty := w.redisDetailJSON(); pretty != "" {
-					w.declareRedisJSONView(c, pretty)
+					w.declareRedisJSONView(pretty)
 					return
 				}
 			case redisViewLine:
@@ -127,20 +127,20 @@ func (w *databaseWindow) declareRedisDetail(c ui.C) {
 					value = compact
 				}
 			}
-			ui.Wrap(c, value).Mono().FontSize(c.Theme().Metrics.FontSizeM).Color(c.Theme().Foreground).LineHeight(21).PadSides(10, 6, 8, 10).FillWidth()
+			ui.Wrap(value).Mono().FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(21).PadSides(10, 6, 8, 10).FillWidth()
 		})
 	})
 }
 
 // declareRedisJSONView shows the pretty JSON in a syntax-highlighted read-only
 // text view; the view is declared again on every paint with the current lines.
-func (w *databaseWindow) declareRedisJSONView(c ui.C, pretty string) {
+func (w *databaseWindow) declareRedisJSONView(pretty string) {
 	browser := w.redisBrowser
 	if browser.detailTextView == nil {
 		browser.detailTextView = &textview.View{}
 	}
-	theme := c.Theme()
-	browser.detailTextView.Declare(c, textview.Spec{
+	theme := ui.PageTheme()
+	browser.detailTextView.Declare(textview.Spec{
 		Label:      w.owner.messages.Database.Value,
 		Source:     textview.Strings(strings.Split(pretty, "\n")),
 		Font:       gfx.TextStyle{Size: theme.Metrics.FontSizeM, Mono: true, Color: theme.Foreground},
@@ -157,7 +157,7 @@ func (w *databaseWindow) declareRedisJSONView(c ui.C, pretty string) {
 // declareRedisBreadcrumb paints the detail key path: separators muted, the last
 // piece bright and bold, the middle ones quiet. The last piece carries the
 // row's ellipsis; copying the whole key is the header's 复制 button.
-func (w *databaseWindow) declareRedisBreadcrumb(c ui.C) {
+func (w *databaseWindow) declareRedisBreadcrumb() {
 	browser := w.redisBrowser
 	if browser == nil || !browser.detailSet {
 		return
@@ -166,19 +166,19 @@ func (w *databaseWindow) declareRedisBreadcrumb(c ui.C) {
 	segments := redisBreadcrumbSegments(browser.detailKey)
 	for index, segment := range segments {
 		if segment.separator != "" {
-			ui.Text(c, segment.separator).FontSize(c.Theme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
+			ui.Text(segment.separator).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0)
 		}
 		last := index == len(segments)-1
-		title := ui.Text(c, segment.text).FontSize(c.Theme().Metrics.FontSizeS).Color(c.Theme().MutedForeground).Shrink(0)
+		title := ui.Text(segment.text).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Shrink(0)
 		if last {
-			title.Color(c.Theme().Foreground).Weight(gfx.WeightMedium).Grow(1).Shrink(1).Ellipsis()
+			title.Color(ui.PageTheme().Foreground).Weight(gfx.WeightMedium).Grow(1).Shrink(1).Ellipsis()
 		}
 	}
 }
 
 // declareRedisViewToggle is the JSON/line/raw segmented control of the detail
 // header; the line view of a non-JSON value shows the raw text like ARDM does.
-func (w *databaseWindow) declareRedisViewToggle(c ui.C) {
+func (w *databaseWindow) declareRedisViewToggle() {
 	browser := w.redisBrowser
 	m := w.owner.messages.Database
 	formattable := w.redisDetailJSON() != ""
@@ -193,11 +193,11 @@ func (w *databaseWindow) declareRedisViewToggle(c ui.C) {
 	}
 	for _, option := range views {
 		checked := browser.detailView == option.view
-		if ui.Button(c, option.label).Small().Ghost().
+		if ui.Button(option.label).Small().Ghost().
 			HitWith(option.hit, option.label, gfx.HitOptions{Role: gfx.RoleButton, Checked: checked, Selected: checked}).
 			Disabled(option.view != redisViewRaw && !formattable).Clicked() {
 			hit := option.hit
-			c.After(func() { w.act(hit) })
+			ui.After(func() { w.act(hit) })
 		}
 	}
 }

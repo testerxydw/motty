@@ -157,6 +157,7 @@ func TestDatabaseBrowserActionsGrouping(t *testing.T) {
 func TestDatabaseQueryResultCellClickShowsInspector(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
 			Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}, {"2", "Grace"}}, Nulls: [][]bool{{false, false}, {false, false}},
 		}}

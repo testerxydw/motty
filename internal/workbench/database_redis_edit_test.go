@@ -448,6 +448,7 @@ func TestDatabaseNativeWindowEditsRedisCompositeTypes(t *testing.T) {
 		t.Run(test.kind, func(t *testing.T) {
 			withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 				state := newTestState(t, testOptions(t))
+				state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 				client := &fakeDatabaseClient{
 					kind: dbclient.Redis,
 					result: dbclient.Result{
@@ -536,6 +537,7 @@ func TestDatabaseNativeWindowEditsRedisCompositeTypes(t *testing.T) {
 func TestDatabaseNativeWindowRedisScanPaginationAndMutationHistory(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		client := &fakeDatabaseClient{
 			kind: dbclient.Redis,
 			result: dbclient.Result{
@@ -650,6 +652,7 @@ func TestDatabaseNativeWindowRedisScanPaginationAndMutationHistory(t *testing.T)
 func TestDatabaseNativeWindowRedisDeleteLastFieldClosesEditor(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		gone := false
 		client := &fakeDatabaseClient{
 			kind: dbclient.Redis,
@@ -722,6 +725,7 @@ func TestDatabaseNativeWindowRedisDeleteLastFieldClosesEditor(t *testing.T) {
 func TestDatabaseNativeWindowEditsRedisHashAndKeepsLayoutClean(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
+		state.options.Post = func(fn func()) { application.Delivery().Post(fn) }
 		value := "old"
 		failRefresh := false
 		client := &fakeDatabaseClient{

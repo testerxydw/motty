@@ -21,6 +21,7 @@ const (
 	windowTabWorkspace
 	windowTabFile
 	windowTabDatabase
+	windowTabDocument
 	windowTabSettings
 )
 
@@ -36,6 +37,11 @@ func (state *State) baseTabCount() int {
 	count := len(state.workspaceTabs) + state.databaseTabCount()
 	for _, tab := range state.sftpTabs {
 		if tab != nil && !tab.closed {
+			count++
+		}
+	}
+	for _, doc := range state.documentTabs {
+		if doc != nil && !doc.closed && doc.inMainTab {
 			count++
 		}
 	}
@@ -61,6 +67,15 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 		}
 		if index == 0 {
 			return windowTab{kind: windowTabFile, id: tab.session.ID}, true
+		}
+		index--
+	}
+	for _, doc := range state.documentTabs {
+		if doc == nil || doc.closed || !doc.inMainTab {
+			continue
+		}
+		if index == 0 {
+			return windowTab{kind: windowTabDocument, id: doc.tabID}, true
 		}
 		index--
 	}
@@ -96,6 +111,22 @@ func (state *State) baseTabIndex(tab windowTab) int {
 				continue
 			}
 			if candidate.session.ID == tab.id {
+				return index
+			}
+			index++
+		}
+	case windowTabDocument:
+		index := len(state.workspaceTabs)
+		for _, candidate := range state.sftpTabs {
+			if candidate != nil && !candidate.closed {
+				index++
+			}
+		}
+		for _, candidate := range state.documentTabs {
+			if candidate == nil || candidate.closed || !candidate.inMainTab {
+				continue
+			}
+			if candidate.tabID == tab.id {
 				return index
 			}
 			index++
@@ -179,6 +210,10 @@ func (state *State) activeWindowTab() (windowTab, bool) {
 		if state.databaseTabIndex(state.databaseActiveTabID()) >= 0 {
 			return windowTab{kind: windowTabDatabase, id: state.databaseActiveTabID()}, true
 		}
+	case sectionDocument:
+		if state.documentTabIndex(state.activeDocumentTab) >= 0 {
+			return windowTab{kind: windowTabDocument, id: state.activeDocumentTab}, true
+		}
 	case sectionSettings:
 		if state.settingsTabShown() {
 			return windowTab{kind: windowTabSettings}, true
@@ -200,6 +235,8 @@ func (state *State) activateWindowTab(tab windowTab) bool {
 		return state.activateSFTPTab(tab.id)
 	case windowTabDatabase:
 		return state.activateDatabaseTab(tab.id)
+	case windowTabDocument:
+		return state.activateDocumentTab(tab.id)
 	case windowTabSettings:
 		return state.activateSettingsTab()
 	}
@@ -313,6 +350,14 @@ func (state *State) windowTabOptionsOrdered() []components.TabOption {
 		case windowTabDatabase:
 			if window := state.databaseWindowByID(tab.id); window != nil {
 				options = append(options, components.TabOption{ID: databaseTabID(tab.id), Label: state.databaseTabTitle(window)})
+			}
+		case windowTabDocument:
+			id := documentTabID(tab.id)
+			for _, option := range state.fileTabOptions {
+				if option.ID == id {
+					options = append(options, option)
+					break
+				}
 			}
 		case windowTabSettings:
 			options = append(options, components.TabOption{ID: hitSettingsTab, Label: state.messages.NavSettings})

@@ -693,8 +693,17 @@ func (state *State) shortcut(event gfx.KeyEvent, chord keymap.Chord) gfx.EventRe
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	// Plain and Alt/Shift bindings must leave ordinary text editing usable.
+	// The assistant toggle is the one exception: opening the panel puts the
+	// keyboard in its message box, and on Windows and Linux the default chord
+	// (Alt+Shift+A) has no Control/Command, so this guard would swallow the
+	// very chord that opened the panel. Only the bound toggle, only its Alt
+	// chord, and only over the assistant's own text inputs pass; a plain or
+	// Shift-only binding still types into the box, and every other field keeps
+	// Alt/Shift chords for text.
 	if chord.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) == 0 && state.shortcutTextInput(event.Target) {
-		return gfx.EventResult{}
+		if !(action == shortcutAssistant && chord.Modifiers&gfx.ModifierAlt != 0 && inAIPanel(event.Target)) {
+			return gfx.EventResult{}
+		}
 	}
 	if result := state.remoteSearchShortcut(event); result.Handled {
 		return result
@@ -716,6 +725,9 @@ func (state *State) shortcut(event gfx.KeyEvent, chord keymap.Chord) gfx.EventRe
 		return result
 	}
 	if result, handled := state.databaseTabShortcut(event); handled {
+		return result
+	}
+	if result, handled := state.documentTabShortcut(event); handled {
 		return result
 	}
 	if result := state.noteEditingKey(event); result.Handled {
@@ -848,8 +860,9 @@ func (state *State) terminalPasteChord() keymap.Chord {
 func (state *State) shortcutTextInput(target gfx.ID) bool {
 	context := app.TextInputContext{ID: target}
 	return state.EditorFor(target) != nil || state.SFTPTabInput(context) != nil ||
-		state.DatabaseTabInput(context) != nil || state.SFTPInput(context) != nil ||
-		state.RemoteToolsInput(context) != nil || state.AIPanelInput(context) != nil
+		state.DatabaseTabInput(context) != nil || state.DocumentTabInput(context) != nil ||
+		state.SFTPInput(context) != nil || state.RemoteToolsInput(context) != nil ||
+		state.AIPanelInput(context) != nil
 }
 
 // tabNumberShortcut jumps to the tab the pressed digit names. A digit with no
@@ -1258,7 +1271,7 @@ func (state *State) sftpEditorClipboardShortcut(event gfx.KeyEvent, action short
 		return gfx.EventResult{}, false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || session.files == nil || (session.files.editPath == "" && session.files.dialog == sftpDialogNone) {
+	if !ok || session.files == nil || (session.files.editPath == "" && !session.files.dialogOpen()) {
 		return gfx.EventResult{}, false
 	}
 	_, target, embedded := state.decodePaneHit(event.Target)
