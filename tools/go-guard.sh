@@ -1,50 +1,65 @@
 #!/usr/bin/env bash
-# 本地 Go 命令强制入口：把构建缓存与模块缓存放在 /tmp 受控目录，禁止写入
-# HOME 下已膨胀的 go-build / go/pkg/mod，并按上限回收，防止持久分区被写满。
+# 本地 Go 命令强制入口：构建缓存单次即弃；模块缓存复用 /tmp 并设上限回收。
 # 用法：tools/go-guard.sh go test ./internal/workbench
 set -euo pipefail
 
 GUARD_ROOT="${MOTTY_GO_GUARD_ROOT:-/tmp/motty-go-guard}"
-BUILD_CACHE="$GUARD_ROOT/build"
 MOD_CACHE="$GUARD_ROOT/mod"
-GOPATH_DIR="$GUARD_ROOT/gopath"
-MAX_BUILD_MB="${MOTTY_GOCACHE_MAX_MB:-1024}"
 MAX_MOD_MB="${MOTTY_GOMODCACHE_MAX_MB:-1536}"
 
 if [ "$#" -eq 0 ]; then
 	echo "usage: $0 <command> [args...]" >&2
 	exit 2
 fi
-
-mkdir -p "$BUILD_CACHE" "$MOD_CACHE" "$GOPATH_DIR"
-
-# 模块缓存从本机已有副本只读播种一次；之后所有写入都落在 /tmp，
-# 持久目录只被读取，不再增长。tmpfs 重启后清空则重新播种。
-SEED_MOD="${MOTTY_GO_SEED_MOD:-/home/dp25/go/pkg/mod}"
-if [ ! -f "$MOD_CACHE/.seeded" ] && [ -d "$SEED_MOD/cache/download" ]; then
-	cp -a "$SEED_MOD/." "$MOD_CACHE/"
-	touch "$MOD_CACHE/.seeded"
+if [ -z "$GUARD_ROOT" ] || [ "$GUARD_ROOT" = "/" ] || [ "${GUARD_ROOT#/}" = "$GUARD_ROOT" ]; then
+	echo "MOTTY_GO_GUARD_ROOT must be an absolute path other than /" >&2
+	exit 2
 fi
 
-# 缓存可重建；超限时整目录回收，优先保住持久分区。
-dir_mb() { du -sm "$1" 2>/dev/null | cut -f1; }
-for entry in "$BUILD_CACHE:$MAX_BUILD_MB" "$MOD_CACHE:$MAX_MOD_MB"; do
-	dir="${entry%%:*}"
-	limit="${entry##*:}"
-	if [ "$(dir_mb "$dir")" -gt "$limit" ]; then
-		find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-	fi
+mkdir -p "$GUARD_ROOT"
+
+# 模块缓存目录是只读的，删除前恢复属主写权限。
+make_writable() {
+	find "$1" -type d -exec chmod u+w {} + 2>/dev/null || true
+}
+
+# 旧固定目录与陈旧运行目录都可重建，直接回收；mod 保留复用。
+make_writable "$GUARD_ROOT"
+for legacy in build gopath tmp gocache gomodcache; do
+	rm -rf "$GUARD_ROOT/$legacy" || true
 done
+find "$GUARD_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 -exec rm -rf {} + || true
 
-export GOCACHE="$BUILD_CACHE"
-export GOMODCACHE="$MOD_CACHE"
-export GOPATH="$GOPATH_DIR"
-export GOTMPDIR="$GUARD_ROOT/tmp"
-mkdir -p "$GOTMPDIR"
-
-# 调用方未带 Go 在 PATH 时，补上本机已安装的工具链。
-if ! command -v "$1" >/dev/null 2>&1 && [ -x /home/dp25/.local/opt/go1.26.11/bin/"$1" ]; then
-	export PATH="/home/dp25/.local/opt/go1.26.11/bin:$PATH"
+# 模块缓存超限时整目录回收，下次从远端重新下载；有其他 guard 命令在跑时推迟到下次。
+mkdir -p "$MOD_CACHE"
+dir_mb() { du -sm "$1" 2>/dev/null | cut -f1; }
+active_run="$(find "$GUARD_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -print -quit 2>/dev/null)"
+if [ -z "$active_run" ] && [ "$(dir_mb "$MOD_CACHE")" -gt "$MAX_MOD_MB" ]; then
+	make_writable "$MOD_CACHE"
+	rm -rf "$MOD_CACHE" || true
+	mkdir -p "$MOD_CACHE"
 fi
 
-exec "$@"
+RUN_ROOT="$(mktemp -d "$GUARD_ROOT/run.XXXXXX")"
+cleanup() {
+	make_writable "$RUN_ROOT"
+	rm -rf "$RUN_ROOT" || true
+}
+trap cleanup EXIT
+
+export GOCACHE="$RUN_ROOT/build"
+export GOMODCACHE="$MOD_CACHE"
+export GOPATH="$RUN_ROOT/gopath"
+export GOTMPDIR="$RUN_ROOT/tmp"
+mkdir -p "$GOCACHE" "$GOPATH" "$GOTMPDIR"
+
+# 远端是依赖唯一来源；本地不播种 HOME 缓存，也不下载 toolchain 模块。
+export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
+export GOTOOLCHAIN=local
+export PATH="/home/dp25/.local/opt/go1.26.11/bin:$PATH"
+
+set +e
+"$@"
+status=$?
+set -e
+exit "$status"

@@ -704,16 +704,15 @@ UI 路径再用无头 `layout`/`texts` 或 `shot` 验证行为不变；涉及终
 ## 6. 复现
 
 ```sh
-# 全量 benchmark（临时 GOCACHE 以避开沙箱对 ~/Library/Caches 的限制）
-export GOCACHE=/tmp/motty-gocache
-go test -tags vivahead ./... -run '^$' -bench . -benchmem -benchtime 200ms -count 1
+# 全量 benchmark（缓存由 guard 单次隔离，结束即回收）
+tools/go-guard.sh go test -tags vivahead ./... -run '^$' -bench . -benchmem -benchtime 200ms -count 1
 
 # 关键热点 + profile
-go test -tags vivahead ./internal/workbench -run '^$' \
+tools/go-guard.sh go test -tags vivahead ./internal/workbench -run '^$' \
   -bench 'BenchmarkPaintTerminalFlood$|BenchmarkPrepareALogLine$|BenchmarkSaveNothingShared$' \
   -benchtime 3s -cpuprofile /tmp/motty.cpu -memprofile /tmp/motty.mem
-go tool pprof -top -nodecount=30 /tmp/motty.cpu
-go tool pprof -top -alloc_space -nodecount=20 /tmp/motty.mem
+tools/go-guard.sh go tool pprof -top -nodecount=30 /tmp/motty.cpu
+tools/go-guard.sh go tool pprof -top -alloc_space -nodecount=20 /tmp/motty.mem
 
 # 终端解析
 go test ./internal/term -run '^$' -bench 'BenchmarkWrite' -benchtime 3s \

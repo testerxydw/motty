@@ -105,10 +105,10 @@ git diff --name-only "$(git merge-base HEAD upstream/main)" HEAD -- internal/wor
 
 ## 本地动作磁盘占用分级与 CI 构建纪律（强制，优先于上一节）
 
-以本地磁盘占用为界划分动作。只读静态检查与单元测试只写入可清理的构建缓存（GOCACHE，增量、可用 `go clean -cache` 回收；模块缓存 GOMODCACHE 一次性下载且本机已存在，跑测试不会重复下载依赖），不产生大量持久数据，予以放行；编译、构建与打包会持续向 `build/` 与缓存写入大量持久产物，禁止在本地执行，统一交给 GitHub Actions 工作流，本地只做安装后的功能与 UI 验收。
+以本地磁盘占用为界划分动作。遵循「可再生物不落盘、需重复下载留 `/tmp` 且设上限」：Go 构建缓存（GOCACHE）与临时目录只在单次命令期间存在，命令结束即回收；模块缓存（GOMODCACHE）保留在 `/tmp` 复用，超过上限时整目录回收并从远端 `GOPROXY` 重新下载，不再从 HOME 播种副本。本地只保留源码与验收证据，不保留可重建缓存；编译、构建与打包产生的持久产物一律交给 CI。
 
 - **放行**：`gofmt -l`、`git diff --check`、`go vet`、定向 `go test`、`go test ./...`、定向包 `go test -race`。这些动作不产生持久构建产物。
-- **Go 缓存强制隔离（不可绕过）**：本机 `/persistent/home/dp25/.cache/go-build`（当前约 4.7G）与 `/persistent/home/dp25/go/pkg/mod`（约 1.3G）所在的持久分区已接近满，禁止任何本地 Go 命令继续写入。所有 `go` 子命令必须通过 `tools/go-guard.sh go ...` 执行；该脚本把 `GOCACHE`、`GOMODCACHE`、`GOPATH`、`GOTMPDIR` 全部改到 `/tmp/motty-go-guard/`，模块缓存从已有副本只读播种一次，并按 `MOTTY_GOCACHE_MAX_MB`（默认 1024）/ `MOTTY_GOMODCACHE_MAX_MB`（默认 1536）上限自动回收。直接裸跑 `go vet` / `go test` / `go env` 视为违反本节；`ci-test-deb.sh` 也必须走该入口。
+- **Go 缓存强制隔离（不可绕过）**：本机 `/persistent/home/dp25/.cache/go-build`（当前约 4.7G）与 `/persistent/home/dp25/go/pkg/mod`（约 1.3G）所在的持久分区已接近满，禁止任何本地 Go 命令继续写入。所有 `go` 子命令必须通过 `tools/go-guard.sh go ...` 执行；该脚本为每次调用在 `/tmp/motty-go-guard/run.XXXXXX` 建独立目录承载 `GOCACHE`/`GOPATH`/`GOTMPDIR`，结束即回收；`GOMODCACHE` 固定为 `/tmp/motty-go-guard/mod` 复用，按 `MOTTY_GOMODCACHE_MAX_MB`（默认 1536）上限回收，超限时若无其他 guard 命令在运行则清空并从远端重新下载。启动时清理旧固定目录与超过 24 小时的遗留运行目录。依赖固定走远端 `GOPROXY=https://goproxy.cn,direct`，工具链固定为本地 `/home/dp25/.local/opt/go1.26.11/bin` 并设 `GOTOOLCHAIN=local`，不下载 `golang.org/toolchain` 模块。裸跑 `go vet` / `go test` / `go env` 视为违反本节；`ci-test-deb.sh` 也必须走该入口。模块缓存复用使常规测试不必每条命令重新下载；只有超限重置才会重新拉取。
 - **禁止**：`go build`（含 `go build -o`）、`make`/`make check`、`tools/test-deb.sh`、为界面验证触发的本地编译等一切产生持久构建产物的动作；其结果不得作为交付证据。
 - 推送分支或标签触发 GitHub 工作流，由 CI 完成静态检查、单元测试、竞态检测、发行构建与 Debian 打包。
 - 从该工作流的 artifacts 或 Releases 下载构建好的 `.deb`，核对版本、`BUILD-INFO.txt`、包内二进制与 `SHA256SUMS`，再安装到目标机器。
