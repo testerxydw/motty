@@ -61,10 +61,14 @@ func (state *State) declareDatabaseTab() {
 	})
 }
 
-func (state *State) declareDatabaseBarTab(window *databaseWindow, probe bool, geometry barGeometry, first, scroll float32) barTab {
+func (state *State) declareDatabaseBarTab(window *databaseWindow, probe bool, geometry barGeometry, index int, first, scroll float32) barTab {
 	chrome := &state.chrome
 	id, closeID := databaseTabID(window.id), databaseTabCloseID(window.id)
 	if probe {
+		width := barTabMax
+		if index >= 0 && index < len(geometry.tabWidths) {
+			width = geometry.tabWidths[index]
+		}
 		minimum := barTabMin
 		if geometry.locked {
 			minimum += 18
@@ -72,7 +76,7 @@ func (state *State) declareDatabaseBarTab(window *databaseWindow, probe bool, ge
 		if geometry.numbers {
 			minimum += tabNumberMinExtra
 		}
-		tab := ui.Slot().Width(barTabMax).MinWidth(minimum).Height(barTabHeight).Shrink(1).MarginSides(0, barGap, 0, 0)
+		tab := ui.Slot().Width(width).MinWidth(minimum).Height(barTabHeight).Shrink(1).MarginSides(0, barGap, 0, 0)
 		chrome.probeTabs = append(chrome.probeTabs, tab)
 		return barTab{}
 	}
@@ -96,7 +100,7 @@ func (state *State) declareDatabaseBarTab(window *databaseWindow, probe bool, ge
 	label := state.databaseTabTitle(window)
 	entry.label = label
 	entry.glided, entry.glideScroll = true, gfx.Point{X: scroll}
-	entry.box = ui.Row().Size(geometry.tabWidth, barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
+	entry.box = ui.Row().Size(geometry.widthAt(index), barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
 		Glide(tabGlideMotion, gfx.Point{X: scroll}).HitOutset(barTabReach, 0, barTabReach, 0).PadSides(0, 3, 0, 4).Items(ui.Center).Radius(radius.item).Border(1, edge).Background(fill).
 		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active, Hint: label}).Children(func() {
 		entry.badge = ui.Slot().Size(20, 20).MarginSides(0, 7, 0, 0)

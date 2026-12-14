@@ -685,6 +685,10 @@ func (state *State) windowTabRequestedWidths(canvas *gfx.Canvas) []float32 {
 					break
 				}
 			}
+		case windowTabDatabase:
+			if window := state.databaseWindowByID(tab.id); window != nil {
+				label = state.databaseTabTitle(window)
+			}
 		case windowTabDocument:
 			if doc := state.documentTabByID(tab.id); doc != nil {
 				label, light = state.documentTabTitle(doc), false
@@ -1297,7 +1301,7 @@ func (state *State) declareWindowBar(bar *windowBar, probe, backdrop bool, geome
 						if firstPending {
 							first, firstPending = -scroll, false
 						}
-						bar.tabs = append(bar.tabs, state.declareDatabaseBarTab(databaseTab, probe, geometry, first, scroll))
+						bar.tabs = append(bar.tabs, state.declareDatabaseBarTab(databaseTab, probe, geometry, len(bar.tabs), first, scroll))
 						if settingsPlace == baseIndex+1 {
 							bar.tabs = append(bar.tabs, state.declareSettingsTab(probe, geometry, len(bar.tabs), 0, scroll))
 							settingsDeclared = true
