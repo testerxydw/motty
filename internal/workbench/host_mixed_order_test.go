@@ -30,10 +30,15 @@ func (state *State) setGroupHostGap(name string, gap int) {
 }
 
 // rowLabels lists each painted row as "group:<name>" or the host label, so a
-// test reads the order the user sees.
+// test reads the order the user sees. The fork appends the database group to
+// the same rows; those rows are not part of the hosts' order, so they are
+// skipped instead of read through the host slice.
 func rowLabels(state *State) []string {
 	labels := make([]string, 0, len(state.hostTreeRows))
 	for _, row := range state.hostTreeRows {
+		if row.Kind == hostTreeDatabase {
+			continue
+		}
 		if row.Kind == hostTreeGroup {
 			labels = append(labels, "group:"+state.hostGroups[row.GroupIndex].Name)
 			continue
