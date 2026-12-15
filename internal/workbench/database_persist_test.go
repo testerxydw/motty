@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"path/filepath"
@@ -12,6 +13,24 @@ import (
 	"motty/internal/configstore"
 	"motty/internal/dbclient"
 )
+
+func jsonOf(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func vaultValue(t *testing.T, state *State, name string) (string, bool) {
+	t.Helper()
+	value, found, err := state.secrets.vault.Get(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value, found
+}
 
 func richDatabaseState() savedState {
 	return savedState{

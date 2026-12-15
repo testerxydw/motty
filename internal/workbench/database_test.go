@@ -40,6 +40,29 @@ func addDatabaseProfile(t *testing.T, state *State, name, password string) datab
 	return profile
 }
 
+func showIdentities(state *State) {
+	state.activeSection = sectionKeys
+	state.keychainTab = keychainIdentities
+	state.modal = modalNone
+}
+
+func addCredential(t *testing.T, state *State, name, password string) credential {
+	t.Helper()
+	showIdentities(state)
+	state.Click(hitCredentialAdd)
+	typeInto(state, hitCredentialName, name)
+	typeInto(state, hitCredentialPassword, password)
+	state.Click(hitCredentialSubmit)
+	if state.modal != modalNone {
+		t.Fatalf("the dialog stayed open: %q", state.credentialForm.dialogError)
+	}
+	entry, ok := state.credentials[len(state.credentials)-1], true
+	if !ok || entry.Name != name {
+		t.Fatalf("credentials = %+v", state.credentials)
+	}
+	return entry
+}
+
 func TestDatabaseProfileDialogEnablesEditableFields(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.activeSection = sectionDatabases

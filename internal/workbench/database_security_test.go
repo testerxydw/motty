@@ -689,6 +689,14 @@ func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 	}
 }
 
+func canvasTexts(canvas *gfx.Canvas) []string {
+	texts := make([]string, 0, len(canvas.Texts()))
+	for _, text := range canvas.Texts() {
+		texts = append(texts, text.Value)
+	}
+	return texts
+}
+
 func TestClosedDatabaseCategoryExcludesProfilesAndPasswords(t *testing.T) {
 	scope := newSyncScope([]syncCategory{syncCategoryDatabases})
 	if scope.allowsRecord(kindDatabaseProfile) {

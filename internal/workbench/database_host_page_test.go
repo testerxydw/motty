@@ -8,6 +8,21 @@ import (
 	"motty/internal/dbclient"
 )
 
+func newTabState(t *testing.T) *State {
+	t.Helper()
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	return state
+}
+
+func newTabClick(t *testing.T, state *State, id gfx.ID) {
+	t.Helper()
+	var canvas gfx.Canvas
+	canvas.BeginEventPass(id, gfx.ClickInfo{})
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	canvas.EndEventPass()
+}
+
 // hostPageState returns a state with hosts and saved database profiles, on the
 // hosts page with its list and side tree open.
 func hostPageState(t *testing.T, profiles int) *State {

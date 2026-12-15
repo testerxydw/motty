@@ -717,7 +717,7 @@ func (w *databaseWindow) connect() {
 		return
 	}
 	if w.owner.shareConnections == shareConnectionsOn {
-		w.connection, _ = w.owner.shareFrom(s, host)
+		w.connection, _ = w.owner.shareFrom(s, host, 0)
 	}
 	if w.connection == nil {
 		w.connection = w.owner.options.Dial(config)

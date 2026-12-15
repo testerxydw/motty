@@ -3,6 +3,8 @@ package workbench
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
 	"motty/internal/dbclient"
+	layoutcore "motty/internal/workspace"
 	"slices"
 )
 
@@ -212,6 +215,92 @@ func TestDatabaseSchemaSurvivesTableEnumerationFailure(t *testing.T) {
 	if !foundDatabase {
 		t.Fatal("successfully enumerated databases disappeared after the table query failed")
 	}
+}
+
+func fourTabs(t *testing.T) (*State, []layoutcore.WorkspaceID) {
+	t.Helper()
+	state := newTestState(t, testOptions(t))
+	for range 4 {
+		openEmptyTab(state)
+	}
+	state.Paint(&gfx.Canvas{}, gfx.Size{Width: 1400, Height: 900})
+	var ids []layoutcore.WorkspaceID
+	for _, tab := range state.deck.Workspaces(nil) {
+		ids = append(ids, tab.ID)
+	}
+	return state, ids
+}
+
+func windowTabOrder(state *State) []windowTab {
+	tabs := make([]windowTab, 0, state.windowTabCount())
+	for index := 0; index < state.windowTabCount(); index++ {
+		if tab, ok := state.windowTabAt(index); ok {
+			tabs = append(tabs, tab)
+		}
+	}
+	return tabs
+}
+
+func openSFTPTabFixture(t *testing.T) (*State, *Session, *sftpWindow, *workbenchSFTPRemote, string) {
+	t.Helper()
+	state, source, _, remote := openTestSFTP(t)
+	state.sftpOpenMode = sftpOpenTab
+	state.openSFTPWindow(source)
+	w := state.sftpWindows[source.ID]
+	if w == nil || len(state.sftpTabs) != 1 || state.activeSFTPTab != source.ID {
+		t.Fatalf("file tab = manager %v, tabs %d, active %d", w != nil, len(state.sftpTabs), state.activeSFTPTab)
+	}
+	waitSFTPTab(t, state, w, func() bool { return !w.view.busy && len(w.view.rows) == 2 })
+
+	localDir := t.TempDir()
+	localFile := filepath.Join(localDir, "local.yml")
+	if err := os.WriteFile(localFile, []byte("name: local\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.navigate(true, localDir)
+	waitSFTPTab(t, state, w, func() bool {
+		return !w.view.busy && w.view.lfolder.path == localDir && len(w.view.lfolder.rows) == 1
+	})
+	return state, source, w, remote, localDir
+}
+
+func waitSFTPTab(t *testing.T, state *State, w *sftpWindow, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		state.Wake()
+		if ready() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("file tab did not settle: busy=%t local=%q remote=%q error=%q",
+		w.view.busy, w.view.lfolder.path, w.view.path, w.view.errorText)
+}
+
+func pickerRowLabels(state *State) []string {
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	var labels []string
+	for _, hit := range canvas.Hits() {
+		if hit.ID.Scope() == hitCommandPaletteItems || hit.ID.Scope() == hitCommandPaletteHeaders {
+			labels = append(labels, hit.Label)
+		}
+	}
+	return labels
+}
+
+func clickPickerRow(t *testing.T, state *State, label string) {
+	t.Helper()
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	for _, hit := range canvas.Hits() {
+		if hit.ID.Scope() == hitCommandPaletteItems && hit.Label == label {
+			state.Click(hit.ID)
+			return
+		}
+	}
+	t.Fatalf("the picker has no row for %q", label)
 }
 
 func TestDatabaseTabsShareOrderCyclingAndCloseSelection(t *testing.T) {
