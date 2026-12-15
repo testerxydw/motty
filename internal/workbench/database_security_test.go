@@ -688,3 +688,13 @@ func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 		t.Fatal("accepting the dialog did not turn production protection off")
 	}
 }
+
+func TestClosedDatabaseCategoryExcludesProfilesAndPasswords(t *testing.T) {
+	scope := newSyncScope([]syncCategory{syncCategoryDatabases})
+	if scope.allowsRecord(kindDatabaseProfile) {
+		t.Fatal("closed database category still exchanges database profiles")
+	}
+	if scope.allowsSecret(databaseSecretName("database_test")) {
+		t.Fatal("closed database category still exchanges database passwords")
+	}
+}
