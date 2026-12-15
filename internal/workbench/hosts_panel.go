@@ -117,9 +117,10 @@ type hostsPanelRowDrawer struct {
 	owner *State
 	index int
 	fn    func(*ui.DrawContext)
+	// A drawer can be reused for another host as the tree scrolls. Cache by
+	// displayed content so steady paints don't rebuild each row's hint.
+	tagLabel, tags, notes, hint string
 }
-
-func (d *hostsPanelRowDrawer) paint(ctx *ui.DrawContext) { d.owner.paintHostsPanelRow(ctx, d.index) }
 
 // hostsPanelWidth is the panel's width inside a content area of the given width.
 func (state *State) hostsPanelWidth(frameWidth float32) float32 {
@@ -245,7 +246,7 @@ func (state *State) rebuildHostsPanelRows() {
 		panel.rows = panel.rows[:0]
 	}
 	state.sortHostIndexes(panel.hosts)
-	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded, true)
+	panel.rows = state.appendHostTreeRows(panel.rows[:0], panel.hosts, &panel.groups, state.namedHostGroups() == 0, false, "", panel.groups.expanded, true, false)
 	// Database rows are built from the same search words, but keep the profile
 	// index so a hit always names the bookmark the row was built from.
 	state.appendDatabaseHostsPanelRows(panel, panel.groups.words)
@@ -499,9 +500,31 @@ func (panel *hostsPanel) drawer(state *State, index int) *hostsPanelRowDrawer {
 	return d
 }
 
-// paintHostsPanelRow paints a host row's badge and light at the two ends of the
+func (d *hostsPanelRowDrawer) tooltip(host Host) string {
+	state := d.owner
+	if state.hostPrivacy.enabled || state.hostSort.enabled {
+		return ""
+	}
+	notes := state.hostNotesTooltip(host)
+	tags := strings.TrimSpace(host.Tags)
+	if tags == "" {
+		return notes
+	}
+	label := state.messages.FieldTags
+	if d.tagLabel != label || d.tags != tags || d.notes != notes {
+		d.tagLabel, d.tags, d.notes = label, tags, notes
+		d.hint = label + ": " + tags
+		if notes != "" {
+			d.hint = truncateHostNotesTooltip(d.hint + "\n" + notes)
+		}
+	}
+	return d.hint
+}
+
+// paint draws a host row's badge and light at the two ends of the
 // row's room.
-func (state *State) paintHostsPanelRow(d *ui.DrawContext, index int) {
+func (row *hostsPanelRowDrawer) paint(d *ui.DrawContext) {
+	state, index := row.owner, row.index
 	entry, ok := state.hostsPanelEntry(index)
 	if !ok {
 		return
@@ -514,7 +537,7 @@ func (state *State) paintHostsPanelRow(d *ui.DrawContext, index int) {
 		return
 	}
 	host := state.hosts[entry.HostIndex]
-	if tip := state.hostNotesTooltip(host); tip != "" {
+	if tip := row.tooltip(host); tip != "" {
 		d.Canvas.HintSince(gfx.Mark{}, state.hostsPanel.tree.RowID(index), tip)
 	}
 	room := d.Rect

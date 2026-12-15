@@ -388,6 +388,18 @@ func (w *databaseWindow) paintResultHighlights(d *ui.DrawContext) {
 	dark := w.owner.pal.dark
 	size, weight := d.Theme.Metrics.FontSizeM, gfx.WeightRegular
 	style := gfx.TextStyle{Size: size, Weight: weight}
+	// DrawOver 在 Viva 弹掉表格子节点的裁剪后运行，CellRect 又只给整格坐标；
+	// 这里按表头下方恢复表格视口，避免高亮落到左侧面板或表头。
+	body := d.Rect
+	if header, ok := w.table.HeaderRect(0); ok {
+		body.Y = header.Y + header.Height
+		body.Height = d.Rect.Y + d.Rect.Height - body.Y
+	}
+	if body.Width <= 0 || body.Height <= 0 {
+		return
+	}
+	d.Canvas.Clip(body)
+	defer d.Canvas.Unclip()
 	var marks []highlight.Color
 	for row := 0; row < w.rows.Len(); row++ {
 		for column := 1; column < len(w.columns); column++ {
