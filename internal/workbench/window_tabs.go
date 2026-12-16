@@ -117,11 +117,6 @@ func (state *State) baseTabIndex(tab windowTab) int {
 		}
 	case windowTabDocument:
 		index := len(state.workspaceTabs)
-		for _, candidate := range state.sftpTabs {
-			if candidate != nil && !candidate.closed {
-				index++
-			}
-		}
 		for _, candidate := range state.documentTabs {
 			if candidate == nil || candidate.closed || !candidate.inMainTab {
 				continue

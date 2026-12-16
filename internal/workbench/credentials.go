@@ -542,7 +542,7 @@ func (state *State) hostOffersCredential() bool {
 	switch editor.protocol {
 	case protocolSSH:
 		return editor.auth.usesPassword()
-	case protocolVNC, protocolRDP:
+	case protocolVNC, protocolRDP, protocolSPICE:
 		return true
 	}
 	return false

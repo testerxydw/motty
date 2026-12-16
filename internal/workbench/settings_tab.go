@@ -83,9 +83,6 @@ func (state *State) closeSettingsTab() {
 		case len(state.documentTabs) > 0:
 			state.activeDocumentTab = state.documentTabs[len(state.documentTabs)-1].tabID
 			state.setActiveSection(sectionDocument)
-		case len(state.sftpTabs) > 0:
-			state.activeSFTPTab = state.sftpTabs[len(state.sftpTabs)-1].session.ID
-			state.setActiveSection(sectionSFTP)
 		case state.deck.ActiveWorkspace() != 0:
 			state.setActiveSection(sectionTerminal)
 		default:

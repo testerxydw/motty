@@ -303,6 +303,8 @@ type ToolsMessages struct {
 	WordSeparatorsPlaceholder  string
 	RightClickPasteRow         string
 	RightClickPasteDescription string
+	CtrlVPasteRow              string
+	CtrlVPasteDescription      string
 	InputClickRow              string
 	InputClickDescription      string
 	LinkPlainClickRow          string
@@ -608,17 +610,11 @@ type ToolsMessages struct {
 	// The file panel.
 	CatFiles                                       string
 	FilesPanelAutoOpen                             string
+	FilesPinnedTab                                 string
+	FilesPinnedTabDescription                      string
 	FilesDirectoryTree                             string
 	FilesPreviewLimit                              string
 	FilesPreviewLimitDescription                   string
-	FilesWindowOrder                               string
-	FilesWindowOrderDescription                    string
-	FilesWindowLocalLeft                           string
-	FilesWindowRemoteLeft                          string
-	FilesOpenMode                                  string
-	FilesOpenModeDescription                       string
-	FilesOpenWindow                                string
-	FilesOpenTab                                   string
 	PanelMoveLeft, PanelMoveRight, PanelMoveBottom string
 	FilesParallel                                  string
 	FilesPathInput                                 string
@@ -1084,8 +1080,13 @@ type ToolsMessages struct {
 	RemoteColSize                   string
 	RemoteColInUse                  string
 	RemoteColUsage                  string
+	RemoteColContainers             string
 	RemoteUnused                    string
 	RemoteImageInUseRemove          string
+	RemoteVolumeInUseRemove         string
+	RemoteVolumeUsageUnknown        string
+	RemoteVolumeUsagePartialFmt     string
+	RemoteVolumeUsageFailedFmt      string
 	RemoteColCreated                string
 	RemoteColSubnet                 string
 	RemoteColDriver                 string
@@ -1367,6 +1368,7 @@ type ToolsMessages struct {
 	HostFieldTags                     string
 	HostFieldNotes                    string
 	HostFieldStatus                   string
+	HostResetWidths                   string
 	BgGroup                           string
 	BgRow                             string
 	BgRowNone                         string

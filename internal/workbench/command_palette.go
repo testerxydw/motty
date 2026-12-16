@@ -9,6 +9,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/text/pinyin"
 	"github.com/vivaui/viva/ui"
 
 	"motty/internal/fuzzy"
@@ -23,6 +24,7 @@ var (
 	hitCommandPaletteDismiss = tree.ID(commandPaletteHits, "command-palette-dismiss")
 	hitCommandPaletteClose   = tree.ID(commandPaletteHits, "command-palette-close")
 	hitCommandPaletteSearch  = tree.ID(commandPaletteHits, "command-palette-search")
+	hitCommandPaletteSFTP    = tree.ID(commandPaletteHits, "command-palette-sftp")
 	hitSnippetPickerAdd      = tree.ID(commandPaletteHits, "snippet-picker-add")
 	hitCommandPaletteItems   = tree.Sub(commandPaletteHits, tree.Name("command-palette-items"))
 	// The group headings of the new-tab picker are places too: the pointer over
@@ -39,8 +41,11 @@ type commandPaletteEntry struct {
 	hostHint    string // tags and notes, with the login time in recent order
 	detail      string // shown after the label, muted (a host's address)
 	command     string // snippet command text searched alongside label and detail
-	search      string
-	target      gfx.ID
+	// pinyin is the snippet name searched by its pinyin initials or syllables,
+	// as the connect picker searches host names; empty for every other row.
+	pinyin string
+	search string
+	target gfx.ID
 	// searchOnly rows answer the search without appearing in the unfiltered
 	// list. The shells behind the Local Terminal row use this: one line until
 	// the user expands it, but typing "bash" still finds the shell.
@@ -215,6 +220,9 @@ func (state *State) rebuildCommandPalette() {
 			palette.add(messages.SettingsInterfaceTerminalOnlyOff, hitTerminalOnlyToggle)
 		}
 	}
+	if state.sftpManagersAvailable() {
+		palette.add(messages.SFTPWindow.Title, hitCommandPaletteSFTP)
+	}
 	state.devAddPaletteCommands(palette)
 	if state.options.NewWindow != nil {
 		palette.add(messages.NewWindow, hitNewWindow)
@@ -292,6 +300,7 @@ func (state *State) rebuildCommandPalette() {
 			palette.addDetailed(fmt.Sprintf(messages.Tools.SnippetPaletteFmt, entry.Name), snippetDetail(&entry), hitSnippetSendList.At(index))
 			last := &palette.entries[len(palette.entries)-1]
 			last.primary = entry.Name
+			last.pinyin = entry.Name
 			last.setCommand(entry.Command)
 		}
 	}
@@ -402,7 +411,26 @@ func scorePaletteEntry(index int, entry *commandPaletteEntry, compiled fuzzy.Que
 	if wordHit {
 		return commandPaletteMatch{index: index, tier: paletteMatchExtra, score: 0, length: len(entry.search)}, true
 	}
+	if entry.pinyin != "" && matchesPinyinWords(entry.pinyin, words) {
+		return commandPaletteMatch{index: index, tier: paletteMatchPrimary, score: 0, length: len(primary)}, true
+	}
 	return commandPaletteMatch{}, false
+}
+
+// matchesPinyinWords reports whether every keyword spells the name in pinyin,
+// the way the connect picker searches hosts, so "gj" finds 关机. A keyword that
+// is not lower-case Latin letters or digits is left to the text search; words
+// arrive lowercased from the palette query.
+func matchesPinyinWords(name string, words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	for _, word := range words {
+		if !pinyinKeyword(word) || !pinyin.Match(name, word) {
+			return false
+		}
+	}
+	return true
 }
 
 func (state *State) refreshCommandPalette() {

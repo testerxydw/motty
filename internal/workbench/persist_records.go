@@ -302,6 +302,7 @@ var syncedSettings = map[string]bool{
 	"connection_keepalive_seconds": true,
 	"connection_keepalive_off":     true,
 	"connection_reconnect":         true,
+	"monitor_panel_auto_open":      true,
 	"close_on_end":                 true,
 	"terminal_clipboard":           true,
 	"terminal_cursor_steady":       true,
@@ -348,6 +349,8 @@ var syncedSettings = map[string]bool{
 	// The host list's hidden columns are chosen like the file browser's
 	// (sftp_columns) and the host tags it hides (hidden_host_tags).
 	"hidden_host_fields":          true,
+	"host_column_widths":          true,
+	"host_column_fits":            true,
 	"terminal_password_hint":      true,
 	"terminal_close_confirm":      true,
 	"close_window_confirm":        true,
@@ -365,6 +368,7 @@ var syncedSettings = map[string]bool{
 	"sftp_default_sort":           true,
 	"sftp_window_order":           true,
 	"sftp_open_mode":              true,
+	"sftp_pinned_tab":             true,
 	"sftp_directory_tree":         true,
 	"sftp_rename_on_click":        true,
 	"sftp_hidden_off":             true,

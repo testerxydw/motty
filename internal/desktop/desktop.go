@@ -145,7 +145,7 @@ type LockKeys struct {
 
 // Info describes a connection for display.
 type Info struct {
-	// Protocol is "VNC" or "RDP".
+	// Protocol is "VNC", "RDP" or "SPICE".
 	Protocol string
 	// Name is what the remote system calls itself, if it says.
 	Name string
@@ -153,6 +153,35 @@ type Info struct {
 	// server: false for a plain VNC connection, true through an SSH tunnel's or
 	// RDP's own encryption.
 	Encrypted bool
+}
+
+// Texture is a picture decoded on the GPU and shared with the window's
+// renderer. Width and Height are its surface size in pixels; Version increases
+// each time a picture is drawn into it.
+type Texture struct {
+	ID      uint64
+	Handle  uintptr
+	Width   int
+	Height  int
+	Version uint32
+}
+
+// TextureLayer places one shared GPU texture over the picture. Dest is where
+// the whole texture sits in picture pixels. Regions, when non-empty, are the
+// parts of Dest still supplied by this texture; an empty Regions means the
+// whole Dest. A session keeps only the regions not overwritten by CPU updates
+// since the texture was last drawn.
+type TextureLayer struct {
+	Texture Texture
+	Dest    Rect
+	Regions []Rect
+}
+
+// TextureSource is a Session whose picture is wholly or partly drawn from
+// shared GPU textures. Its Textures method returns the layers to draw over the
+// CPU picture, bottom to top, and is called on the painting goroutine.
+type TextureSource interface {
+	Textures() []TextureLayer
 }
 
 // Presenter receives the picture. ui.Surface implements it.
@@ -608,9 +637,15 @@ type Options struct {
 	// its interface at that scale (RDP), so that text and controls come out the
 	// size the user's own display makes them; zero is 1.
 	Scale float32
-	// VerifyCertificate checks an RDP server's DER certificate before any
-	// secret is sent. address is the user-entered name used for pinning.
-	// A callback error ends the connection. Nil is only used by tests.
+	// TLS makes a SPICE connection use TLS. SPICE has a separate TLS port:
+	// the client dials its address and runs the TLS handshake before any SPICE
+	// bytes, rather than upgrading a plaintext connection. VNC and RDP choose
+	// their security from the protocol and ignore this.
+	TLS bool
+	// VerifyCertificate checks a SPICE or RDP server's DER certificate before
+	// any secret is sent. address is the user-entered name used for pinning.
+	// A callback error ends the connection. Nil is only used by tests for
+	// SPICE (and never for RDP, which verifies against the server's identity).
 	VerifyCertificate func(address string, der []byte) error
 	// VerifyServerKey checks a RealVNC server's canonical PKIX RSA public key
 	// before the client sends credentials. Nil does not trust an RSA-AES server.

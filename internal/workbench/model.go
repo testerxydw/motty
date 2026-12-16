@@ -82,10 +82,16 @@ type Host struct {
 	// ShareTabs lets other opted-in SSH terminals use this transport.
 	ShareTabs bool
 	// InteractiveOnly keeps this host to its interactive session: no command
-	// probes, shell integration or locale requests are sent beside the shell.
-	// It is how a gateway that permits only an interactive login is reached,
-	// and is learned from the server that refuses the first probe.
+	// probes, shell integration, locale requests or file transports are sent
+	// beside the shell. It is how a gateway that permits only an interactive
+	// login is reached, and is also learned when a server ends the connection
+	// around the client's probes.
 	InteractiveOnly bool
+	// ProbesRefused records that this host's server refused the client's
+	// command probes on a live connection, so no command session is sent to it.
+	// File transports remain available: a bastion may refuse exec while still
+	// serving SFTP. It is learned from connections, not set in the host form.
+	ProbesRefused bool
 	// ProbesAnswered records that this host's server has run one of the
 	// client's command probes, so it permits command sessions. It is what tells
 	// a connection that ended during a probe on a poor link from a gateway that
@@ -178,6 +184,7 @@ type Host struct {
 	StandardSecurity  bool
 	StandardFallback  bool
 	TLSOnly           bool // use TLS without CredSSP
+	SpiceTLS          bool // SPICE: connect to the TLS port
 	LegacyTLS         bool
 	RawNTLM           bool
 	NoH264            bool
@@ -234,6 +241,7 @@ type reuseHostPolicy struct {
 	standardSecurity  bool
 	standardFallback  bool
 	tlsOnly           bool
+	spiceTLS          bool
 	legacyTLS         bool
 	rawNTLM           bool
 	noH264            bool
@@ -251,7 +259,7 @@ func reusePolicyFor(host Host) reuseHostPolicy {
 	policy := reuseHostPolicy{line: host.Line, backspace: host.Backspace, enterCRLF: host.EnterCRLF, setEnv: host.SetEnv, encoding: host.Encoding, user: host.User,
 		localShell: host.localShell, viaSSH: host.ViaSSH, clipboard: host.Clipboard,
 		console: host.Console, noAudio: host.NoAudio, microphone: host.Microphone, allMonitors: host.AllMonitors, standardSecurity: host.StandardSecurity,
-		standardFallback: host.StandardFallback, tlsOnly: host.TLSOnly, legacyTLS: host.LegacyTLS, rawNTLM: host.RawNTLM, noH264: host.NoH264, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
+		standardFallback: host.StandardFallback, tlsOnly: host.TLSOnly, spiceTLS: host.SpiceTLS, legacyTLS: host.LegacyTLS, rawNTLM: host.RawNTLM, noH264: host.NoH264, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
 		reconnectOnResize: host.ReconnectOnResize,
 		colorDepth:        host.ColorDepth, desktopEncoding: host.PreferredEncoding, effects: host.desktopEffects(),
 		desktopWidth: host.DesktopWidth, desktopHeight: host.DesktopHeight, desktopScale: host.DesktopScale}
@@ -336,13 +344,13 @@ type Session struct {
 	// another's still gets a distinct mention, so a message names exactly one
 	// terminal.
 	Mention string
-	// tabHint caches the tab's hover identity, "<id>:<label>". A warm paint
-	// must not allocate, so the number and label are joined only when they
-	// change; tabHintID catches a session moved to another window, which gives
-	// it a new number.
-	tabHint      string
-	tabHintLabel string
-	tabHintID    uint32
+	// Cache the hover identity so a warm paint does not allocate. Reordering
+	// changes the visible number, moving to another window can change the ID.
+	tabHint       string
+	tabHintLabel  string
+	tabHintNumber string
+	tabHintIDFmt  string
+	tabHintID     uint32
 	// tabDetail caches the connection, tags and notes block a tab's hover
 	// adds below its identity. A warm tab strip must not allocate, so the
 	// block is rebuilt only when one of its inputs changes.

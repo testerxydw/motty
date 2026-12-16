@@ -304,7 +304,7 @@ func sameSavedHost(left, right savedHost) bool {
 	return left.Color == right.Color && left.ID == right.ID && left.Label == right.Label &&
 		left.Group == right.Group && slices.Equal(left.Tags, right.Tags) && left.Notes == right.Notes && left.Icon == right.Icon &&
 		left.Address == right.Address && left.User == right.User && left.Port == right.Port &&
-		left.System == right.System && left.ProbesAnswered == right.ProbesAnswered &&
+		left.System == right.System && left.ProbesAnswered == right.ProbesAnswered && left.ProbesRefused == right.ProbesRefused &&
 		left.Protocol == right.Protocol && left.Encoding == right.Encoding && left.AutoMirror == right.AutoMirror &&
 		left.WSLDirectory == right.WSLDirectory && left.WSLNoGUI == right.WSLNoGUI &&
 		left.Terminal == right.Terminal && left.ETPort == right.ETPort &&
@@ -328,7 +328,7 @@ func sameSavedHost(left, right savedHost) bool {
 		left.StandardSecurity == right.StandardSecurity && left.StandardFallback == right.StandardFallback && left.TLSOnly == right.TLSOnly && left.LegacyTLS == right.LegacyTLS &&
 		left.RawNTLM == right.RawNTLM && left.NoH264 == right.NoH264 &&
 		left.ReconnectOnResize == right.ReconnectOnResize &&
-		left.Chromeless == right.Chromeless &&
+		left.Chromeless == right.Chromeless && left.TLS == right.TLS &&
 		left.ColorDepth == right.ColorDepth && left.DesktopEncoding == right.DesktopEncoding &&
 		left.DesktopWidth == right.DesktopWidth && left.DesktopHeight == right.DesktopHeight &&
 		left.DesktopScale == right.DesktopScale &&

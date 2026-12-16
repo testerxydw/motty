@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -429,7 +430,8 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.paintLocalProxyFocus(canvas)
 	state.transfers.recordHoverPointer(canvas)
 	// Last, so a tooltip is never covered by what it describes.
-	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting && canvas.Hovered() != hitTransferCenter {
+	sftpTooltipActive := state.activeSection == sectionSFTP && state.sftpWorkspace != nil && !state.sftpWorkspace.ui.tooltip.Showing().IsZero()
+	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting && canvas.Hovered() != hitTransferCenter && !sftpTooltipActive {
 		state.tooltip.Paint(canvas, state.Theme(), viewport, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	}
 	state.fileNotices.paintAt(canvas, state.Theme(), gfx.Rect{Y: windowBarHeight, Width: size.Width, Height: max(size.Height-windowBarHeight, 0)}, state.toastPlacement.position())
@@ -522,12 +524,14 @@ var rowGlideMotion = gfx.SpringMotion(220*time.Millisecond, 0)
 // out: the assistant's button, the room the active session's name is drawn in,
 // and, for each tab, where its system and its light go.
 type windowBar struct {
-	assistant  ui.Box
-	transfers  ui.Box
-	broadcast  ui.Box
-	title      ui.Box
-	titleLabel string
-	tabs       []barTab
+	assistant       ui.Box
+	transfers       ui.Box
+	broadcast       ui.Box
+	pinnedSFTP      ui.Box
+	pinnedSFTPClose ui.Box
+	title           ui.Box
+	titleLabel      string
+	tabs            []barTab
 }
 
 // tabBadgeSpec is a tab's optional icon and ink for its badge. It is neutral
@@ -574,6 +578,8 @@ type barTab struct {
 type barGeometry struct {
 	width             float32
 	tabCount          int
+	pinnedSFTPVisible bool
+	pinnedSFTPCount   int
 	barButtons        int
 	leftButtons       int
 	broadcastLabel    string
@@ -678,13 +684,6 @@ func (state *State) windowTabRequestedWidths(canvas *gfx.Canvas) []float32 {
 			for _, workspace := range state.workspaceTabs {
 				if uint32(workspace.ID) == tab.id {
 					label, locked = state.tabLabel(workspace), workspace.Locked
-					break
-				}
-			}
-		case windowTabFile:
-			for _, fileTab := range state.sftpTabs {
-				if fileTab != nil && !fileTab.closed && fileTab.session.ID == tab.id {
-					label = state.sftpFileTabTitle(fileTab)
 					break
 				}
 			}
@@ -933,6 +932,9 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 			return result
 		}
 	}
+	if result, handled := state.sftpTabScroll(event); handled {
+		return result
+	}
 	return state.windowPage().Wheel(event)
 }
 
@@ -1126,7 +1128,9 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 	if state.broadcastOn() && state.terminalPage() && !state.workspaceManaged(state.deck.ActiveWorkspace()) {
 		broadcastLabel = state.activeBroadcastLabel()
 	}
-	tabCount := state.windowTabCount()
+	tabCount := state.windowTabCount() + state.pinnedSFTPCount()
+	pinnedSFTPVisible := state.pinnedSFTPTabVisible()
+	pinnedSFTPCount := state.pinnedSFTPCount()
 	locked := false
 	for _, tab := range state.workspaceTabs {
 		locked = locked || tab.Locked
@@ -1134,6 +1138,8 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 	tabWidths := state.windowTabRequestedWidths(canvas)
 	geometry := &chrome.geometry
 	if geometry.valid && geometry.width == width && geometry.tabCount == tabCount &&
+		geometry.pinnedSFTPVisible == pinnedSFTPVisible &&
+		geometry.pinnedSFTPCount == pinnedSFTPCount &&
 		geometry.barButtons == buttons && geometry.leftButtons == leftButtons && geometry.broadcastLabel == broadcastLabel &&
 		geometry.orientation == state.tabOrientation &&
 		geometry.locked == locked &&
@@ -1158,7 +1164,7 @@ func (state *State) windowBarGeometry(canvas *gfx.Canvas, width float32) barGeom
 		layoutWidths = append(layoutWidths, probeTab.Rect().Width)
 	}
 	*geometry = barGeometry{
-		width: width, tabCount: tabCount, barButtons: buttons, leftButtons: leftButtons, leading: leading, trailing: trailing, padLeft: padLeft, padRight: padRight, valid: true,
+		width: width, tabCount: tabCount, pinnedSFTPVisible: pinnedSFTPVisible, pinnedSFTPCount: pinnedSFTPCount, barButtons: buttons, leftButtons: leftButtons, leading: leading, trailing: trailing, padLeft: padLeft, padRight: padRight, valid: true,
 		locked:         locked,
 		numbers:        state.tabNumbers,
 		orientation:    state.tabOrientation,
@@ -1208,10 +1214,12 @@ func (state *State) declareProbeBar() {
 // window. With probe set only the places are declared, for windowBarGeometry.
 func (state *State) declareWindowBar(bar *windowBar, probe, backdrop bool, geometry barGeometry, scroll float32) {
 	m, pal, chrome := state.messages, state.pal, &state.chrome
-	visibleFileTabs := state.fileTabCount()
+	visibleFileTabs := state.documentTabCount() + state.settingsTabCount()
 	settingsPlace := state.settingsTabPlace()
 	settingsDeclared := false
 	bar.tabs = bar.tabs[:0]
+	bar.pinnedSFTP = ui.Box{}
+	bar.pinnedSFTPClose = ui.Box{}
 	bar.title = ui.Box{}
 	bar.titleLabel = ""
 	if probe {
@@ -1227,9 +1235,14 @@ func (state *State) declareWindowBar(bar *windowBar, probe, backdrop bool, geome
 		row.Background(state.windowFrameColor())
 	}
 	row.Children(func() {
-		// The terminal-only window has no hosts page to go home to.
+		// The terminal-only window has no hosts page or pinned SFTP workspace.
 		if !state.terminalOnly {
-			state.barButton(probe, hitHome, iconHome, m.NavHosts).MarginSides(0, barGap+2, 0, 0)
+			if state.pinnedSFTPTabVisible() {
+				state.barButton(probe, hitHome, iconHome, m.NavHosts).MarginSides(0, barGap, 0, 0)
+				state.declarePinnedSFTPTab(bar, probe)
+			} else {
+				state.barButton(probe, hitHome, iconHome, m.NavHosts).MarginSides(0, barGap+2, 0, 0)
+			}
 		}
 		state.declareElevatedBadge()
 		state.declareToolbarDockTop(probe, toolbarDockTopLeft)
@@ -1313,83 +1326,6 @@ func (state *State) declareWindowBar(bar *windowBar, probe, backdrop bool, geome
 						}
 					}
 					visibleFileIndex := 0
-					for _, fileTab := range state.sftpTabs {
-						if fileTab == nil || fileTab.closed {
-							continue
-						}
-						baseIndex := len(state.workspaceTabs) + state.databaseTabCount() + visibleFileIndex
-						visibleFileIndex++
-						id, closeID := sftpFileTabID(fileTab.session.ID), sftpFileTabCloseID(fileTab.session.ID)
-						if probe {
-							bar.tabs = append(bar.tabs, state.declareWindowTabProbe(geometry, len(bar.tabs)))
-						} else {
-							entry := barTab{fileSession: fileTab.session.ID, id: id, closeID: closeID}
-							if state.tabNumbers {
-								entry.number = tabNumber(state.windowTabIndex(windowTab{kind: windowTabFile, id: fileTab.session.ID}) + 1)
-							}
-							active := state.activeSection == sectionSFTP && state.activeSFTPTab == fileTab.session.ID
-							hovered := ui.Canvas().Hovered() == id || ui.Canvas().Hovered() == closeID
-							dropped := state.foreignFileTab == fileTab.session.ID
-							foreground := pal.muted
-							fill := pal.tab
-							switch {
-							case active:
-								fill, foreground = pal.tabActive, pal.text
-							case hovered:
-								fill, foreground = pal.tabHover, pal.text
-							}
-							color := fileTab.session.host.Color
-							entry.tint = color
-							entry.base = fill
-							fill = tabFill(pal, fill, color, active)
-							edge := tabBorderColor(pal, color, active)
-							if dropped {
-								// A file drag from another window would land in this
-								// tab's server folder.
-								fill, edge, foreground = pal.tabActive, pal.accent, pal.text
-							}
-							entry.background = fill
-							first := float32(0)
-							if firstPending {
-								first, firstPending = -scroll, false
-							}
-							label := state.sftpFileTabTitle(fileTab)
-							entry.glided, entry.glideScroll = true, gfx.Point{X: scroll}
-							entry.box = ui.Row().Size(geometry.widthAt(len(bar.tabs)), barTabHeight).Shrink(0).MarginSides(0, barGap, 0, first).
-								Glide(tabGlideMotion, gfx.Point{X: scroll}).HitOutset(barTabReach, 0, barTabReach, 0).PadSides(0, 3, 0, 4).Items(ui.Center).Radius(radius.item).Border(1, edge).Background(fill).
-								HitWith(id, label, gfx.HitOptions{Role: gfx.RoleTab, Selected: active, Hint: label}).Children(func() {
-								entry.badge = ui.Slot().Size(20, 20).MarginSides(0, 7, 0, 0)
-								if state.tabNumbers && entry.number != "" {
-									// File tabs follow the session tabs in the number row,
-									// as they do for the number shortcuts.
-									ui.Text(entry.number).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tabNumberInk(foreground, color, active)).LineHeight(20).Shrink(0).MarginSides(0, tabNumberGap, 0, 0)
-								}
-								ui.Text(label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(foreground).LineHeight(20).Ellipsis()
-								entry.light = ui.Slot().Size(9, 20).MarginSides(0, 0, 0, 7)
-								ui.Spacer()
-								if !active && !hovered {
-									ui.Slot().Size(20, 20)
-									return
-								}
-								var closeFill gfx.Color
-								if ui.Canvas().Hovered() == closeID {
-									closeFill = pal.line
-									if active {
-										closeFill = pal.tabCloseHot
-									}
-								}
-								ui.Row().Size(20, 20).Shrink(0).Center().Radius(radius.item).Background(closeFill).
-									HitWith(closeID, m.LabelCloseTab, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true}).Children(func() {
-									ui.Icon(lucideIcons[iconClose]).Size(14, 14).Color(foreground)
-								})
-							})
-							bar.tabs = append(bar.tabs, entry)
-						}
-						if settingsPlace == baseIndex+1 {
-							bar.tabs = append(bar.tabs, state.declareSettingsTab(probe, geometry, len(bar.tabs), 0, scroll))
-							settingsDeclared = true
-						}
-					}
 					for _, doc := range state.documentTabs {
 						if doc == nil || doc.closed || !doc.inMainTab {
 							continue
@@ -1471,7 +1407,7 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 	// The shared hover tooltip paints Hit, so naming it here is all it takes.
 	if !editing {
 		// A tooltip must not cover the field the name is being typed in.
-		tabOptions.Hint = state.workspaceTabHint(workspace, label)
+		tabOptions.Hint = state.workspaceTabHint(workspace, label, entry.number)
 	}
 	if editing {
 		// The tab under the field is not a second focusable control: the field
@@ -1563,16 +1499,14 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 // workspace tab: the connection number and the name the tab shows, the host
 // connection and its tags and notes, then the directory path or desktop status
 // the tab itself cannot fit.
-func (state *State) workspaceTabHint(workspace layoutcore.WorkspaceInfo, label string) string {
+func (state *State) workspaceTabHint(workspace layoutcore.WorkspaceInfo, label, number string) string {
 	session := state.tabSession(workspace)
 	hint := label
 	if directory := state.tabDirectory(workspace); directory != "" {
 		hint = directory
 	}
-	// The number is the same session id the assistant's tools take, so a name
-	// shared by two connections is still unambiguous.
 	if session != nil {
-		hint = session.tabHoverLead(session.tabHoverIdentity(hint), state.tabHoverDetail(session))
+		hint = session.tabHoverLead(session.tabHoverIdentity(hint, number, state.messages.TabSessionIDFmt), state.tabHoverDetail(session))
 	}
 	// A desktop keeps its size and protection in the status line under the
 	// picture, which the host may have hidden: the tab says it on hover instead,
@@ -1649,21 +1583,27 @@ func (state *State) tabHoverDetail(session *Session) string {
 	return session.tabDetail
 }
 
-// tabHoverIdentity is the tab hint's "<session id>:<label>" first line. The
-// result is cached per session because a warm tab strip must not allocate,
-// while formatting the number and joining the label would allocate on every
-// frame. Empty label gives the number alone.
-func (session *Session) tabHoverIdentity(label string) string {
-	if session.tabHintID == session.ID && session.tabHintLabel == label && session.tabHint != "" {
+// Numbered tabs lead with the shortcut position shown on the tab. Keep the
+// stable ID used by the assistant on its own line, even if the numbers match.
+func (session *Session) tabHoverIdentity(label, number, idFmt string) string {
+	if session.tabHintID == session.ID && session.tabHintLabel == label &&
+		session.tabHintNumber == number && session.tabHintIDFmt == idFmt && session.tabHint != "" {
 		return session.tabHint
 	}
 	session.tabHintID, session.tabHintLabel = session.ID, label
-	if label == "" {
-		session.tabHint = fmt.Sprint(session.ID)
-	} else {
-		session.tabHint = fmt.Sprint(session.ID) + ":" + label
+	session.tabHintNumber, session.tabHintIDFmt = number, idFmt
+	prefix := number
+	if prefix == "" {
+		prefix = sessionHandle(session.ID)
 	}
-	return session.tabHint
+	if label != "" {
+		prefix += ":" + label
+	}
+	if number != "" {
+		prefix += "\n" + fmt.Sprintf(idFmt, session.ID)
+	}
+	session.tabHint = prefix
+	return prefix
 }
 
 // tabHoverLead caches the identity line and the detail block joined as the tab
@@ -1718,6 +1658,7 @@ func (state *State) barIconButton(id gfx.ID, icon uint8, label, hint string) ui.
 // the layout kept for them, and the session's name.
 func (state *State) paintWindowBarParts(canvas *gfx.Canvas, strip gfx.Rect) {
 	bar := &state.chrome.bar
+	state.paintPinnedSFTPTab(canvas)
 	state.paintWorkspaceTabParts(canvas, state.windowBarTabsRoom(canvas, strip), bar.tabs)
 	state.paintWindowBarTitle(canvas)
 	if label := state.chrome.geometry.broadcastLabel; label != "" {
@@ -1727,11 +1668,253 @@ func (state *State) paintWindowBarParts(canvas *gfx.Canvas, strip gfx.Rect) {
 	state.paintToolbarDockTop(canvas, &state.toolbarDock.topRight, toolbarDockTop)
 }
 
-// windowBarTitle names what the window shows when the tabs are in the sidebar:
-// the file tab in front, else the active session, else the app's own name.
+// sftpChromeSurface is the seamless surface shared by the active Chrome-style
+// SFTP tab in the horizontal titlebar and the sub-tab strip directly beneath it.
+func (state *State) sftpChromeSurface() gfx.Color {
+	if state.pal.dark {
+		return state.pal.shell
+	}
+	return state.pal.surface
+}
+
+// sftpPaneControlBg is the calm surface for pane headers, path bars, column
+// headers, and the compact single-line footer.
+func (state *State) sftpPaneControlBg() gfx.Color {
+	if state.pal.dark {
+		return state.pal.workspace.Mix(state.pal.shell, 0.72)
+	}
+	return state.pal.workspace.Mix(state.pal.surface, 0.55)
+}
+
+// sftpPaneListBg is the distraction-free file list background.
+func (state *State) sftpPaneListBg() gfx.Color {
+	if state.pal.dark {
+		return state.pal.workspace
+	}
+	return state.pal.surface
+}
+
+// sftpPaneDivider is a crisp, low-glare 1px hairline used across SFTP pane
+// borders, headers, and the central split divider.
+func (state *State) sftpPaneDivider() gfx.Color {
+	if state.pal.dark {
+		return state.pal.line.Mix(state.pal.workspace, 0.30)
+	}
+	return state.pal.line
+}
+
+func (state *State) pinnedSFTPCount() int {
+	if state.sftpWorkspace != nil && !state.sftpWorkspace.closed {
+		return state.sftpWorkspace.totalTabCount()
+	}
+	return 0
+}
+
+func (state *State) pinnedSFTPBadgeWidth(canvas *gfx.Canvas, count int) float32 {
+	badge := float32(math.Ceil(float64(canvas.TextWidthWeight(strconv.Itoa(count), 10, gfx.WeightMedium))))
+	return max(badge+10, 18)
+}
+
+func (state *State) pinnedSFTPWidth(canvas *gfx.Canvas, count int) float32 {
+	m := state.messages.SFTPWindow
+	const padX = float32(10)
+	width := padX*2 + 14 + 6 + float32(math.Ceil(float64(canvas.TextWidthWeight(m.TabTitle, metrics.FontSizeS, gfx.WeightMedium))))
+	if count > 0 {
+		width += 6 + state.pinnedSFTPBadgeWidth(canvas, count)
+	}
+	return width
+}
+
+// declarePinnedSFTPTab declares the Chrome-style SFTP workspace tab next to the
+// Hosts button in both horizontal and vertical tab orientations. When default
+// visibility is off and sub-tabs are open, hovering replaces the count badge
+// with a close-all icon button. In horizontal tab mode a vertical divider
+// separates it from connection tabs.
+func (state *State) declarePinnedSFTPTab(bar *windowBar, probe bool) {
+	pal, m := state.pal, state.messages.SFTPWindow
+	showDivider := state.tabOrientation != tabsVertical
+	count := state.pinnedSFTPCount()
+	width := state.pinnedSFTPWidth(ui.Canvas(), count)
+	if probe {
+		ui.Slot().Size(width, barTabHeight).Shrink(0).MarginSides(0, 6, 0, 6)
+		if showDivider {
+			ui.Slot().Size(1, 14).Shrink(0).MarginSides(0, 8, 0, 4)
+		}
+		return
+	}
+	active := state.activeSection == sectionSFTP
+	hovered := ui.Canvas().Hovered() == hitPinnedSFTP || ui.Canvas().Hovered() == hitPinnedSFTPClose
+	showClose := state.pinnedSFTPClosable() && hovered
+
+	if active {
+		topInset := max((windowBarHeight-barTabHeight)/2, 4)
+		ui.Column().Height(windowBarHeight).Shrink(0).MarginSides(0, 6, 0, 6).Children(func() {
+			ui.Slot().Height(topInset).Shrink(0)
+			bar.pinnedSFTP = ui.Row().Size(width, max(windowBarHeight-topInset, barTabHeight)).Shrink(0).
+				PadSides(0, 10, topInset, 10).Items(ui.Center).
+				HitWith(hitPinnedSFTP, m.Title, gfx.HitOptions{Role: gfx.RoleTab, Selected: true, Hint: m.Title}).Children(func() {
+				ui.Spacer()
+				if showClose {
+					closeW := state.pinnedSFTPBadgeWidth(ui.Canvas(), count)
+					bar.pinnedSFTPClose = ui.Slot().Size(closeW, 18).Shrink(0).
+						HitWith(hitPinnedSFTPClose, m.CloseAllAction, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.CloseAllAction})
+				}
+			})
+		})
+	} else {
+		fill, fg := gfx.Color{}, pal.muted
+		if hovered {
+			fill, fg = pal.tabHover, pal.text
+		}
+		ui.Row().Height(barTabHeight).Shrink(0).MarginSides(0, 6, 0, 6).
+			PadSides(0, 10, 0, 10).Gap(6).Items(ui.Center).Radius(radius.item).Background(fill).
+			HitWith(hitPinnedSFTP, m.Title, gfx.HitOptions{Role: gfx.RoleTab, Selected: false, Hint: m.Title}).Children(func() {
+			ui.Icon(lucideIcons[iconFolderOpen]).Size(14, 14).Color(fg).Shrink(0)
+			ui.Text(m.TabTitle).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(fg).LineHeight(20).Shrink(0)
+			if count > 0 {
+				if showClose {
+					closeW := state.pinnedSFTPBadgeWidth(ui.Canvas(), count)
+					var closeFill gfx.Color
+					closeColor := pal.muted
+					if ui.Canvas().Hovered() == hitPinnedSFTPClose {
+						closeFill = pal.line
+						closeColor = pal.text
+					}
+					ui.Row().Size(closeW, 18).Shrink(0).Center().Radius(radius.item).Background(closeFill).
+						HitWith(hitPinnedSFTPClose, m.CloseAllAction, gfx.HitOptions{Role: gfx.RoleButton, SkipFocus: true, Hint: m.CloseAllAction}).Children(func() {
+						ui.Icon(lucideIcons[iconClose]).Size(12, 12).Color(closeColor)
+					})
+				} else {
+					ui.Row().Shrink(0).PadSides(0, 5, 0, 5).MinWidth(18).Height(16).Center().Radius(cornerPx(8)).Background(pal.surface).Border(1, pal.line).Children(func() {
+						ui.Text(strconv.Itoa(count)).FontSize(10).Weight(gfx.WeightMedium).Color(pal.muted)
+					})
+				}
+			}
+		})
+	}
+	if showDivider {
+		divider := pal.line
+		if pal.dark {
+			divider = pal.line.Mix(pal.muted, 0.15)
+		}
+		ui.Slot().Width(1).Height(14).Shrink(0).MarginSides(0, 8, 0, 4).Background(divider)
+	}
+}
+
+// paintPinnedSFTPTab draws the active Chrome-style pinned SFTP tab silhouette
+// (rounded top corners + concave outward bottom feet) together with its icon,
+// label, and sub-tab count badge.
+func (state *State) paintPinnedSFTPTab(canvas *gfx.Canvas) {
+	if state.activeSection != sectionSFTP || !state.pinnedSFTPTabVisible() {
+		return
+	}
+	box := state.chrome.bar.pinnedSFTP
+	if !box.Valid() {
+		return
+	}
+	rect := snapRect(box.Rect())
+	if rect.Width <= 0 || rect.Height <= 0 {
+		return
+	}
+	pal, m := state.pal, state.messages.SFTPWindow
+	const rTop = float32(8)
+	const rFoot = float32(8)
+	const k = float32(0.55228475)
+
+	w := rect.Width
+	// Extend 1px downward to cleanly bridge over the workspace's 1px top hairline.
+	h := rect.Height + 1
+	totalW := w + 2*rFoot
+	shapeRect := gfx.Rect{X: rect.X - rFoot, Y: rect.Y, Width: totalW, Height: h}
+
+	fillPath := canvas.PathBuilder()
+	fillPath.MoveTo(0, h)
+	fillPath.CubicTo(rFoot*k, h, rFoot, h-rFoot*(1-k), rFoot, h-rFoot)
+	fillPath.LineTo(rFoot, rTop)
+	fillPath.CubicTo(rFoot, rTop*(1-k), rFoot+rTop*(1-k), 0, rFoot+rTop, 0)
+	fillPath.LineTo(rFoot+w-rTop, 0)
+	fillPath.CubicTo(rFoot+w-rTop*(1-k), 0, rFoot+w, rTop*(1-k), rFoot+w, rTop)
+	fillPath.LineTo(rFoot+w, h-rFoot)
+	fillPath.CubicTo(rFoot+w, h-rFoot*(1-k), rFoot+w+rFoot*(1-k), h, totalW, h)
+	fillPath.Close()
+	canvas.DrawPath(fillPath.Path(totalW, h), shapeRect, gfx.PathStyle{Fill: state.sftpChromeSurface()})
+
+	// Crisp open-bottom outline tracing the flared feet, sides, and rounded top.
+	const half = float32(0.5)
+	strokeH := rect.Height
+	strokeRect := gfx.Rect{X: rect.X - rFoot, Y: rect.Y, Width: totalW, Height: strokeH}
+	strokePath := canvas.PathBuilder()
+	strokePath.MoveTo(0, strokeH-half)
+	strokePath.CubicTo(rFoot*k, strokeH-half, rFoot+half, strokeH-rFoot*(1-k), rFoot+half, strokeH-rFoot)
+	strokePath.LineTo(rFoot+half, rTop)
+	strokePath.CubicTo(rFoot+half, rTop*(1-k), rFoot+rTop*(1-k), half, rFoot+rTop, half)
+	strokePath.LineTo(rFoot+w-rTop, half)
+	strokePath.CubicTo(rFoot+w-rTop*(1-k), half, rFoot+w-half, rTop*(1-k), rFoot+w-half, rTop)
+	strokePath.LineTo(rFoot+w-half, strokeH-rFoot)
+	strokePath.CubicTo(rFoot+w-half, strokeH-rFoot*(1-k), rFoot+w+rFoot*(1-k), strokeH-half, totalW, strokeH-half)
+	canvas.DrawPath(strokePath.Path(totalW, strokeH), strokeRect, gfx.PathStyle{
+		Stroke:      state.sftpPaneDivider(),
+		StrokeWidth: 1,
+		Join:        gfx.JoinRound,
+		Cap:         gfx.CapRound,
+	})
+
+	// Icon + label + optional sub-tab count badge stay aligned on the window
+	// bar's vertical centerline so activating SFTP never shifts the text down.
+	fg := pal.text
+	x := rect.X + 10
+	midY := windowBarHeight / 2
+	const iconSide = float32(14)
+	canvas.DrawIcon(lucideIcons[iconFolderOpen], gfx.Rect{X: x, Y: midY - iconSide/2, Width: iconSide, Height: iconSide}, fg)
+	x += iconSide + 6
+
+	titleW := float32(math.Ceil(float64(canvas.TextWidthWeight(m.TabTitle, metrics.FontSizeS, gfx.WeightMedium))))
+	const lineH = float32(20)
+	canvas.Label(m.TabTitle, gfx.Rect{X: x, Y: midY - lineH/2, Width: titleW, Height: lineH}, gfx.TextStyle{
+		Size:   metrics.FontSizeS,
+		Weight: gfx.WeightMedium,
+		Color:  fg,
+	})
+	x += titleW
+
+	if count := state.pinnedSFTPCount(); count > 0 {
+		x += 6
+		if closeBox := state.chrome.bar.pinnedSFTPClose; closeBox.Valid() {
+			closeRect := snapRect(closeBox.Rect())
+			closeFg := pal.muted
+			if canvas.Hovered() == hitPinnedSFTPClose {
+				canvas.Rounded(closeRect, radius.item, pal.tabCloseHot)
+				closeFg = pal.text
+			}
+			const closeIconSide = float32(12)
+			canvas.DrawIcon(lucideIcons[iconClose], gfx.Rect{
+				X:      closeRect.X + (closeRect.Width-closeIconSide)/2,
+				Y:      closeRect.Y + (closeRect.Height-closeIconSide)/2,
+				Width:  closeIconSide,
+				Height: closeIconSide,
+			}, closeFg)
+		} else {
+			label := strconv.Itoa(count)
+			badgeW := state.pinnedSFTPBadgeWidth(canvas, count)
+			const badgeH = float32(16)
+			badgeRect := gfx.Rect{X: x, Y: midY - badgeH/2, Width: badgeW, Height: badgeH}
+			badgeBg := pal.surface
+			if !pal.dark {
+				badgeBg = pal.workspace
+			}
+			canvas.RoundedBorder(badgeRect, cornerPx(8), 1, state.sftpPaneDivider(), badgeBg)
+			canvas.LabelCenter(label, badgeRect, gfx.TextStyle{
+				Size:   10,
+				Weight: gfx.WeightMedium,
+				Color:  pal.muted,
+			})
+		}
+	}
+}
+
 func (state *State) windowBarTitle() string {
-	if manager := state.activeSFTPWindow(); manager != nil {
-		return state.sftpFileTabTitle(manager)
+	if state.activeSection == sectionSFTP {
+		return state.messages.SFTPWindow.Title
 	}
 	if database := state.activeDatabaseWindow(); database != nil {
 		return state.databaseTabTitle(database)
@@ -2227,7 +2410,9 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 	// too narrow for both panes the chips come back over the list.
 	plan.sideVisible = layout.sideVisible
 	plan.showChips = state.hasHostFilter() && !layout.sideVisible && !plan.anySelected
-	plan.showGroupControls = plan.showChips && !state.hostFilterOn
+	// The list's expand-all and collapse-all stay while the tree is shown: the
+	// tree's header pair folds only the tree, so these are the list's own.
+	plan.showGroupControls = state.hasHostFilter() && !plan.anySelected && !state.hostFilterOn
 	plan.compactHostControls = layout.compact
 	if plan.showChips {
 		// A short window keeps the chips on a row of their own, above the
@@ -3069,27 +3254,6 @@ func (state *State) declareHostGroupTreeRow(d *hostRowDrawer, width float32) {
 	})
 }
 
-// hostRowColumns is the geometry of one hosts list row: the width each column
-// gets and where it starts. The declaration lays the row out from it.
-type hostRowColumns struct {
-	statusWidth  float32
-	statusStart  float32
-	addressStart float32
-	nameWidth    float32
-	addressWidth float32
-	tagsStart    float32
-	tagsWidth    float32
-	notesWidth   float32
-	showNotes    bool
-	statusWords  bool
-	// The configured layout puts its columns after the name and before the
-	// status; firstWidth is that name row's width and the rest are the optional
-	// columns' places.
-	firstWidth    float32
-	metaWidth     float32
-	protocolWidth float32
-}
-
 // hostRowCheckMargin is the trailing margin after a host row's checkbox or
 // sort grip slot. CheckboxHitExtent already includes horizontal hit padding
 // around the visible square, so only pad when the hit box is narrower than
@@ -3107,197 +3271,35 @@ func hostRowLeadWidth(theme gfx.Theme) float32 {
 	return hostCheckLead + checkWidth + hostRowCheckMargin(theme) + hostAvatarLead + hostAvatarSize + hostAvatarTrail
 }
 
-// hostRowColumnsFor lays out the list's columns for a row of rowWidth whose
-// content starts indent pixels in. With every field on it keeps the layout the
-// list has always used. With fields turned off it gives the name the room they
-// leave, or, when notes are on, the layout the notes column has always used.
-func hostRowColumnsFor(rowWidth, indent, leadWidth float32, fields hostListFields, notesAvailable bool) hostRowColumns {
-	const (
-		statusLeast = float32(124)        // the status in words, with the light before it
-		lightWidth  = hostConnectionLight // the size of the connection light
-		nameLeast   = float32(170)
-	)
-	cols := hostRowColumns{}
-	cols.statusWidth = statusLeast
-	switch {
-	case !fields.statusVisible():
-		cols.statusWidth = 0
-	case rowWidth-statusLeast-indent-leadWidth < nameLeast:
-		cols.statusWidth = lightWidth
-	}
-	cols.statusWords = cols.statusWidth > lightWidth
-	cols.statusStart = rowWidth - cols.statusWidth - indent
-	if !fields.allVisible() {
-		return hostRowColumnsConfigured(cols, rowWidth, leadWidth, fields, notesAvailable)
-	}
-	if notesAvailable {
-		return hostRowColumnsWithNotes(cols, rowWidth, leadWidth)
-	}
-	return hostRowColumnsDefault(cols, rowWidth, leadWidth)
-}
-
-// hostRowColumnsWithNotes is the layout used while the catalog has notes and
-// every field is on: name, address, tags, notes and status share the row.
-func hostRowColumnsWithNotes(cols hostRowColumns, rowWidth, leadWidth float32) hostRowColumns {
-	const (
-		nameLeast = float32(170)
-		columnGap = float32(8)
-	)
-	notesWidth := min(max(rowWidth*0.12, 100), 190)
-	tagsWidth := min(max(rowWidth*0.15, 90), 190)
-	addressWidth := min(max(rowWidth*0.22, 150), 320)
-	nameWidth := cols.statusStart - leadWidth - addressWidth - tagsWidth - notesWidth - 4*columnGap
-	if nameWidth >= nameLeast {
-		cols.showNotes = true
-		cols.notesWidth = notesWidth
-		cols.addressWidth = addressWidth
-		cols.tagsWidth = tagsWidth
-		cols.nameWidth = nameWidth
-		cols.addressStart = leadWidth + nameWidth + columnGap
-		cols.tagsStart = cols.addressStart + addressWidth + columnGap
-		return cols
-	}
-	return hostRowColumnsDefault(cols, rowWidth, leadWidth)
-}
-
-// hostRowColumnsDefault is the original layout: name, address, tags and status.
-func hostRowColumnsDefault(cols hostRowColumns, rowWidth, leadWidth float32) hostRowColumns {
-	const (
-		nameLeast = float32(170)
-	)
-	tagsStart := max(rowWidth*0.65, 560)
-	// The name column takes a fair share of the row on its own, but the address
-	// keeps its own share before the tag column: a long host name must not be
-	// cut short beside columns that have space to spare (#1064), and a masked
-	// address must not be squeezed out by that name.
-	addressShare := max(rowWidth*0.45, 330)
-	addressTarget := min(rowWidth*0.25, max(min(tagsStart, cols.statusStart)-leadWidth-nameLeast-16, 0))
-	cols.addressStart = max(leadWidth+nameLeast+8, min(addressShare, min(tagsStart, cols.statusStart)-8-addressTarget))
-	cols.nameWidth = min(max(rowWidth*0.34, nameLeast), max(cols.addressStart-leadWidth-8, nameLeast))
-	cols.addressWidth = max(min(rowWidth*0.25, min(tagsStart, cols.statusStart)-cols.addressStart-8), 0)
-	cols.tagsStart = tagsStart
-	cols.tagsWidth = min(rowWidth*0.18, cols.statusStart-tagsStart-8)
-	return cols
-}
-
-// hostRowColumnsConfigured lays the row out for a field selection: the name
-// takes what the chosen columns leave, and a column that no longer leaves the
-// name its least readable width gives way, notes first, then tags, protocol and
-// address. The status can be turned off entirely.
-func hostRowColumnsConfigured(cols hostRowColumns, rowWidth, leadWidth float32, fields hostListFields, notesAvailable bool) hostRowColumns {
-	const (
-		columnGap      = float32(8)
-		nameLeast      = float32(170)
-		addressLeast   = float32(150)
-		addressMost    = float32(320)
-		tagsLeast      = float32(90)
-		tagsMost       = float32(190)
-		notesLeast     = float32(100)
-		notesMost      = float32(190)
-		protocolColumn = float32(60)
-		protocolTagGap = float32(5)
-	)
-	addressWidth := float32(0)
-	if fields.addressVisible() {
-		addressWidth = min(max(rowWidth*0.22, addressLeast), addressMost)
-	}
-	protocolWidth := float32(0)
-	if fields.protocolVisible() {
-		protocolWidth = protocolColumn
-	}
-	tagsWidth := float32(0)
-	if fields.tagsVisible() {
-		tagsWidth = min(max(rowWidth*0.15, tagsLeast), tagsMost)
-	}
-	notesWidth := float32(0)
-	if fields.notesVisible() && notesAvailable {
-		notesWidth = min(max(rowWidth*0.12, notesLeast), notesMost)
-	}
-	for {
-		metaWidth := protocolWidth
-		if protocolWidth > 0 && tagsWidth > 0 {
-			metaWidth = protocolWidth + protocolTagGap + tagsWidth
-		} else if protocolWidth == 0 {
-			metaWidth = tagsWidth
-		}
-		leftColumns := 0
-		for _, width := range [3]float32{addressWidth, metaWidth, notesWidth} {
-			if width > 0 {
-				leftColumns++
-			}
-		}
-		gaps := 0
-		if leftColumns > 0 {
-			gaps = leftColumns + 1
-		}
-		nameWidth := cols.statusStart - leadWidth - addressWidth - metaWidth - notesWidth - float32(gaps)*columnGap
-		if nameWidth >= nameLeast || addressWidth == 0 && metaWidth == 0 && notesWidth == 0 {
-			cols.nameWidth = max(nameWidth, 0)
-			cols.addressWidth = addressWidth
-			cols.protocolWidth = protocolWidth
-			cols.tagsWidth = tagsWidth
-			cols.notesWidth = notesWidth
-			cols.metaWidth = metaWidth
-			cols.showNotes = notesWidth > 0
-			if leftColumns > 0 {
-				cols.firstWidth = leadWidth + cols.nameWidth + columnGap
-			} else {
-				cols.firstWidth = leadWidth + cols.nameWidth
-			}
-			return cols
-		}
-		switch {
-		case notesWidth > 0:
-			notesWidth = 0
-		case tagsWidth > 0:
-			tagsWidth = 0
-		case protocolWidth > 0:
-			protocolWidth = 0
-		case addressWidth > 0:
-			addressWidth = 0
-		}
-	}
-}
-
-// declareHostTreeRow declares a host row's columns in the page: the checkbox or
-// sort grip, the avatar, the name and subtitle, the address, the tags, the notes
-// and the status. The note column is one line of the host's notes; the row's
-// tooltip keeps the full text.
 func (state *State) declareHostTreeRow(d *hostRowDrawer, rowWidth, left float32, host Host) {
-	if !state.hostFields.allVisible() {
-		state.declareHostTreeRowConfigured(d, rowWidth, left, host)
-		return
-	}
 	pal, canvas := state.pal, ui.Canvas()
 	theme := state.Theme()
-	cols := hostRowColumnsFor(rowWidth, left, hostRowLeadWidth(theme), state.hostFields, state.hostList.notesAvailable)
+	w := state.hostList.columns.widths
+	firstWidth := max(w[hostColName]-left, 0)
+	nameWidth := max(firstWidth-hostRowLeadWidth(theme)-hostColumnGap, 0)
+	addressWidth := max(w[hostColAddress]-hostColumnGap, 0)
+	tagsWidth := max(w[hostColTags]-hostColumnGap, 0)
+	notesWidth := max(w[hostColNotes]-hostColumnGap, 0)
 	status, _ := state.hostStatus(host)
 	checkMargin := hostRowCheckMargin(theme)
 	protocolLabel := state.hostProtocolTagLabel(host)
-	protocolWidth := canvas.TextWidthWeight(protocolLabel, metrics.FontSizeS, gfx.WeightMedium) + 14
-	showProtocol := cols.tagsWidth >= protocolWidth
-	tagCount, tagsRoom := 0, cols.tagsWidth
 	var tagList [maxHostTags]string
-	if showProtocol {
-		tagCount = state.fitHostTags(canvas, host, max(cols.tagsWidth-protocolWidth-5, 0), &tagList)
-	} else if cols.tagsWidth >= 60 {
-		tagCount = state.fitHostTags(canvas, host, cols.tagsWidth, &tagList)
+	tagCount := 0
+	if tagsWidth > 0 {
+		tagCount = state.fitHostTags(canvas, host, tagsWidth, &tagList)
 	}
 	ui.Stack().Width(rowWidth).Height(hostRowHeight).Children(func() {
 		ui.Row().Fill().Items(ui.Center).Children(func() {
-			ui.Row().Width(cols.addressStart).Shrink(0).Items(ui.Center).Children(func() {
+			ui.Row().Width(firstWidth).Shrink(0).Items(ui.Center).Children(func() {
 				checkWidth, checkHeight := components.CheckboxHitExtent(state.Theme())
 				if state.hostSort.enabled {
-					// Flex measures a checkbox by its full desktop interaction
-					// region, not by the 16px square it paints. Reserve that exact
-					// box for the grip so every following column stays pixel-stable.
 					d.grip = ui.Slot().Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
 				} else {
 					d.check = ui.Slot().Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
 					state.declareHostRowCheck(d.check, hitHostCheckList.At(int(host.ID)), state.hostPrivacySemanticLabel(host), state.hostSelected(host.ID))
 				}
 				d.avatar = ui.Slot().Size(hostAvatarSize, hostAvatarSize).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
-				ui.Column().Width(cols.nameWidth).Shrink(0).Children(func() {
+				ui.Column().Width(nameWidth).Shrink(0).Children(func() {
 					if state.hostPrivacy.enabled {
 						d.name = ui.Slot().Height(hostNameLeading)
 						d.subtitle = ui.Slot().Height(hostSubtitleLeading)
@@ -3307,25 +3309,26 @@ func (state *State) declareHostTreeRow(d *hostRowDrawer, rowWidth, left float32,
 					}
 				})
 			})
-			ui.Row().Width(cols.tagsStart - cols.addressStart).Shrink(0).Children(func() {
-				if cols.addressWidth < 60 { // a sliver of an address says less than nothing
-					return
-				}
-				if state.hostPrivacy.enabled {
-					d.address = ui.Slot().Height(22).Width(cols.addressWidth).Shrink(0)
-				} else {
-					ui.Text(host.target).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.text).LineHeight(22).Width(cols.addressWidth).Shrink(0).Ellipsis()
-				}
-			})
-			if showProtocol || tagCount > 0 || cols.showNotes {
-				ui.Row().Width(tagsRoom).Shrink(0).Gap(5).Items(ui.Center).Children(func() {
-					if showProtocol {
-						color := hostProtocolTagColor(pal, host.Protocol)
-						ui.Badge(protocolLabel).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
-							Background(withAlpha(color, 0.14)).Children(func() {
-							ui.Text(protocolLabel).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(color)
-						})
+			if addressWidth > 0 {
+				ui.Row().Width(w[hostColAddress]).Shrink(0).Items(ui.Center).Children(func() {
+					if state.hostPrivacy.enabled {
+						d.address = ui.Slot().Height(22).Width(addressWidth).Shrink(0)
+					} else {
+						ui.Text(host.target).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.text).LineHeight(22).Width(addressWidth).Shrink(0).Ellipsis()
 					}
+				})
+			}
+			if w[hostColProtocol] > 0 {
+				ui.Row().Width(w[hostColProtocol]).Shrink(0).Items(ui.Center).Children(func() {
+					color := hostProtocolTagColor(pal, host.Protocol)
+					ui.Badge(protocolLabel).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
+						Background(withAlpha(color, 0.14)).Children(func() {
+						ui.Text(protocolLabel).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(color)
+					})
+				})
+			}
+			if tagsWidth > 0 {
+				ui.Row().Width(w[hostColTags]).Shrink(0).Gap(hostRowBadgeGap).Items(ui.Center).Children(func() {
 					for _, tag := range tagList[:tagCount] {
 						ui.Badge(tag).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
 							Background(pal.surface).Children(func() {
@@ -3334,118 +3337,23 @@ func (state *State) declareHostTreeRow(d *hostRowDrawer, rowWidth, left float32,
 					}
 				})
 			}
-			if cols.showNotes {
-				ui.Row().Width(cols.notesWidth).MarginSides(0, 0, 0, 8).Shrink(0).Items(ui.Center).Children(func() {
+			if notesWidth > 0 {
+				ui.Row().Width(w[hostColNotes]).Shrink(0).Items(ui.Center).Children(func() {
 					if note := hostNotesPreview(host.Notes); note != "" {
-						ui.Text(note).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(22).Width(cols.notesWidth).Shrink(0).Ellipsis()
+						ui.Text(note).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(22).Width(notesWidth).Shrink(0).Ellipsis()
 					}
 				})
 			}
 		})
-		ui.Row().Fill().Justify(ui.End).Items(ui.Center).Children(func() {
-			if !cols.statusWords {
-				// The light alone, still inset from the row's right edge.
-				d.light = ui.Slot().Size(hostConnectionLight, hostConnectionLight).MarginSides(0, left, 0, 0)
-				return
-			}
-			d.light = ui.Slot().Size(hostConnectionLight, hostConnectionLight).MarginSides(0, 8, 0, 0)
-			if !host.isWeb() {
-				ui.Text(status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(22).Width(cols.statusWidth-15).Shrink(0).MarginSides(0, left, 0, 0)
-			}
-		})
-	})
-}
-
-// declareHostTreeRowConfigured declares a host row under the user's field
-// selection: the name and whichever of the address, protocol, tags, notes and
-// status columns are on. The geometry dropped any column that no longer left
-// the name its least width, so every child here has room.
-func (state *State) declareHostTreeRowConfigured(d *hostRowDrawer, rowWidth, left float32, host Host) {
-	pal, canvas := state.pal, ui.Canvas()
-	theme := state.Theme()
-	cols := hostRowColumnsFor(rowWidth, left, hostRowLeadWidth(theme), state.hostFields, state.hostList.notesAvailable)
-	status, _ := state.hostStatus(host)
-	checkMargin := hostRowCheckMargin(theme)
-	protocolLabel := state.hostProtocolTagLabel(host)
-	var tagList [maxHostTags]string
-	tagCount := 0
-	if cols.tagsWidth > 0 {
-		tagCount = state.fitHostTags(canvas, host, cols.tagsWidth, &tagList)
-	}
-	ui.Stack().Width(rowWidth).Height(hostRowHeight).Children(func() {
-		ui.Row().Fill().Items(ui.Center).Children(func() {
-			ui.Row().Width(cols.firstWidth).Shrink(0).Items(ui.Center).Children(func() {
-				checkWidth, checkHeight := components.CheckboxHitExtent(state.Theme())
-				if state.hostSort.enabled {
-					d.grip = ui.Slot().Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
-				} else {
-					d.check = ui.Slot().Size(checkWidth, checkHeight).MarginSides(0, checkMargin, 0, hostCheckLead)
-					state.declareHostRowCheck(d.check, hitHostCheckList.At(int(host.ID)), state.hostPrivacySemanticLabel(host), state.hostSelected(host.ID))
-				}
-				d.avatar = ui.Slot().Size(hostAvatarSize, hostAvatarSize).MarginSides(0, hostAvatarTrail, 0, hostAvatarLead)
-				ui.Column().Width(cols.nameWidth).Shrink(0).Children(func() {
-					if state.hostPrivacy.enabled {
-						d.name = ui.Slot().Height(hostNameLeading)
-						d.subtitle = ui.Slot().Height(hostSubtitleLeading)
-					} else {
-						ui.Text(host.Label).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).LineHeight(hostNameLeading).Ellipsis()
-						ui.Text(state.hostSubtitle(host)).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(hostSubtitleLeading).Ellipsis()
-					}
-				})
-			})
-			if cols.addressWidth > 0 {
-				ui.Row().Width(cols.addressWidth + 8).Shrink(0).Items(ui.Center).Children(func() {
-					if state.hostPrivacy.enabled {
-						d.address = ui.Slot().Height(22).Width(cols.addressWidth).Shrink(0)
-					} else {
-						ui.Text(host.target).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.text).LineHeight(22).Width(cols.addressWidth).Shrink(0).Ellipsis()
-					}
-				})
-			}
-			if cols.metaWidth > 0 {
-				ui.Row().Width(cols.metaWidth + 8).Shrink(0).Items(ui.Center).Children(func() {
-					if cols.protocolWidth > 0 {
-						ui.Row().Width(cols.protocolWidth).Shrink(0).Items(ui.Center).Children(func() {
-							color := hostProtocolTagColor(pal, host.Protocol)
-							ui.Badge(protocolLabel).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
-								Background(withAlpha(color, 0.14)).Children(func() {
-								ui.Text(protocolLabel).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(color)
-							})
-						})
-					}
-					if cols.tagsWidth > 0 {
-						tags := ui.Row().Width(cols.tagsWidth).Shrink(0).Gap(5).Items(ui.Center)
-						if cols.protocolWidth > 0 {
-							tags = tags.MarginSides(0, 0, 0, 5)
-						}
-						tags.Children(func() {
-							for _, tag := range tagList[:tagCount] {
-								ui.Badge(tag).Height(22).PadX(7).PadY(0).Items(ui.Center).Radius(11).
-									Background(pal.surface).Children(func() {
-									ui.Text(tag).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted)
-								})
-							}
-						})
-					}
-				})
-			}
-			if cols.notesWidth > 0 {
-				ui.Row().Width(cols.notesWidth + 8).Shrink(0).Items(ui.Center).Children(func() {
-					if note := hostNotesPreview(host.Notes); note != "" {
-						ui.Text(note).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(22).Width(cols.notesWidth).Shrink(0).Ellipsis()
-					}
-				})
-			}
-		})
-		if cols.statusWidth > 0 {
+		if w[hostColStatus] > 0 {
 			ui.Row().Fill().Justify(ui.End).Items(ui.Center).Children(func() {
-				if !cols.statusWords {
+				if w[hostColStatus] == hostConnectionLight {
 					d.light = ui.Slot().Size(hostConnectionLight, hostConnectionLight).MarginSides(0, left, 0, 0)
 					return
 				}
 				d.light = ui.Slot().Size(hostConnectionLight, hostConnectionLight).MarginSides(0, 8, 0, 0)
 				if !host.isWeb() {
-					ui.Text(status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(22).Width(cols.statusWidth-15).Shrink(0).MarginSides(0, left, 0, 0)
+					ui.Text(status).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(22).Width(w[hostColStatus]-15).Shrink(0).MarginSides(0, left, 0, 0).Ellipsis()
 				}
 			})
 		}
@@ -3673,7 +3581,7 @@ func (state *State) fitHostTags(canvas *gfx.Canvas, host Host, width float32, sh
 		}
 		shown[count] = tag
 		count++
-		used += pill + 5
+		used += pill + hostRowBadgeGap
 		if !found {
 			break
 		}
@@ -4200,7 +4108,7 @@ func (state *State) declareHostFormBody(title string) {
 	wsl := editor.protocol == protocolWSL
 	terminalHost := idleKeepAliveProtocol(editor.protocol) || wsl
 	networkHost := editor.protocol != protocolSerial && editor.protocol != protocolADB && editor.protocol != protocolWeb && !wsl
-	vncHost := editor.protocol == protocolVNC || editor.protocol == protocolRDP
+	vncHost := editor.protocol == protocolVNC || editor.protocol == protocolRDP || editor.protocol == protocolSPICE
 	rowHeight := float32(hostFormRowHeight)
 	// The rows this frame lays out are the ones before a choice writes its new
 	// value at the end of the declaration; the form paints the protocol and the
@@ -4474,7 +4382,7 @@ func (state *State) paintHostFormFields(canvas *gfx.Canvas) {
 	protocol := form.layoutProtocol
 	ssh := protocol == protocolSSH
 	networkHost := protocol != protocolSerial && protocol != protocolADB && protocol != protocolWeb && protocol != protocolWSL
-	vncHost := protocol == protocolVNC || protocol == protocolRDP
+	vncHost := protocol == protocolVNC || protocol == protocolRDP || protocol == protocolSPICE
 	b := &editor.form.body
 	state.paintHostEndpointRows(canvas)
 	state.paintHostGroupPicker(canvas, b.group.Rect())
@@ -4535,6 +4443,9 @@ func (state *State) declareDeleteHostDialog() {
 	if state.hostsPanel.batchDelete {
 		body += float32(min(len(state.hostActionIDs), 7)*23 + 10)
 	}
+	if state.hostDeleteEmptyGroupsLabel() != "" {
+		body += dialogCheckRowHeight
+	}
 	viewport := dialogViewport()
 	height := dialogContentHeight(ui.Canvas(), *ui.PageTheme(), viewport, 520, state.hostDialogText, body)
 	dialog := ui.Dialog(ui.DialogSpec{
@@ -4553,7 +4464,8 @@ func (state *State) declareDeleteHostDialog() {
 // declareDeleteHostBody lays out the confirmation's error line, when the host
 // could not be deleted.
 func (state *State) declareDeleteHostBody() {
-	if !state.hostsPanel.batchDelete && state.dialogError == "" {
+	emptyGroupsLabel := state.hostDeleteEmptyGroupsLabel()
+	if !state.hostsPanel.batchDelete && state.dialogError == "" && emptyGroupsLabel == "" {
 		return
 	}
 	ui.Column().Fill().Children(func() {
@@ -4566,6 +4478,9 @@ func (state *State) declareDeleteHostBody() {
 					}
 				}
 			})
+		}
+		if emptyGroupsLabel != "" {
+			state.declareDialogCheck(hitHostDeleteEmptyGroups, emptyGroupsLabel, state.hostDeleteEmptyGroups, dialogCheckGapAbove, dialogCheckGapBelow)
 		}
 		if state.dialogError != "" {
 			ui.TextSelectionArea(&state.dialogErrorSelection).Children(func() {

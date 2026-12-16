@@ -112,10 +112,14 @@ type savedState struct {
 	// ConnectionDebugLog enables the redacted SSH connection trace written to
 	// the diagnostics log. It is device-local and off by default: a detailed
 	// trace can be large and is only wanted while investigating a failure.
-	ConnectionDebugLog bool   `json:"connection_debug_log,omitempty"`
-	CloseOnEnd         string `json:"close_on_end,omitempty"`
-	RestoreConnect     string `json:"restore_connect,omitempty"`
-	ShareConnections   string `json:"share_connections,omitempty"`
+	ConnectionDebugLog bool `json:"connection_debug_log,omitempty"`
+	// MonitorPanelAutoOpen shows the resource monitor beside a workspace when
+	// its session connects. It is off by default, so no state written before
+	// the choice existed starts sampling on its own.
+	MonitorPanelAutoOpen bool   `json:"monitor_panel_auto_open,omitempty"`
+	CloseOnEnd           string `json:"close_on_end,omitempty"`
+	RestoreConnect       string `json:"restore_connect,omitempty"`
+	ShareConnections     string `json:"share_connections,omitempty"`
 	// StartupLocal and StartupHosts are what a launch opens: a local terminal,
 	// and the saved hosts to connect, by their catalog ids.
 	StartupLocal bool     `json:"startup_local,omitempty"`
@@ -137,6 +141,7 @@ type savedState struct {
 	DesktopCommandCtrlOff     bool         `json:"desktop_command_ctrl_off,omitempty"`
 	TerminalWordSeparators    string       `json:"terminal_word_separators,omitempty"`
 	TerminalRightClickPaste   bool         `json:"terminal_right_click_paste,omitempty"`
+	TerminalCtrlVPasteOff     bool         `json:"terminal_ctrl_v_paste_off,omitempty"`
 	TabTitleMode              tabTitleMode `json:"tab_title_mode,omitempty"`
 	TerminalTabTitle          bool         `json:"terminal_tab_title,omitempty"`
 	TerminalShowLatency       bool         `json:"terminal_show_latency,omitempty"`
@@ -189,6 +194,7 @@ type savedState struct {
 	SFTPClearCompleted        bool         `json:"sftp_clear_uploads,omitempty"`
 	SFTPDownloadByHostDate    bool         `json:"sftp_download_by_host_date,omitempty"`
 	SFTPTransferAutoOpenOff   bool         `json:"sftp_transfer_auto_open_off,omitempty"`
+	SFTPPinnedTab             bool         `json:"sftp_pinned_tab,omitempty"`
 	SFTPDirectoryTree         bool         `json:"sftp_directory_tree,omitempty"`
 	SFTPRenameOnClick         bool         `json:"sftp_rename_on_click,omitempty"`
 	SFTPHiddenOff             bool         `json:"sftp_hidden_off,omitempty"`
@@ -202,8 +208,9 @@ type savedState struct {
 	PanelDocks            *savedPanelDocks    `json:"panel_docks,omitempty"`
 	SFTPPanelWidth        float32             `json:"sftp_panel_width,omitempty"`
 	SFTPDefaultSort       int                 `json:"sftp_default_sort,omitempty"`
-	SFTPWindowOrder       string              `json:"sftp_window_order,omitempty"`
-	SFTPOpenMode          string              `json:"sftp_open_mode,omitempty"`
+	SFTPWindowOrder       string              `json:"sftp_window_order,omitempty"` // legacy: ignored
+	SFTPOpenMode          string              `json:"sftp_open_mode,omitempty"`    // legacy: ignored
+	SFTPWorkspace         *savedSFTPWorkspace `json:"sftp_workspace,omitempty"`
 	FilePreviewMB         int                 `json:"file_preview_mb,omitempty"`
 	SFTPColumns           string              `json:"sftp_columns,omitempty"`
 	SFTPDownloadDirectory string              `json:"sftp_download_directory,omitempty"`
@@ -297,6 +304,8 @@ type savedState struct {
 	HostView               string           `json:"host_view,omitempty"`
 	HostOrder              string           `json:"host_order,omitempty"`
 	HiddenHostFields       []string         `json:"hidden_host_fields,omitempty"`
+	HostColumnWidths       hostColumnWidths `json:"host_column_widths,omitzero"`
+	HostColumnFits         hostColumnWidths `json:"host_column_fits,omitzero"`
 	HostSideWidth          float32          `json:"host_side_width,omitempty"`
 	HostTreeOpen           bool             `json:"host_tree_open,omitempty"`
 	HostsPanelOpen         bool             `json:"hosts_panel_open,omitempty"`
@@ -431,9 +440,10 @@ type savedHost struct {
 	User    string   `json:"user,omitempty"`
 	Port    uint16   `json:"port,omitempty"`
 	System  string   `json:"system,omitempty"`
-	// ProbesAnswered is what connections learned about the host, saved beside
-	// System rather than with how it is reached.
+	// ProbesAnswered and ProbesRefused are what connections learned about the
+	// host, saved beside System rather than with how it is reached.
 	ProbesAnswered bool `json:"probes_answered,omitempty"`
+	ProbesRefused  bool `json:"probes_refused,omitempty"`
 	savedTransport
 }
 
@@ -742,6 +752,7 @@ func (state *State) snapshot() savedState {
 		ConnectionKeepAliveOff:     state.connectionKeepAlive == 0,
 		ConnectionReconnect:        state.connectionReconnect.String(),
 		ConnectionDebugLog:         state.sshDebugLogEnabled(),
+		MonitorPanelAutoOpen:       state.monitorPanelAutoOpen,
 		CloseOnEnd:                 state.closeOnEnd.saved(),
 		RestoreConnect:             state.restoreConnect.String(),
 		ShareConnections:           state.shareConnections.String(),
@@ -758,6 +769,7 @@ func (state *State) snapshot() savedState {
 		DesktopCommandCtrlOff:      state.desktopCommandCtrlOff,
 		TerminalWordSeparators:     state.terminalWordSeparators,
 		TerminalRightClickPaste:    state.terminalRightClickPaste,
+		TerminalCtrlVPasteOff:      state.terminalCtrlVPasteOff,
 		TabTitleMode:               state.tabTitleMode,
 		TerminalShowLatency:        state.terminalShowLatency,
 		TerminalToolbarPosition:    state.terminalToolbarPosition.String(),
@@ -808,6 +820,7 @@ func (state *State) snapshot() savedState {
 		SFTPPanelAutoOpen:          state.sftpPanelAutoOpen,
 		SFTPClearCompleted:         state.sftpClearCompleted,
 		SFTPTransferAutoOpenOff:    state.sftpTransferAutoOpenOff,
+		SFTPPinnedTab:              state.sftpPinnedTab,
 		SFTPDirectoryTree:          state.sftpDirectoryTree,
 		SFTPRenameOnClick:          state.sftpRenameOnClick,
 		// Stored negated so a state written before the choice was remembered
@@ -816,8 +829,7 @@ func (state *State) snapshot() savedState {
 		SFTPLocalShowHidden:        state.sftpLocalShowHidden,
 		SFTPPanelWidth:             state.sftpPanelWidth,
 		SFTPDefaultSort:            state.sftpDefaultSort,
-		SFTPWindowOrder:            state.sftpWindowOrder.String(),
-		SFTPOpenMode:               state.sftpOpenMode.String(),
+		SFTPWorkspace:              state.savedSFTPWorkspace(),
 		FilePreviewMB:              state.filePreviewMB,
 		SFTPColumns:                state.sftpColumns.String(),
 		SFTPDownloadDirectory:      savedSFTPDownloadDirectory(state.sftpDownloadDirectory),
@@ -911,6 +923,7 @@ func (state *State) snapshot() savedState {
 			ID: host.CatalogID, Label: host.Label, Group: host.Group, Tags: splitHostTags(host), Notes: host.Notes, Icon: host.Icon.String(), Color: host.Color,
 			Address: host.Address, User: host.User, Port: host.Port, System: host.System.String(),
 			ProbesAnswered: host.ProbesAnswered,
+			ProbesRefused:  host.ProbesRefused,
 			savedTransport: host.transport(),
 		})
 	}
@@ -947,12 +960,7 @@ func (state *State) snapshot() savedState {
 		}
 	}
 	for _, forward := range state.forwards {
-		saved.Forwards = append(saved.Forwards, savedForward{
-			ID: forward.ID, Label: forward.Label, Mode: forward.savedMode(), HostLabel: forward.HostLabel, HostAddress: forward.HostAddress,
-			HostUser: forward.HostUser, HostPort: forward.HostPort, LocalPort: forward.LocalPort,
-			DestinationHost: forward.DestinationHost, DestinationPort: forward.DestinationPort,
-			Resume: forward.Resume, AutoStart: forward.AutoStart, ViaShell: forward.ViaShell, Relay: forward.Relay,
-		})
+		saved.Forwards = append(saved.Forwards, savedForwardOf(forward))
 		if address := bindAddressForSave(strings.TrimSpace(forward.BindAddress)); address != "" {
 			if saved.ForwardBindAddresses == nil {
 				saved.ForwardBindAddresses = make(map[string]string)
@@ -1002,6 +1010,8 @@ func (state *State) snapshot() savedState {
 	saved.HostView = state.hostView.saved()
 	saved.HostOrder = state.hostOrder.saved()
 	saved.HiddenHostFields = state.hostFields.hidden()
+	saved.HostColumnWidths = state.hostList.columns.chosen
+	saved.HostColumnFits = state.hostList.columns.fitted
 	saved.HostSideWidth = state.hostSide.width
 	saved.HostTreeOpen = state.hostSide.open
 	saved.HostsPanelOpen = state.hostsPanel.open
@@ -1265,6 +1275,7 @@ func (state *State) restore(saved savedState) {
 	state.rebuildTabOptions()
 	state.restoreWorkspace(saved.Workspace)
 	state.restoreDatabaseTabs(saved)
+	state.restoreSFTPWorkspace(saved.SFTPWorkspace)
 	state.restoreNoteSidebars(saved.NoteSidebars, saved.NoteView.Panel)
 	migratedPanels := state.migratePanelDocks(saved)
 	if state.mergedHosts || staleDefaults || migratedPanels || saved.Theme == "terminal" {
@@ -1505,6 +1516,8 @@ func (state *State) restoreShared(saved savedState) {
 	}
 	state.hostOrder = hostOrderFromString(saved.HostOrder)
 	state.hostFields = hostListFieldsFromHidden(saved.HiddenHostFields)
+	state.hostList.columns.chosen = saved.HostColumnWidths
+	state.hostList.columns.fitted = saved.HostColumnFits
 	state.hiddenHostTags = normalizeHiddenHostTags(saved.HiddenHostTags)
 	state.customHostTags = normalizeCustomHostTags(saved.CustomHostTags)
 	if state.hostOrder != hostOrderManual {
@@ -1531,6 +1544,7 @@ func (state *State) restoreShared(saved savedState) {
 	}
 	state.connectionReconnect = reconnectPolicyFromString(saved.ConnectionReconnect)
 	state.setSSHDebugLog(saved.ConnectionDebugLog)
+	state.monitorPanelAutoOpen = saved.MonitorPanelAutoOpen
 	state.closeOnEnd = closeOnEndPolicyFromString(saved.CloseOnEnd)
 	state.terminalClipboard = terminalClipboardPolicyFromString(saved.TerminalClipboard)
 	state.terminalIntense = terminalIntenseFromString(saved.TerminalIntense)
@@ -1542,6 +1556,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.terminalWordSeparators = saved.TerminalWordSeparators
 	state.terminalWordEditor = *text.NewEditor(saved.TerminalWordSeparators)
 	state.terminalRightClickPaste = saved.TerminalRightClickPaste
+	state.terminalCtrlVPasteOff = saved.TerminalCtrlVPasteOff
 	state.numberDuplicateTabs = saved.NumberDuplicateTabs
 	state.tabTitleMode = saved.TabTitleMode
 	if state.tabTitleMode == "" && saved.TerminalTabTitle {

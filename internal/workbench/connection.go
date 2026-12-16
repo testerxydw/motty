@@ -1503,8 +1503,15 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.passwordSaveChoice = false
 		state.rememberSecret(session)
 		state.ensureSessionContextSFTP(session)
-		if w := state.sftpWindows[session.ID]; w != nil && !w.closed && !w.ownsConnection {
-			w.syncBorrowedConnection()
+		if previousPhase != sshconn.PhaseConnected {
+			state.autoOpenMonitor(session)
+		}
+		if w := state.sftpWorkspace; w != nil && !w.closed {
+			for _, tab := range w.allTabs() {
+				if !tab.isLocal() && !tab.ownsConnection && tab.sourceSessionID == session.ID {
+					tab.syncBorrowedConnection()
+				}
+			}
 		}
 		if previousPhase != sshconn.PhaseConnected && session.host.Protocol == protocolADB &&
 			session.host.AutoMirror && !session.mirrorOpened {
@@ -1666,20 +1673,54 @@ func shouldAdoptSystem(known, reported sshconn.RemoteSystem, provisional bool) b
 	return !provisional || known == sshconn.SystemUnknown
 }
 
-// adoptProbeRefusal keeps a host whose server ended the connection on the
-// client's own probes to the interactive session, the only kind it permits. The
-// retry that follows, automatic or by Enter, then opens a shell instead of
-// asking the server the same question again.
+// adoptProbeRefusal records what a refused command probe proves about the
+// host. A server that ended the connection around the probe permits only the
+// interactive session, so the host is confined to it and the retry opens a
+// shell without asking again. A server that refused exec on a live connection
+// only proved that command sessions are unavailable: it accepted the session
+// channel, so a file transport such as SFTP may still work. Such a host stops
+// background commands (ProbesRefused) and keeps file transfers.
 //
 // A server that has run one of the client's probes permits them, so a close
 // that follows a failed probe is the link's, not the server's: a poor network
 // ends connections in the middle of a probe just as a gateway does. Such a host
-// is never saved as interactive-only for it.
+// is never confined for it.
 func (state *State) adoptProbeRefusal(session *Session, status sshconn.Status) {
 	if !status.ProbeRefused || session.host.ProbesAnswered || !session.host.isSSH() || session.host.interactiveOnly() {
 		return
 	}
-	state.setHostInteractiveOnly(session)
+	if status.ProbeRefusalEndedConnection {
+		state.setHostInteractiveOnly(session)
+		return
+	}
+	if session.host.ProbesRefused {
+		return
+	}
+	state.setHostProbesRefused(session)
+	if t := session.term; t != nil && !t.probeRefusalTold {
+		t.sayAbovePrompt(sgrWarn, state.messages.ConnProbesRefused)
+		t.probeRefusalTold = true
+	}
+}
+
+// setHostProbesRefused records on this tab, the saved host and every other tab
+// open on it that the server refused command probes without closing.
+func (state *State) setHostProbesRefused(session *Session) {
+	session.host.ProbesRefused = true
+	if session.HostID != 0 {
+		for index := range state.hosts {
+			if state.hosts[index].ID == session.HostID {
+				state.hosts[index].ProbesRefused = true
+				break
+			}
+		}
+		for index := range state.sessions {
+			if state.sessions[index].HostID == session.HostID {
+				state.sessions[index].host.ProbesRefused = true
+			}
+		}
+	}
+	state.save()
 }
 
 // adoptProbesAnswered records on the host that its server ran a command probe,
@@ -1781,11 +1822,13 @@ func formatEndpoint(endpoint sshconn.Endpoint) string {
 func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	t, m := session.term, state.messages
 	switch {
-	case errors.Is(status.Err, sshconn.ErrHostKeyChanged) || errors.Is(status.Err, sshconn.ErrHostKeyRejected) && status.HostKey.Type == rdpCertificateType && len(status.HostKey.Known) > 0:
+	case errors.Is(status.Err, sshconn.ErrHostKeyChanged) || errors.Is(status.Err, sshconn.ErrHostKeyRejected) && (status.HostKey.Type == rdpCertificateType || status.HostKey.Type == spiceCertificateType) && len(status.HostKey.Known) > 0:
 		t.say(sgrFail, m.ConnChangedTitle)
 		t.say("", "")
 		if status.HostKey.Type == vncServerKeyType {
 			t.say("", state.vncKeyDescription(status.HostKey))
+		} else if status.HostKey.Type == spiceCertificateType {
+			t.say("", state.spiceCertificateDescription(status.HostKey))
 		} else {
 			t.say("", fmt.Sprintf(m.ConnChangedBodyFmt, status.HostKey.Address))
 		}
@@ -1795,7 +1838,7 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 		}
 		t.say("", fmt.Sprintf(m.ConnChangedPresented, status.HostKey.Fingerprint))
 		t.say("", "")
-		if status.HostKey.Type == vncServerKeyType || status.HostKey.Type == rdpCertificateType {
+		if status.HostKey.Type == vncServerKeyType || status.HostKey.Type == rdpCertificateType || status.HostKey.Type == spiceCertificateType {
 			t.say(sgrMuted, m.HostKeyForgetHint)
 		} else {
 			t.say(sgrMuted, fmt.Sprintf(m.ConnChangedHintFmt, status.HostKey.File))
@@ -1818,8 +1861,9 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	default:
 		t.say(sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))
 	}
-	if status.ProbeRefused && session.host.interactiveOnly() {
+	if status.ProbeRefused && session.host.interactiveOnly() && !t.probeRefusalTold {
 		t.say(sgrWarn, m.ConnProbeRefused)
+		t.probeRefusalTold = true
 	}
 	if session.reconnectPending {
 		t.say(sgrMuted, fmt.Sprintf(m.ConnReconnectWaitingFmt, session.reconnectAttempt, clockText(int64(reconnectDelay(session.reconnectAttempt)/time.Second))))
@@ -1903,6 +1947,8 @@ func (state *State) showNextPrompt() {
 			state.hostKeyDescription = fmt.Sprintf(state.messages.HostKeyDescriptionFmt, session.hostKey.Address)
 			if session.hostKey.Type == rdpCertificateType {
 				state.hostKeyDescription = state.rdpCertificateDescription(session.hostKey)
+			} else if session.hostKey.Type == spiceCertificateType {
+				state.hostKeyDescription = state.spiceCertificateDescription(session.hostKey)
 			} else if session.hostKey.Type == vncServerKeyType {
 				state.hostKeyDescription = state.vncKeyDescription(session.hostKey)
 			} else if session.hostKey.Changed {
@@ -2094,8 +2140,12 @@ func (state *State) promptSession() *Session {
 	if tunnel := state.forwardTunnelByID(state.modalSession); tunnel != nil && !tunnel.closed {
 		return &tunnel.session
 	}
-	if w := state.sftpWindows[state.modalSession]; w != nil && w.ownsConnection && !w.closed {
-		return &w.session
+	if w := state.sftpWorkspace; w != nil && !w.closed {
+		for _, tab := range w.allTabs() {
+			if !tab.isLocal() && tab.ownsConnection && tab.session.ID == state.modalSession {
+				return &tab.session
+			}
+		}
 	}
 	if session := state.dedicatedFileSession(state.modalSession); session != nil {
 		return session

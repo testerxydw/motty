@@ -5,12 +5,52 @@ import (
 	"strings"
 	"testing"
 
+	"motty/internal/i18n"
 	"motty/internal/shellkind"
 	"motty/internal/term"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/keymap"
 )
+
+func TestToolbarHintsFollowShortcutBindings(t *testing.T) {
+	state, _, _, _ := liveSession(t)
+	canvas, _ := paintedTexts(state)
+	check := func(id gfx.ID, label, keys string) {
+		t.Helper()
+		hit, ok := hitByID(canvas, id)
+		if !ok {
+			t.Fatalf("missing toolbar button %q", label)
+		}
+		want := label
+		if keys != "" {
+			want += " (" + keys + ")"
+		}
+		if hit.Label != label || hit.Hint != want {
+			t.Errorf("button label=%q hint=%q, want %q and %q", hit.Label, hit.Hint, label, want)
+		}
+	}
+	check(hitHostsPanel, state.messages.HostsPanel.Toggle, state.shortcuts.labels[shortcutHostsPanel])
+	check(hitPaneSplitVertical, state.messages.PaneSplitVertical, state.shortcuts.labels[shortcutPaneSplitVertical])
+	check(hitSFTPOpen, state.messages.TipFiles, state.shortcuts.labels[shortcutSFTP])
+	check(hitGitHub, state.messages.LabelGitHub, "")
+
+	custom := keymap.Chord{Modifiers: keymap.Primary | gfx.ModifierAlt, Char: 'x'}
+	if _, ok := state.shortcuts.bind(shortcutHostsPanel, custom); !ok {
+		t.Fatal("could not rebind the session manager")
+	}
+	state.moveToolbarDockTool(hitHostsPanel, toolbarDockLeftTop, gfx.ID{}, false)
+	canvas, _ = paintedTexts(state)
+	check(hitHostsPanel, state.messages.HostsPanel.Toggle, custom.Label())
+
+	state.setLanguage(i18n.Chinese)
+	canvas, _ = paintedTexts(state)
+	check(hitHostsPanel, state.messages.HostsPanel.Toggle, custom.Label())
+
+	state.shortcuts.unbind(shortcutHostsPanel)
+	canvas, _ = paintedTexts(state)
+	check(hitHostsPanel, state.messages.HostsPanel.Toggle, "")
+}
 
 func TestShortcutCaptureRejectsConflictsAndPersistsTypedBinding(t *testing.T) {
 	options := freshOptions(t)
@@ -147,12 +187,12 @@ func TestFlexibleShortcutsLeaveTextEditingAndEscCancellationAvailable(t *testing
 }
 
 func TestFlexibleShortcutLeavesEmbeddedFileFieldsEditable(t *testing.T) {
-	state, local := openLocal(t)
-	manager := state.newSFTPWindow(local)
-	state.sftpTabs = []*sftpWindow{manager}
-	state.activeSFTPTab, state.activeSection = local.ID, sectionSFTP
+	state, _ := openLocal(t)
+	state.openPinnedSFTPTab()
+	manager := state.sftpWorkspace
+	localTab := manager.visibleTabOn(0)
 	state.shortcuts.bind(shortcutCommandPalette, keymap.Chord{Char: 'x'})
-	manager.view.lfolder.filterOpen = true
+	localTab.folder().filterOpen = true
 	for _, id := range []gfx.ID{sftpWindowPath[0], sftpWindowFilter[0]} {
 		if !state.shortcutTextInput(id) {
 			t.Fatalf("file field %v was not recognized as native input", id)

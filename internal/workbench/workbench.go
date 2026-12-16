@@ -71,6 +71,7 @@ var (
 	hitHostDeleteClose         = tree.ID(shellHits, "host-delete-close")
 	hitHostDeleteCancel        = tree.ID(shellHits, "host-delete-cancel")
 	hitHostDeleteConfirm       = tree.ID(shellHits, "host-delete-confirm")
+	hitHostDeleteEmptyGroups   = tree.ID(shellHits, "host-delete-empty-groups")
 	hitMoveGroupDismiss        = tree.ID(shellHits, "move-group-dismiss")
 	hitMoveGroupClose          = tree.ID(shellHits, "move-group-close")
 	hitMoveGroupCancel         = tree.ID(shellHits, "move-group-cancel")
@@ -113,6 +114,8 @@ var (
 	hitPasswordCancel          = tree.ID(shellHits, "password-cancel")
 	hitPasswordClose           = tree.ID(shellHits, "password-close")
 	hitHome                    = tree.ID(shellHits, "home")
+	hitPinnedSFTP              = tree.ID(shellHits, "pinned-sftp")
+	hitPinnedSFTPClose         = tree.ID(shellHits, "pinned-sftp-close")
 	hitNewTab                  = tree.ID(shellHits, "new-tab")
 	hitNewWindow               = tree.ID(shellHits, "new-window")
 	hitConnLog                 = tree.ID(connHits, "conn-log")
@@ -266,6 +269,7 @@ var (
 	hitSettingsWordSeparators           = tree.ID(settingsHits, "settings-word-separators")
 	hitSettingsContainerShellCommand    = tree.ID(settingsHits, "settings-container-shell-command")
 	hitSettingsRightClickPaste          = tree.ID(settingsHits, "settings-right-click-paste")
+	hitSettingsCtrlVPaste               = tree.ID(settingsHits, "settings-ctrl-v-paste")
 	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
 	hitSettingsLigatures                = tree.ID(settingsHits, "settings-ligatures")
 	hitSettingsWordWrap                 = tree.ID(settingsHits, "settings-word-wrap")
@@ -273,6 +277,7 @@ var (
 	hitSettingsLinkPlainClick           = tree.ID(settingsHits, "settings-link-plain-click")
 	hitSettingsShareToggle              = tree.ID(settingsHits, "settings-share")
 	hitSettingsSSHDebugToggle           = tree.ID(settingsHits, "settings-ssh-debug")
+	hitSettingsMonitorAutoOpen          = tree.ID(settingsHits, "settings-monitor-auto-open")
 	hitSettingsVaultForget              = tree.ID(settingsHits, "settings-vault-forget")
 	hitSettingsVaultConvert             = tree.ID(settingsHits, "settings-vault-convert")
 )
@@ -525,16 +530,15 @@ type State struct {
 	// pasteReview holds the multi-line paste confirmation; see paste_review.go.
 	pasteReview pasteReviewUI
 	// reveal is which password fields show their text rather than bullets.
-	reveal      secretReveal
-	sftpWindows map[uint32]*sftpWindow
-	// sftpTabs are the file managers hosted in the main window, in tab order.
-	// They are runtime-only and never enter the persisted workspace deck.
-	sftpTabs          []*sftpWindow
-	activeSFTPTab     uint32
-	documentTabs      []*fileDocument
-	activeDocumentTab uint32
-	nextDocumentTabID uint32
-	documentTabRect   gfx.Rect
+	reveal secretReveal
+	// sftpWorkspace is the singleton dual-pane multi-tab SFTP workspace hosted
+	// in the pinned top SFTP tab.
+	sftpWorkspace            *sftpWindow
+	sftpWorkspaceInitialized bool
+	documentTabs             []*fileDocument
+	activeDocumentTab        uint32
+	nextDocumentTabID        uint32
+	documentTabRect          gfx.Rect
 	// settingsTab is the settings page's tab on the window bar. It is open from
 	// the moment settings are opened until the tab is closed, and whenever the
 	// settings section is in front it is open.
@@ -716,11 +720,15 @@ type State struct {
 	hostScopeSelection hostScopeSelection
 	hostSelections     []uint32
 	hostActionIDs      []uint32
-	hostGroups         []hostGroup
-	hostSide           hostCatalogSide
-	hostLoginHint      hostDefaultUserHintCache
-	hostsPanel         hostsPanel
-	adbMirroring       map[string]bool
+	// hostDeleteEmptyGroups is the delete dialog's choice to take the groups
+	// the deletion empties with it.
+	hostDeleteEmptyGroups bool
+
+	hostGroups    []hostGroup
+	hostSide      hostCatalogSide
+	hostLoginHint hostDefaultUserHintCache
+	hostsPanel    hostsPanel
+	adbMirroring  map[string]bool
 	// panelDocks is the edge each side panel is docked to (dock_plan.go), and
 	// dockDragPanel is 1 plus the panel whose divider the pointer holds.
 	panelDocks    [sidePanelCount]panelDock
@@ -1044,7 +1052,12 @@ type State struct {
 	sftpLocalDoubleClick string
 	sftpRenameOnClick    bool
 	sftpPanelAutoOpen    bool
-	sftpDirectoryTree    bool
+	// sftpPinnedTab shows the top-bar File transfer tab even while no transfer
+	// sub-tab is open. Off by default: entering the workspace from a session,
+	// host or the command palette reveals the tab until all sub-tabs close.
+	sftpPinnedTab         bool
+	sftpPinnedTabRevealed bool
+	sftpDirectoryTree     bool
 	// sftpShowHidden and sftpLocalShowHidden are the last visibility choices of
 	// the server and this computer's file panes: the next pane of each side
 	// opens the way the last one was left. A server lists its dotfiles by
@@ -1052,8 +1065,6 @@ type State struct {
 	sftpShowHidden      bool
 	sftpLocalShowHidden bool
 	sftpDefaultSort     int
-	sftpWindowOrder     sftpWindowOrder
-	sftpOpenMode        sftpOpenMode
 
 	sftpClearCompleted      bool
 	sftpTransferAutoOpenOff bool
@@ -1090,7 +1101,9 @@ type State struct {
 	monitorMenu             bool
 	monitorMenuSession      uint32
 	monitorWidth            float32
+	monitorPanelAutoOpen    bool
 	sftpPanelWidth          float32
+	sftpDrawerMiddleClick   bool
 	sftpBookmarks           []sftpBookmark
 	sftpLocalBookmarks      []string
 	secrets                 secretsUI
@@ -1111,8 +1124,11 @@ type State struct {
 	terminalCursorThickness cursorThickness
 	// terminalCopyOnSelect copies a selection when the mouse finishes it or Select
 	// All creates it. terminalRightClickPaste makes a right click paste instead of
-	// opening the terminal menu.
+	// opening the terminal menu. terminalCtrlVPasteOff sends Control+V to the
+	// foreground program instead of pasting there, for platforms whose terminal
+	// pastes on Control+V by default (Windows and Linux).
 	terminalCopyOnSelect, terminalRightClickPaste bool
+	terminalCtrlVPasteOff                         bool
 	terminalShortcutPriority                      bool
 	terminalWordSeparators                        string
 	terminalWordEditor                            text.Editor
@@ -1857,11 +1873,6 @@ func (state *State) setAppearance(appearance appearance) {
 // otherwise stay unseen in them until something else repainted them.
 func (state *State) invalidateContentWindows() {
 	state.invalidateRemoteToolsWindows()
-	for _, w := range state.sftpWindows {
-		if !w.closed && w.window != nil {
-			w.window.Invalidate()
-		}
-	}
 	state.fileWindows.invalidate()
 }
 
@@ -2592,6 +2603,20 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clearBroadcast()
 		state.setActiveSection(sectionHosts)
 		state.save()
+	case id == hitPinnedSFTP:
+		if !state.pinnedSFTPTabVisible() {
+			break
+		}
+		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
+			state.suspendIdleSFTP(session)
+		}
+		state.openPinnedSFTPTab()
+	case id == hitPinnedSFTPClose:
+		if state.pinnedSFTPClosable() {
+			state.confirmCloseAllSFTPTabs()
+		}
+	case id == hitCommandPaletteSFTP:
+		state.openSFTPFromCommandPalette()
 	case id == hitWorkspaces:
 		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
 			state.suspendIdleSFTP(session)
@@ -2817,12 +2842,6 @@ func (state *State) click(id gfx.ID, feedback bool) {
 				state.save()
 			}
 		}
-	case id.Scope() == fileTabCloseList:
-		if manager := state.sftpWindows[uint32(item(id))]; manager != nil && !manager.closed {
-			state.requestCloseSFTPTab(manager)
-		}
-	case id.Scope() == fileTabList:
-		state.activateSFTPTab(uint32(item(id)))
 	case id.Scope() == databaseCloseList:
 		state.requestCloseDatabaseTab(state.databaseWindowByID(uint32(item(id))))
 	case id.Scope() == databaseTabList:
@@ -3015,8 +3034,12 @@ func (state *State) closeActivePaneOrTab() {
 		return
 	}
 	if state.activeSection == sectionSFTP {
-		if manager := state.activeSFTPWindow(); manager != nil {
-			state.requestCloseSFTPTab(manager)
+		if w := state.activeSFTPWindow(); w != nil {
+			if tab := w.activeSideTab(); tab != nil {
+				if side, ok := w.sideOfTab(tab); ok {
+					w.requestClosePaneTab(side, tab.id)
+				}
+			}
 		}
 		return
 	}
@@ -3380,6 +3403,14 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		return gfx.EventResult{Handled: true}
 	}
 	defer state.afterEvent(&outcome)
+	// A middle click that dismissed the files drawer must not also paste
+	// into the terminal underneath on the next press of the same sequence.
+	if state.sftpDrawerMiddleClick && event.Kind == gfx.PointerDown {
+		if event.Button == gfx.PointerButtonMiddle && event.ClickCount > 1 {
+			return gfx.EventResult{Handled: true}
+		}
+		state.sftpDrawerMiddleClick = false
+	}
 	if result := state.sftpRenameClick(nil, event); result.Handled {
 		return result
 	}
@@ -4224,7 +4255,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	tabScope := event.Target.Scope()
-	pageTab := tabScope == fileTabList || tabScope == databaseTabList || tabScope == docTabList || event.Target == hitSettingsTab
+	pageTab := tabScope == databaseTabList || tabScope == docTabList || event.Target == hitSettingsTab
 	if tabScope != hitTabList && !pageTab {
 		return gfx.EventResult{}
 	}
