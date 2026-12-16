@@ -338,6 +338,10 @@ func TestLinuxProbeThatIgnoresTermIsKilled(t *testing.T) {
 		"nvidia-smi": `#!/bin/sh
 trap '' TERM
 kill -STOP $$
+# timeout CONTs the stopped process before TERM; without work after the stop
+# the shell would exit on resume and the kill grace would never elapse. The
+# shell prints "Killed" for the KILLed sleep, so it must not reach stdout.
+sleep 30 >/dev/null 2>&1
 `,
 		"rocm-smi": "#!/bin/sh\nexit 1\n",
 	} {
@@ -377,6 +381,10 @@ kill -STOP $$
 	}
 	var readings int
 	for _, line := range strings.Split(strings.TrimSuffix(string(output), "\n"), "\n") {
+		// dash reports the KILLed probe as a bare job-control notice line.
+		if line == "Killed" {
+			continue
+		}
 		if strings.HasPrefix(line, "gop-gpu-") || strings.HasPrefix(line, "gop-net-primary ") {
 			continue
 		}
