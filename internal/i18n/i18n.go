@@ -850,15 +850,16 @@ type Messages struct {
 
 	// Accessible names of the window-bar buttons and tabs. LabelTerminalFmt
 	// names a terminal and takes its address.
-	LabelGitHub          string
-	LabelThemeToLight    string
-	LabelThemeToDark     string
-	LabelNewTab          string
-	NewTabConnectTo      string
-	MenuCloseOtherTabs   string
-	MenuCloseTabsToRight string
-	MenuCloseTabsBelow   string
-	MenuDuplicateTab     string
+	LabelGitHub           string
+	LabelThemeToLight     string
+	LabelThemeToDark      string
+	LabelNewTab           string
+	NewTabConnectTo       string
+	NewTabQuickConnectFmt string
+	MenuCloseOtherTabs    string
+	MenuCloseTabsToRight  string
+	MenuCloseTabsBelow    string
+	MenuDuplicateTab      string
 	// The tab menu names its two copy choices by what they will do: both read
 	// as "copy this tab" otherwise, and on a bastion the difference is a fresh
 	// login and asset pick. Duplicate Tab always dials a new connection; the
@@ -1429,16 +1430,19 @@ type Messages struct {
 	// opens for itself because the session's transport refused another channel
 	// is being made. SFTPDedicatedFailedFmt is why that connection did not come
 	// up, and SFTPDedicatedCanceled says the user stopped it.
-	SFTPDedicatedConnecting    string
-	SFTPDedicatedFailedFmt     string
-	SFTPDedicatedCanceled      string
-	SFTPItemsFmt               string
-	SCPItemsFmt                string
-	SFTPDownloadedFmt          string
-	SFTPUploadTitle            string
-	SFTPUploadCanceled         string
-	SFTPUploadedFmt            string
-	SFTPCopiedFmt              string
+	SFTPDedicatedConnecting string
+	SFTPDedicatedFailedFmt  string
+	SFTPDedicatedCanceled   string
+	SFTPItemsFmt            string
+	SCPItemsFmt             string
+	SFTPDownloadedFmt       string
+	SFTPUploadTitle         string
+	SFTPUploadCanceled      string
+	SFTPUploadedFmt         string
+	SFTPCopiedFmt           string
+	// SFTPCopiedUnknownSizeFmt is the panel status for a direct folder copy
+	// whose byte count the server did not report.
+	SFTPCopiedUnknownSizeFmt   string
 	SFTPCopiedCountFmt         string
 	SFTPUploadDirectoryTitle   string
 	SFTPDownloadDirectoryTitle string

@@ -34,8 +34,9 @@ const shortcutSchemaVersion = 1
 // workspace metadata to restore tabs without reconnecting. Run-local numeric
 // IDs are not saved; stable host catalog IDs are.
 type savedState struct {
-	RecentConnectSort bool                 `json:"recent_connect_sort,omitempty"`
-	RecentConnections map[string]time.Time `json:"recent_connections,omitempty"`
+	RecentConnectSort   bool                        `json:"recent_connect_sort,omitempty"`
+	RecentConnections   map[string]time.Time        `json:"recent_connections,omitempty"`
+	SFTPLastDirectories map[string]savedSFTPLastDir `json:"sftp_last_directories,omitempty"`
 	// LocalShellsExpanded keeps the new-tab picker listing the shells under the
 	// Local Terminal row once the user has opened it there.
 	LocalShellsExpanded bool `json:"local_shells_expanded,omitempty"`
@@ -216,6 +217,7 @@ type savedState struct {
 	SFTPDownloadDirectory string              `json:"sftp_download_directory,omitempty"`
 	TerminalReceiveQuiet  bool                `json:"terminal_receive_quiet,omitempty"` // terminal receives skip the offer dialog
 	SZOverwrite           bool                `json:"sz_overwrite,omitempty"`
+	SFTPDropRZOff         bool                `json:"sftp_drop_rz_off,omitempty"`
 	SFTPTransferFilter    int                 `json:"sftp_transfer_filter,omitempty"`
 	DefaultEditor         string              `json:"default_editor,omitempty"` // this computer's editor for remote folders
 	CustomEditorPath      string              `json:"custom_editor_path,omitempty"`
@@ -727,6 +729,7 @@ func (state *State) snapshot() savedState {
 		RecentConnectSort:          state.recentConnectSort,
 		LocalShellsExpanded:        state.localShellsExpanded,
 		RecentConnections:          maps.Clone(state.recentConnections),
+		SFTPLastDirectories:        cloneSFTPLastDirectories(state.sftpLastDirs),
 		SSHAgent:                   savedAgent,
 		SSHAgentPath:               savedAgentPath,
 		TerminalFontSize:           int(state.terminalFontSize),
@@ -835,6 +838,7 @@ func (state *State) snapshot() savedState {
 		SFTPDownloadDirectory:      savedSFTPDownloadDirectory(state.sftpDownloadDirectory),
 		TerminalReceiveQuiet:       state.terminalReceiveQuiet && state.sftpDownloadDirectory != "",
 		SZOverwrite:                state.szOverwrite,
+		SFTPDropRZOff:              state.sftpDropRZOff,
 		SFTPDownloadByHostDate:     state.sftpDownloadByHostDate,
 		SFTPTransferFilter:         state.transfers.filter,
 		DefaultEditor:              string(state.defaultEditor),
@@ -1252,6 +1256,8 @@ func (state *State) configurationSaved(changes []savedFieldChange, shared, flush
 // restore applies a loaded state at start: its settings and catalog, then the
 // sessions and the layout it left open.
 func (state *State) restore(saved savedState) {
+	state.restoring = true
+	defer func() { state.restoring = false }()
 	state.restoreSettings(saved)
 	state.restoreDatabaseProfiles(saved)
 	// A build that changed a default chord migrates the bindings still holding
@@ -1386,6 +1392,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.recentConnectSort = saved.RecentConnectSort
 	state.localShellsExpanded = saved.LocalShellsExpanded
 	state.recentConnections = maps.Clone(saved.RecentConnections)
+	state.sftpLastDirs = cleanSFTPLastDirectories(saved.SFTPLastDirectories)
 	state.sessionLogsOff = saved.SessionLogsOff
 	state.restoreSessionLogsView(saved.SessionLogsView)
 	state.localProxyPort = defaultLocalProxyPort

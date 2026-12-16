@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"motty/internal/i18n"
 	"motty/internal/serial"
 	"motty/internal/sshconn"
 
@@ -137,6 +138,25 @@ func (kind hostConnectionType) terminal() hostTerminal {
 		return terminalET
 	}
 	return terminalSSH
+}
+
+// quickConnectTarget maps the host toolbar's selected type to the protocol and
+// terminal transport for a temporary connection typed beside it. Types that
+// cannot be reached from an address alone report false.
+func (kind hostConnectionType) quickConnectTarget() (hostProtocol, hostTerminal, bool) {
+	switch kind {
+	case connectionSSH, connectionMosh, connectionET:
+		return protocolSSH, kind.terminal(), true
+	case connectionTelnet:
+		return protocolTelnet, terminalSSH, true
+	case connectionVNC:
+		return protocolVNC, terminalSSH, true
+	case connectionRDP:
+		return protocolRDP, terminalSSH, true
+	case connectionSPICE:
+		return protocolSPICE, terminalSSH, true
+	}
+	return protocolSSH, terminalSSH, false
 }
 
 // connectionType is the form's current connection type.
@@ -786,6 +806,9 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 		editor.microphone = !editor.microphone
 	case id == hitDialogAllMonitors:
 		editor.allMonitors = !editor.allMonitors
+	case id == hitSharedFolderBrowse && editor.protocol == protocolRDP:
+		state.chooseSharedFolder()
+		return true
 	case id == hitDialogStandardSecurity:
 		editor.standardSecurity = !editor.standardSecurity
 		if editor.standardSecurity {
@@ -1156,6 +1179,7 @@ const (
 // hostVNCRowsBody is where the desktop switches' body put each checkbox row.
 type hostVNCRowsBody struct {
 	standardSecurityHelp, tlsOnlyHelp, legacyTLSHelp, rawNTLMHelp, h264Help ui.Box
+	sharedBrowse                                                            ui.Box
 }
 
 // hostAlgoRowsBody is where the SSH algorithm rows put each control.
@@ -1322,17 +1346,50 @@ const vncRowsHeight = 4 + 20 + (12 + 20) + (12 + 20) + 16
 // desktop host has, plus Use TLS.
 const spiceRowsHeight = vncRowsHeight + (12 + 20)
 
-// rdpSwitchCount is the switches only an RDP host has: the console session,
-// remote audio, H.264, microphone, all monitors, TLS without NLA, legacy TLS, raw
-// NTLM tokens and Standard RDP Security.
-const rdpSwitchCount = 10
+// rdpSwitch is one switch only an RDP host has: its control, the words beside
+// it, the setting it shows and the help icon it may show. A zero id is the
+// shared-folder field that separates the connection switches from the security
+// ones.
+type rdpSwitch struct {
+	id      gfx.ID
+	label   func(i18n.DesktopMessages) string
+	checked func(*hostEditor) bool
+	help    func(*hostVNCRowsBody) *ui.Box
+}
 
-const rdpRowsHeight = vncRowsHeight + rdpSwitchCount*(12+20)
+// rdpSwitches is an RDP host's rows in the order the form shows them. The body
+// declares its rows from this table and rdpRowsHeight counts its switches, so a
+// switch added here reserves its room without a second edit.
+var rdpSwitches = [...]rdpSwitch{
+	{hitDialogConsole, func(m i18n.DesktopMessages) string { return m.ConsoleSession }, func(e *hostEditor) bool { return e.console }, nil},
+	{hitDialogRemoteAudio, func(m i18n.DesktopMessages) string { return m.RemoteAudio }, func(e *hostEditor) bool { return !e.noAudio }, nil},
+	{hitDialogH264, func(m i18n.DesktopMessages) string { return m.H264 }, func(e *hostEditor) bool { return !e.noH264 }, func(b *hostVNCRowsBody) *ui.Box { return &b.h264Help }},
+	{hitDialogMicrophone, func(m i18n.DesktopMessages) string { return m.Microphone }, func(e *hostEditor) bool { return e.microphone }, nil},
+	{hitDialogAllMonitors, func(m i18n.DesktopMessages) string { return m.AllMonitors }, func(e *hostEditor) bool { return e.allMonitors }, nil},
+	{},
+	{hitDialogTLSOnly, func(m i18n.DesktopMessages) string { return m.TLSOnly }, func(e *hostEditor) bool { return e.tlsOnly }, func(b *hostVNCRowsBody) *ui.Box { return &b.tlsOnlyHelp }},
+	{hitDialogRawNTLM, func(m i18n.DesktopMessages) string { return m.RawNTLM }, func(e *hostEditor) bool { return e.rawNTLM }, func(b *hostVNCRowsBody) *ui.Box { return &b.rawNTLMHelp }},
+	{hitDialogLegacyTLS, func(m i18n.DesktopMessages) string { return m.LegacyTLS }, func(e *hostEditor) bool { return e.legacyTLS }, func(b *hostVNCRowsBody) *ui.Box { return &b.legacyTLSHelp }},
+	{hitDialogStandardSecurity, func(m i18n.DesktopMessages) string { return m.StandardSecurity }, func(e *hostEditor) bool { return e.standardSecurity }, func(b *hostVNCRowsBody) *ui.Box { return &b.standardSecurityHelp }},
+	{hitDialogStandardFallback, func(m i18n.DesktopMessages) string { return m.StandardFallback }, func(e *hostEditor) bool { return e.standardFallback }, nil},
+	{hitDialogReconnectOnResize, func(m i18n.DesktopMessages) string { return m.ReconnectOnResize }, func(e *hostEditor) bool { return e.reconnectOnResize }, nil},
+}
+
+// rdpRowsHeight is the RDP switches plus the shared folder row.
+func rdpRowsHeight() float32 {
+	switches := 0
+	for _, row := range rdpSwitches {
+		if !row.id.IsZero() {
+			switches++
+		}
+	}
+	return vncRowsHeight + float32(switches*(12+dialogCheckHeight)) + sharedFolderRowHeight
+}
 
 // desktopRowsHeight is the room paintVNCRows takes for the protocol on screen.
 func (state *State) desktopRowsHeight() float32 {
 	if state.editor.protocol == protocolRDP {
-		return rdpRowsHeight + desktopQualityRowsHeight(protocolRDP)
+		return rdpRowsHeight() + desktopQualityRowsHeight(protocolRDP)
 	}
 	if state.editor.protocol == protocolSPICE {
 		return spiceRowsHeight
@@ -1362,6 +1419,9 @@ func (state *State) paintVNCRows(canvas *gfx.Canvas) {
 		state.paintHelpIcon(canvas, hitDialogLegacyTLSHelp, m.LegacyTLSNote, b.legacyTLSHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogTLSOnlyHelp, m.TLSOnlyNote, b.tlsOnlyHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogStandardSecurityHelp, m.StandardSecurityNote, b.standardSecurityHelp.Rect())
+		if b.sharedBrowse.Valid() {
+			state.rememberHostControl(hitSharedFolderBrowse, b.sharedBrowse.Rect())
+		}
 	}
 }
 
@@ -1390,17 +1450,19 @@ func (state *State) declareHostVNCRows() {
 			state.declareDialogCheck(hitDialogSpiceTLS, m.SpiceTLS, editor.spiceTLS, 12, 0)
 		}
 		if editor.protocol == protocolRDP {
-			state.declareDialogCheck(hitDialogConsole, m.ConsoleSession, editor.console, 12, 0)
-			state.declareDialogCheck(hitDialogRemoteAudio, m.RemoteAudio, !editor.noAudio, 12, 0)
-			_, b.h264Help = state.declareDialogCheckHelp(hitDialogH264, m.H264, !editor.noH264, 12, 0)
-			state.declareDialogCheck(hitDialogMicrophone, m.Microphone, editor.microphone, 12, 0)
-			state.declareDialogCheck(hitDialogAllMonitors, m.AllMonitors, editor.allMonitors, 12, 0)
-			_, b.tlsOnlyHelp = state.declareDialogCheckHelp(hitDialogTLSOnly, m.TLSOnly, editor.tlsOnly, 12, 0)
-			_, b.rawNTLMHelp = state.declareDialogCheckHelp(hitDialogRawNTLM, m.RawNTLM, editor.rawNTLM, 12, 0)
-			_, b.legacyTLSHelp = state.declareDialogCheckHelp(hitDialogLegacyTLS, m.LegacyTLS, editor.legacyTLS, 12, 0)
-			_, b.standardSecurityHelp = state.declareDialogCheckHelp(hitDialogStandardSecurity, m.StandardSecurity, editor.standardSecurity, 12, 0)
-			state.declareDialogCheck(hitDialogStandardFallback, m.StandardFallback, editor.standardFallback, 12, 0)
-			state.declareDialogCheck(hitDialogReconnectOnResize, m.ReconnectOnResize, editor.reconnectOnResize, 12, 0)
+			for _, row := range rdpSwitches {
+				if row.id.IsZero() {
+					state.declareSharedFolderRow()
+					continue
+				}
+				label := row.label(m)
+				if row.help == nil {
+					state.declareDialogCheck(row.id, label, row.checked(editor), 12, 0)
+					continue
+				}
+				_, box := state.declareDialogCheckHelp(row.id, label, row.checked(editor), 12, 0)
+				*row.help(b) = box
+			}
 		}
 		ui.Slot().Height(16)
 		if editor.protocol == protocolVNC || editor.protocol == protocolRDP {
