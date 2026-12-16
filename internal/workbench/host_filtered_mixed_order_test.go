@@ -24,15 +24,17 @@ func mixedOrderState(t *testing.T) *State {
 }
 
 // rowLabels lists each painted row as "group:<name>" or the host label, so a
-// test reads the order the user sees.
+// test reads the order the user sees. The database rows the fork appends after
+// the hosts are not host rows and carry no label here.
 func rowLabels(state *State) []string {
 	labels := make([]string, 0, len(state.hostTreeRows))
 	for _, row := range state.hostTreeRows {
-		if row.Kind == hostTreeGroup {
+		switch row.Kind {
+		case hostTreeGroup:
 			labels = append(labels, "group:"+state.hostGroups[row.GroupIndex].Name)
-			continue
+		case hostTreeHost:
+			labels = append(labels, state.hosts[row.HostIndex].Label)
 		}
-		labels = append(labels, state.hosts[row.HostIndex].Label)
 	}
 	return labels
 }
