@@ -1213,7 +1213,7 @@ func (state *State) declareProbeBar() {
 // new-tab button stays at the end of that room instead of being pushed out of the
 // window. With probe set only the places are declared, for windowBarGeometry.
 func (state *State) declareWindowBar(bar *windowBar, probe, backdrop bool, geometry barGeometry, scroll float32) {
-	m, pal, chrome := state.messages, state.pal, &state.chrome
+	m, chrome := state.messages, &state.chrome
 	visibleFileTabs := state.documentTabCount() + state.settingsTabCount()
 	settingsPlace := state.settingsTabPlace()
 	settingsDeclared := false

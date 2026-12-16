@@ -19,7 +19,6 @@ const (
 	// windowTabStart is an anchor before the first tab.
 	windowTabStart
 	windowTabWorkspace
-	windowTabFile
 	windowTabDatabase
 	windowTabDocument
 	windowTabSettings
@@ -32,14 +31,9 @@ type windowTab struct {
 }
 
 // baseTabCount is how many tabs the bar has before the settings page is put
-// where it belongs: workspace, file-manager and database tabs.
+// where it belongs: workspace, database and document tabs.
 func (state *State) baseTabCount() int {
 	count := len(state.workspaceTabs) + state.databaseTabCount()
-	for _, tab := range state.sftpTabs {
-		if tab != nil && !tab.closed {
-			count++
-		}
-	}
 	for _, doc := range state.documentTabs {
 		if doc != nil && !doc.closed && doc.inMainTab {
 			count++
@@ -61,15 +55,6 @@ func (state *State) baseTabAt(index int) (windowTab, bool) {
 		return windowTab{kind: windowTabDatabase, id: id}, true
 	}
 	index -= state.databaseTabCount()
-	for _, tab := range state.sftpTabs {
-		if tab == nil || tab.closed {
-			continue
-		}
-		if index == 0 {
-			return windowTab{kind: windowTabFile, id: tab.session.ID}, true
-		}
-		index--
-	}
 	for _, doc := range state.documentTabs {
 		if doc == nil || doc.closed || !doc.inMainTab {
 			continue
@@ -100,17 +85,6 @@ func (state *State) baseTabIndex(tab windowTab) int {
 				break
 			}
 			if candidate == tab.id {
-				return index
-			}
-			index++
-		}
-	case windowTabFile:
-		index := len(state.workspaceTabs) + state.databaseTabCount()
-		for _, candidate := range state.sftpTabs {
-			if candidate == nil || candidate.closed {
-				continue
-			}
-			if candidate.session.ID == tab.id {
 				return index
 			}
 			index++
@@ -197,10 +171,6 @@ func (state *State) activeWindowTab() (windowTab, bool) {
 		if id := state.deck.ActiveWorkspace(); id != 0 {
 			return windowTab{kind: windowTabWorkspace, id: uint32(id)}, true
 		}
-	case sectionSFTP:
-		if state.sftpTabIndex(state.activeSFTPTab) >= 0 {
-			return windowTab{kind: windowTabFile, id: state.activeSFTPTab}, true
-		}
 	case sectionDatabaseView:
 		if state.databaseTabIndex(state.databaseActiveTabID()) >= 0 {
 			return windowTab{kind: windowTabDatabase, id: state.databaseActiveTabID()}, true
@@ -228,8 +198,6 @@ func (state *State) activateWindowTab(tab windowTab) bool {
 		}
 		state.save()
 		return true
-	case windowTabFile:
-		return state.activateSFTPTab(tab.id)
 	case windowTabDatabase:
 		return state.activateDatabaseTab(tab.id)
 	case windowTabDocument:
@@ -331,14 +299,6 @@ func (state *State) windowTabOptionsOrdered() []components.TabOption {
 		case windowTabWorkspace:
 			id := hitTabList.At(int(tab.id))
 			for _, option := range state.tabOptions {
-				if option.ID == id {
-					options = append(options, option)
-					break
-				}
-			}
-		case windowTabFile:
-			id := sftpFileTabID(tab.id)
-			for _, option := range state.fileTabOptions {
 				if option.ID == id {
 					options = append(options, option)
 					break

@@ -102,6 +102,15 @@ func (state *State) leaveHiddenPinnedSFTPTab() {
 			state.activeDocumentTab = state.documentTabs[len(state.documentTabs)-1].tabID
 		}
 		state.setActiveSection(sectionDocument)
+	// Database tabs are work pages of this window beside the documents, so
+	// hiding the file workspace returns to one like to a document.
+	case state.databaseTabCount() > 0:
+		if state.databaseWindowByID(state.database.activeTab) == nil {
+			if window := state.databaseWindowAt(0); window != nil {
+				state.database.activeTab = window.id
+			}
+		}
+		state.setActiveSection(sectionDatabaseView)
 	case state.settingsTabShown():
 		state.setActiveSection(sectionSettings)
 	default:

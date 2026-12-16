@@ -24,6 +24,8 @@ func TestPinnedSFTPTabFirstOpenCloseAllAndMemoryPersistence(t *testing.T) {
 	hostA := Host{ID: 101, CatalogID: "h-a", Label: "prod-a", Protocol: protocolSSH, Address: "10.0.0.1", Port: 22, User: "root", Group: "prod"}
 	hostB := Host{ID: 102, CatalogID: "h-b", Label: "prod-b", Protocol: protocolSSH, Address: "10.0.0.2", Port: 22, User: "root", Group: "prod"}
 	state.hosts = append(state.hosts, hostA, hostB)
+	// The tab is hidden by default now; showing it by default is this test's subject.
+	state.sftpPinnedTab = true
 
 	// 1. Pinned SFTP tab appears next to Home in top bar and opens first-open default:
 	// Left = Local (with sub-tab strip visible), Right = Empty.

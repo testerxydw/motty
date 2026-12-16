@@ -244,27 +244,31 @@ func windowTabOrder(state *State) []windowTab {
 func openSFTPTabFixture(t *testing.T) (*State, *Session, *sftpWindow, *workbenchSFTPRemote, string) {
 	t.Helper()
 	state, source, _, remote := openTestSFTP(t)
-	state.sftpOpenMode = sftpOpenTab
 	state.openSFTPWindow(source)
-	w := state.sftpWindows[source.ID]
-	if w == nil || len(state.sftpTabs) != 1 || state.activeSFTPTab != source.ID {
-		t.Fatalf("file tab = manager %v, tabs %d, active %d", w != nil, len(state.sftpTabs), state.activeSFTPTab)
+	w := state.sftpWorkspace
+	if w == nil {
+		t.Fatal("sftpWorkspace not created")
 	}
-	waitSFTPTab(t, state, w, func() bool { return !w.view.busy && len(w.view.rows) == 2 })
+	remoteTab := w.visibleTabOn(1)
+	if remoteTab == nil || remoteTab.isLocal() {
+		t.Fatalf("right tab = %+v, want the remote tab", remoteTab)
+	}
+	waitSFTPTab(t, state, func() bool { return !remoteTab.view.busy && len(remoteTab.view.rows) == 2 })
 
 	localDir := t.TempDir()
 	localFile := filepath.Join(localDir, "local.yml")
 	if err := os.WriteFile(localFile, []byte("name: local\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w.navigate(true, localDir)
-	waitSFTPTab(t, state, w, func() bool {
-		return !w.view.busy && w.view.lfolder.path == localDir && len(w.view.lfolder.rows) == 1
+	localTab := w.visibleTabOn(0)
+	w.navigateTab(localTab, localDir)
+	waitSFTPTab(t, state, func() bool {
+		return !localTab.view.busy && localTab.folder().path == localDir && len(localTab.folder().rows) == 1
 	})
 	return state, source, w, remote, localDir
 }
 
-func waitSFTPTab(t *testing.T, state *State, w *sftpWindow, ready func() bool) {
+func waitSFTPTab(t *testing.T, state *State, ready func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
@@ -274,8 +278,7 @@ func waitSFTPTab(t *testing.T, state *State, w *sftpWindow, ready func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("file tab did not settle: busy=%t local=%q remote=%q error=%q",
-		w.view.busy, w.view.lfolder.path, w.view.path, w.view.errorText)
+	t.Fatal("sftp workspace did not settle")
 }
 
 func pickerRowLabels(state *State) []string {
@@ -309,9 +312,6 @@ func TestDatabaseTabsShareOrderCyclingAndCloseSelection(t *testing.T) {
 	native.embedded = false
 	first := databaseTabFixture(t, state, 601, "First", "")
 	second := databaseTabFixture(t, state, 602, "Second", "")
-	file := &sftpWindow{owner: state, session: Session{ID: 603, Title: "files"}}
-	state.sftpTabs = append(state.sftpTabs, file)
-	state.rebuildFileTabOptions()
 	state.Click(hitSettings)
 
 	want := []windowTab{
@@ -321,13 +321,12 @@ func TestDatabaseTabsShareOrderCyclingAndCloseSelection(t *testing.T) {
 		{kind: windowTabWorkspace, id: uint32(tabs[3])},
 		{kind: windowTabDatabase, id: first.id},
 		{kind: windowTabDatabase, id: second.id},
-		{kind: windowTabFile, id: file.session.ID},
 		{kind: windowTabSettings},
 	}
 	if got := windowTabOrder(state); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tab order = %+v, want %+v", got, want)
 	}
-	if !state.moveSettingsTab(6) {
+	if !state.moveSettingsTab(5) {
 		t.Fatal("could not move settings after the database tabs")
 	}
 	want = []windowTab{
@@ -336,23 +335,20 @@ func TestDatabaseTabsShareOrderCyclingAndCloseSelection(t *testing.T) {
 		{kind: windowTabWorkspace, id: uint32(tabs[2])},
 		{kind: windowTabWorkspace, id: uint32(tabs[3])},
 		{kind: windowTabDatabase, id: first.id},
-		{kind: windowTabDatabase, id: second.id},
 		{kind: windowTabSettings},
-		{kind: windowTabFile, id: file.session.ID},
+		{kind: windowTabDatabase, id: second.id},
 	}
 	if got := windowTabOrder(state); !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings anchor order = %+v, want %+v", got, want)
 	}
 
 	state.activateTopTab(len(tabs))
-	if state.activeDatabaseWindow() != first || !state.cycleWindowTabs(1) || state.activeDatabaseWindow() != second {
+	if state.activeDatabaseWindow() != first || !state.cycleWindowTabs(1) || state.activeSection != sectionSettings {
 		t.Fatalf("cycling from first database: section=%d", state.activeSection)
 	}
-	if !state.cycleWindowTabs(1) || state.activeSection != sectionSettings {
-		t.Fatalf("cycling from second database: section=%d", state.activeSection)
+	if !state.cycleWindowTabs(1) || state.activeDatabaseWindow() != second {
+		t.Fatalf("cycling from settings: section=%d", state.activeSection)
 	}
-	state.sftpTabs = nil
-	state.rebuildFileTabOptions()
 	state.activateDatabaseTab(first.id)
 	state.requestCloseDatabaseTab(first)
 	if state.activeDatabaseWindow() != second {
@@ -384,7 +380,7 @@ func TestDatabaseTabRemainsReachableInVerticalTabs(t *testing.T) {
 }
 
 func TestDatabaseAndFileTabsShareVerticalTabCycling(t *testing.T) {
-	state, _, file, _, _ := openSFTPTabFixture(t)
+	state, _, _, _, _ := openSFTPTabFixture(t)
 	openEmptyTab(state)
 	window := databaseTabFixture(t, state, 702, "Local", "")
 	state.setTabOrientation(tabsVertical)
@@ -392,13 +388,13 @@ func TestDatabaseAndFileTabsShareVerticalTabCycling(t *testing.T) {
 	state.activateDatabaseTab(window.id)
 
 	workspaceCount := len(state.visualWorkspaceTabs())
-	if got, want := state.topTabCount(), workspaceCount+2; got != want {
+	if got, want := state.topTabCount(), workspaceCount+1; got != want {
 		t.Fatalf("vertical tab count = %d, want %d", got, want)
 	}
 	if !state.activateTopTab(workspaceCount) || state.activeDatabaseWindow() != window {
 		t.Fatal("database tab was not reachable by its vertical tab index")
 	}
-	if !state.cycleWindowTabs(1) || state.activeSFTPWindow() != file {
+	if !state.cycleWindowTabs(1) || state.activeSection != sectionSFTP {
 		t.Fatal("cycling forward from the database did not select the file tab")
 	}
 	if !state.cycleWindowTabs(1) || state.activeSection != sectionTerminal {
@@ -413,13 +409,18 @@ func TestDatabaseAndFileTabsShareVerticalTabCycling(t *testing.T) {
 }
 
 func TestClosingSFTPTabSelectsNeighboringDatabaseTab(t *testing.T) {
-	state, _, file, _, _ := openSFTPTabFixture(t)
+	state, _, w, _, _ := openSFTPTabFixture(t)
 	window := databaseTabFixture(t, state, 801, "Local", "")
+	state.openTerminalOnlyHome()
 	state.activateDatabaseTab(window.id)
-	state.activateSFTPTab(file.session.ID)
-	state.removeSFTPTab(file)
+	remoteTab := w.visibleTabOn(1)
+	if remoteTab == nil || remoteTab.isLocal() {
+		t.Fatalf("right pane tab = %+v, want the remote tab", remoteTab)
+	}
+	w.requestClosePaneTab(1, remoteTab.id)
+	w.requestClosePaneTab(0, w.visibleTabOn(0).id)
 	if state.activeDatabaseWindow() != window {
-		t.Fatalf("closing file tab selected section %d, want database %d", state.activeSection, window.id)
+		t.Fatalf("closing file tabs selected section %d, want database %d", state.activeSection, window.id)
 	}
 }
 

@@ -950,17 +950,19 @@ func TestGroupChipsNarrowTheListToOneGroup(t *testing.T) {
 		}
 		return count
 	}
-	if headers() != 2 || len(state.hostTreeRows) != 5 {
+	// The hosts page also lists the database group and its (empty) contents, two
+	// rows after the host rows; they take no chip and keep their place.
+	if headers() != 2 || len(state.hostTreeRows) != 7 {
 		t.Fatalf("all groups: %d headers, %d rows", headers(), len(state.hostTreeRows))
 	}
 	state.Click(hitHostCheckList.At(int(state.hosts[0].ID)))
 	index := state.hostGroupIndex("Network")
 	state.Click(hitHostFilterList.At(index))
-	if headers() != 0 || len(state.hostTreeRows) != 1 || len(state.hostSelections) != 0 {
+	if headers() != 0 || len(state.hostTreeRows) != 3 || len(state.hostSelections) != 0 {
 		t.Fatalf("one group: %d headers, %d rows, %d checked", headers(), len(state.hostTreeRows), len(state.hostSelections))
 	}
 	state.Click(hitHostFilterAll)
-	if headers() != 2 || len(state.hostTreeRows) != 5 {
+	if headers() != 2 || len(state.hostTreeRows) != 7 {
 		t.Fatalf("back to all: %d headers, %d rows", headers(), len(state.hostTreeRows))
 	}
 }
@@ -980,7 +982,8 @@ func TestWithoutNamedGroupsThereAreNoChipsAndNoHeader(t *testing.T) {
 			t.Fatal("a header is listed over the only group")
 		}
 	}
-	if len(state.hostTreeRows) != len(state.hosts) {
+	// The database group rows follow the host rows; the hosts' own count is unchanged.
+	if len(state.hostTreeRows) != len(state.hosts)+2 {
 		t.Fatalf("%d rows for %d hosts", len(state.hostTreeRows), len(state.hosts))
 	}
 }

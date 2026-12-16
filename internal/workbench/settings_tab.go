@@ -33,9 +33,9 @@ func (state *State) settingsTabCount() int {
 }
 
 // fileTabCount is how many tabs the bar shows after the workspace tabs:
-// databases, file managers and the settings page.
+// databases, documents and the settings page.
 func (state *State) fileTabCount() int {
-	return state.databaseTabCount() + len(state.sftpTabs) + state.documentTabCount() + state.settingsTabCount()
+	return state.databaseTabCount() + state.documentTabCount() + state.settingsTabCount()
 }
 
 // settingsTabActive says the settings page is the one in front.
