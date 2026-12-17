@@ -394,7 +394,11 @@ type databaseWindow struct {
 	rows                     databaseResultSource
 	columnResize             databaseColumnResize
 
-	browserTab             databaseBrowserTab
+	browserTab databaseBrowserTab
+	// tabResults holds each page's own result set: the data page and the SQL
+	// page keep separate grids (electerm-style), so a query never overwrites
+	// the table being browsed and switching tabs swaps the snapshot back in.
+	tabResults             map[databaseBrowserTab]databaseTabResult
 	browserSidebar         ui.SplitterState
 	querySplit             ui.SplitterState
 	inspectorSplit         ui.SplitterState
@@ -512,6 +516,70 @@ func (source *databaseResultSource) Cell(row, column int) string {
 		return ""
 	}
 	return (*source.rows)[row][column]
+}
+
+// databaseTabResult is one page's own copy of the shared result state. The
+// data page and the SQL page each keep one: a query on one page must not
+// blank the grid the user was reading on the other.
+type databaseTabResult struct {
+	tab              databaseBrowserTab
+	result           dbclient.Result
+	resultColumns    []string
+	resultView       databaseColumnView
+	displayColumns   []string
+	columnIndexes    []int
+	displayRows      [][]string
+	fromBrowser      bool
+	selection        ui.Selection
+	previewRow       int
+	previewColumn    int
+	previewFormatted bool
+}
+
+// swapTabResult parks the live result state in the snapshot for previous and
+// loads the one saved for current, rebuilding projection for whatever comes
+// back. Slots are keyed by tab, so both pages keep their grid across the
+// round trip; a page visited for the first time shows an empty grid.
+func (w *databaseWindow) swapTabResult(previous, current databaseBrowserTab) {
+	if previous == current {
+		return
+	}
+	if w.tabResults == nil {
+		w.tabResults = make(map[databaseBrowserTab]databaseTabResult)
+	}
+	saved, ok := w.tabResults[previous]
+	if !ok {
+		saved = databaseTabResult{tab: previous, previewRow: -1, previewFormatted: true}
+	}
+	saved.result = w.result
+	saved.resultColumns = w.resultColumns
+	saved.resultView = w.resultView
+	saved.displayColumns = w.displayColumns
+	saved.columnIndexes = w.columnIndexes
+	saved.displayRows = w.displayRows
+	saved.fromBrowser = w.resultFromBrowser
+	saved.selection = w.resultSelection
+	saved.previewRow = w.previewRow
+	saved.previewColumn = w.previewColumn
+	saved.previewFormatted = w.previewFormatted
+	w.tabResults[previous] = saved
+
+	restored, ok := w.tabResults[current]
+	if !ok {
+		restored = databaseTabResult{tab: current, previewRow: -1, previewFormatted: true}
+	}
+	w.result = restored.result
+	w.resultColumns = restored.resultColumns
+	w.resultView = restored.resultView
+	w.displayColumns = restored.displayColumns
+	w.columnIndexes = restored.columnIndexes
+	w.displayRows = restored.displayRows
+	w.resultFromBrowser = restored.fromBrowser
+	w.resultSelection = restored.selection
+	w.previewRow = restored.previewRow
+	w.previewColumn = restored.previewColumn
+	w.previewFormatted = restored.previewFormatted
+	w.rebuildResultColumns()
 }
 
 func (w *databaseWindow) clearResultProjection() {
@@ -675,6 +743,7 @@ func (w *databaseWindow) connect() {
 	}
 	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 	w.clearResultProjection()
+	w.tabResults = map[databaseBrowserTab]databaseTabResult{}
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
 	w.schemaLoading, w.schemaError = false, ""
 	w.clearMySQLStructure()

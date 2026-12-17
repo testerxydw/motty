@@ -2095,3 +2095,67 @@ func TestDatabaseWindowResultTableHorizontalScrollbarDrags(t *testing.T) {
 		t.Logf("horizontal scrollbar drag moved OffsetX from %v to %v", beforeOffsetX, afterOffsetX)
 	})
 }
+
+// TestDatabaseTabResultSnapshotsSeparateDataAndSQLPages 锁定数据页与查询页各
+// 自持有结果集的语义：SQL 页跑查询不冲掉数据页正在浏览的表格，切回数据页
+// 原样取回；双向各切一次，快照槽按标签对号。
+func TestDatabaseTabResultSnapshotsSeparateDataAndSQLPages(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 916, "Local", "app")
+	window.browserTab = databaseBrowserData
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.resultColumns = []string{"id"}
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
+		}
+		if statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0" {
+			return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Grace"}}}, nil
+		}
+		return dbclient.Result{Columns: []string{"one"}, Rows: [][]string{{"query-row"}}}, nil
+	}
+	window.client = client
+	window.browseMySQLData(false)
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if !window.resultFromBrowser || len(window.result.Rows) != 1 {
+		t.Fatalf("data page did not load: %+v", window.result)
+	}
+	browseRows := len(window.result.Rows)
+	browseColumns := slices.Clone(window.resultColumns)
+
+	// 切到 SQL 页：数据页快照存好，查询页是空的。
+	window.syncBrowserTab(databaseBrowserData, databaseBrowserSQL)
+	window.browserTab = databaseBrowserSQL // 生产里 ui.Tabs 已先翻转，此处对齐真实时序
+	if window.resultFromBrowser || len(window.result.Rows) != 0 {
+		t.Fatalf("SQL page inherited data rows: %+v", window.result)
+	}
+
+	// SQL 页跑一条查询，结果落在查询页自己的槽里。
+	window.run("SELECT 'query-row' AS one")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.resultFromBrowser || len(window.result.Rows) != 1 || window.result.Rows[0][0] != "query-row" {
+		t.Fatalf("SQL page result = %+v", window.result)
+	}
+
+	// 切回数据页：表数据原样回来，行数与列不丢。
+	window.syncBrowserTab(databaseBrowserSQL, databaseBrowserData)
+	window.browserTab = databaseBrowserData
+	if !window.resultFromBrowser || len(window.result.Rows) != browseRows {
+		t.Fatalf("data page rows = %d, want %d", len(window.result.Rows), browseRows)
+	}
+	if !slices.Equal(window.resultColumns, browseColumns) {
+		t.Fatalf("data page columns = %v, want %v", window.resultColumns, browseColumns)
+	}
+
+	// 再切回 SQL 页：查询结果仍在。
+	window.syncBrowserTab(databaseBrowserData, databaseBrowserSQL)
+	window.browserTab = databaseBrowserSQL
+	if window.resultFromBrowser || len(window.result.Rows) != 1 || window.result.Rows[0][0] != "query-row" {
+		t.Fatalf("SQL page after round trip = %+v", window.result)
+	}
+}

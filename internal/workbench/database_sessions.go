@@ -16,6 +16,12 @@ func (w *databaseWindow) syncBrowserTab(previous, current databaseBrowserTab) {
 	if previous == current {
 		return
 	}
+	// 数据页与查询页各自留一份结果集：离开时存、回来时取，查询不再冲掉
+	// 另一页正在看的表格。结构页等其余标签不参与，快照槽按标签对号。
+	if (previous == databaseBrowserData || previous == databaseBrowserSQL) &&
+		(current == databaseBrowserData || current == databaseBrowserSQL) {
+		w.swapTabResult(previous, current)
+	}
 	if previous == databaseBrowserMonitor {
 		w.stopRedisMonitor()
 	}
