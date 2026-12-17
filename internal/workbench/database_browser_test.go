@@ -69,6 +69,37 @@ func TestDatabaseBrowserSchemaTreeExpandsAndFilters(t *testing.T) {
 	}
 }
 
+func TestDatabaseBrowserChooseSchemaRowTogglesDatabase(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 8)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 905, "Local", "")
+	client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{Columns: []string{"Tables_in_app"}, Rows: [][]string{{"users"}}}}
+	window.client = client
+	window.schemaDatabases = []string{"app"}
+	window.schemaTables = map[string][]string{"app": {"users"}}
+	window.rebuildBrowserSchemaRows()
+	if window.schemaRows[0].expanded {
+		t.Fatalf("database row should start collapsed: %+v", window.schemaRows)
+	}
+	window.chooseBrowserSchemaRow(0)
+	if !window.schemaRows[0].expanded || len(window.schemaRows) != 2 {
+		t.Fatalf("choosing a collapsed database did not expand it: %+v", window.schemaRows)
+	}
+	drainDatabasePosts(t, posted, func() bool {
+		return window.schemaLoaded["app"]
+	})
+	window.chooseBrowserSchemaRow(0)
+	if window.schemaRows[0].expanded || len(window.schemaRows) != 1 {
+		t.Fatalf("choosing an expanded database did not collapse it: %+v", window.schemaRows)
+	}
+	if window.schemaExpanded["app"] {
+		t.Fatal("expanded flag stayed true after collapsing")
+	}
+}
+
 func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))

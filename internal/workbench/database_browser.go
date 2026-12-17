@@ -262,12 +262,7 @@ func (w *databaseWindow) chooseBrowserSchemaRow(index int) {
 		w.selectBrowserTable(row.database, row.table)
 		return
 	}
-	w.schemaExpanded[row.database] = true
-	w.rebuildBrowserSchemaRows()
-	if !w.schemaLoaded[row.database] {
-		w.loadBrowserSchema(row.database)
-	}
-	w.invalidate()
+	w.toggleBrowserSchemaRow(index)
 }
 
 func (w *databaseWindow) toggleBrowserSchemaRow(index int) {
