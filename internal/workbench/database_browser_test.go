@@ -1032,9 +1032,16 @@ func TestDatabaseBrowserInspectorFormatsJSONCell(t *testing.T) {
 	if format.Disabled {
 		t.Fatal("a JSON cell should enable the format toggle")
 	}
+	// 该测试直接赋值预览行列，不走 pointer()；默认格式化由 headless 点击测
+	// 试 TestFilteredResultCellClickDefaultsToFormattedJSON 覆盖。
 	window.act(hitDatabaseWindowPreviewFormat)
 	if !window.previewFormatted {
 		t.Fatal("the format action did not switch formatting on")
+	}
+	// 再点一次还原为未格式化。
+	window.act(hitDatabaseWindowPreviewFormat)
+	if window.previewFormatted {
+		t.Fatal("the second format action did not switch formatting off")
 	}
 	want := "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"
 	if got := window.previewCellJSON(); got != want {
@@ -1044,18 +1051,13 @@ func TestDatabaseBrowserInspectorFormatsJSONCell(t *testing.T) {
 	state.Paint(&pressed, gfx.Size{Width: 1400, Height: 900})
 	if hit, ok := hitByID(&pressed, hitDatabaseWindowPreviewFormat); !ok {
 		t.Fatal("format toggle disappeared while pressed")
-	} else if !hit.Checked {
-		t.Fatal("the pressed format toggle lost its pressed state")
+	} else if hit.Checked {
+		t.Fatal("the raw view kept the pressed format state")
 	}
 	// 复制单元格仍取原始值，格式化只改预览显示。
 	window.copyPreviewCell()
 	if copied != compact {
 		t.Fatalf("formatting changed the copied value to %q", copied)
-	}
-	// 再点一次还原为未格式化。
-	window.act(hitDatabaseWindowPreviewFormat)
-	if window.previewFormatted {
-		t.Fatal("a second format action did not switch formatting off")
 	}
 	// 非 JSON 值不可格式化。
 	window.result.Rows[0][0] = "not json"

@@ -15,6 +15,69 @@ import (
 	"motty/internal/highlight"
 )
 
+// 点击 JSON 单元格后检查器默认按格式化显示，与 Redis 详情面板一致；「原文」
+// 按钮切回原始文本，再点「格式化」恢复。走真实指针路径，pointer() 是默认值
+// 的唯一赋值点。
+func TestFilteredResultCellClickDefaultsToFormattedJSON(t *testing.T) {
+	compact := `{"b":1,"a":[1,2]}`
+	client := &fakeDatabaseClient{kind: dbclient.MySQL, result: dbclient.Result{
+		Columns: []string{"id", "payload"},
+		Rows:    [][]string{{"1", compact}},
+	}}
+	window, posted := sessionFixture(t, dbclient.MySQL, client)
+	window.profile.Database = "app"
+	window.browseDatabase, window.browseTable = "app", "users"
+	window.browseMySQLData(true)
+	drainDatabasePosts(t, posted, func() bool { return !window.running && len(window.result.Rows) == 1 })
+	window.inspectorHidden = true
+	window.owner.setActiveSection(sectionDatabaseView)
+	window.owner.activateDatabaseTab(window.id)
+
+	session, err := headless.Open(app.Config{
+		Title: "formatted json default", Width: 1400, Height: 900,
+		Paint: window.owner.Paint, OnPointer: window.owner.Pointer, OnKey: window.owner.Key,
+		OnShortcut: window.owner.Shortcut, OnResize: window.owner.Resize,
+	}, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Wait(120 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+
+	// 第 0 行第 2 列是 payload 单元格，第 0 列是行号。
+	cell, ok := window.table.CellRect(0, 2)
+	if !ok {
+		t.Fatal("the grid has no payload cell rect to click")
+	}
+	if err := session.Click(cell.X+cell.Width/2, cell.Y+cell.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(120 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if window.previewRow != 0 || window.previewColumn != 1 {
+		t.Fatalf("preview = row %d column %d, want row 0 column 1", window.previewRow, window.previewColumn)
+	}
+	if !window.previewFormatted {
+		t.Fatal("a clicked JSON cell should default to the formatted view")
+	}
+	if got, want := window.previewCellJSON(), "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"; got != want {
+		t.Fatalf("formatted cell = %q, want %q", got, want)
+	}
+
+	// 「原文」切回原始文本，再点「格式化」恢复默认的格式化视图。
+	window.act(hitDatabaseWindowPreviewFormat)
+	if window.previewFormatted {
+		t.Fatal("the raw action did not switch formatting off")
+	}
+	window.act(hitDatabaseWindowPreviewFormat)
+	if !window.previewFormatted {
+		t.Fatal("the format action did not switch formatting on")
+	}
+}
+
 // 筛选面板和单元格检查器抢表格下面同一块地方。面板开着时点数据单元格，预览
 // 已经指向新值却显示不出来，看上去像点击无效；点数据单元格就是要看这个值，
 // 所以点击要把底部让给检查器，筛选后的结果也能预览。

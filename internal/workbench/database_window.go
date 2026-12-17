@@ -1147,7 +1147,7 @@ func (w *databaseWindow) rebuildResultColumns() {
 	// 筛选/翻页/刷新重建后保留用户真实的预览选择；仅在空结果或行越界时清空，
 	// 并对列索引做夹紧，避免列数变化时 selectedPreviewCell 取到旧列。
 	if len(w.result.Rows) == 0 || w.previewRow >= len(w.result.Rows) {
-		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, false
+		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
 	} else if w.previewRow >= 0 {
 		columns := len(w.displayColumns)
 		if !w.resultFromBrowser {
@@ -1809,7 +1809,9 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 				rect, ok := w.table.CellRect(row, column)
 				if ok && event.X >= rect.X && event.X < rect.X+rect.Width && event.Y >= rect.Y && event.Y < rect.Y+rect.Height {
 					w.previewRow, w.previewColumn = row, max(column-1, 0)
-					w.previewFormatted = false
+					// JSON 值默认按格式化显示，与 Redis 详情面板一致；非 JSON
+					// 值 previewCellJSON 为空，落回原文，「原文」按钮同时禁用。
+					w.previewFormatted = true
 					w.inspectorHidden = false
 					// 筛选/排序/列面板和检查器共用表格下面这块地方：面板开着时点
 					// 数据单元格，预览已经指向新值却显示不出来。点数据单元格就是
