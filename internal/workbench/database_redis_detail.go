@@ -139,19 +139,7 @@ func (w *databaseWindow) declareRedisJSONView(pretty string) {
 	if browser.detailTextView == nil {
 		browser.detailTextView = &textview.View{}
 	}
-	theme := ui.PageTheme()
-	browser.detailTextView.Declare(textview.Spec{
-		Label:      w.owner.messages.Database.Value,
-		Source:     textview.Strings(strings.Split(pretty, "\n")),
-		Font:       gfx.TextStyle{Size: theme.Metrics.FontSizeM, Mono: true, Color: theme.Foreground},
-		LineHeight: 21,
-		PadX:       10,
-		PadY:       8,
-		Selection:  theme.Selection,
-		Wrap:       true,
-		Revision:   browser.detailJSONRevision,
-		Spans:      redisJSONSpans,
-	})
+	declareJSONTextView(browser.detailTextView, w.owner.messages.Database.Value, pretty, browser.detailJSONRevision)
 }
 
 // declareRedisBreadcrumb paints the detail key path: separators muted, the last

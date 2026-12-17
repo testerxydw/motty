@@ -771,25 +771,13 @@ func (w *databaseWindow) declareBrowserCellInspector() {
 				pretty = w.previewCellJSON()
 			}
 			if pretty != "" {
-				// JSON 预览与 Redis 详情面板同一套高亮：redisJSONSpans 只依赖
-				// 文本本身，深浅主题共用同一组 ARDM 固定色。
+				// JSON 预览与 Redis 详情面板同一套高亮声明与着色：见
+				// database_json_highlight.go。
 				w.inspectorRevision++
-				theme := ui.PageTheme()
 				if w.inspectorTextView == nil {
 					w.inspectorTextView = &textview.View{}
 				}
-				w.inspectorTextView.Declare(textview.Spec{
-					Label:      m.Value,
-					Source:     textview.Strings(strings.Split(pretty, "\n")),
-					Font:       gfx.TextStyle{Size: theme.Metrics.FontSizeM, Mono: true, Color: theme.Foreground},
-					LineHeight: 21,
-					PadX:       10,
-					PadY:       8,
-					Selection:  theme.Selection,
-					Wrap:       true,
-					Revision:   w.inspectorRevision,
-					Spans:      redisJSONSpans,
-				})
+				declareJSONTextView(w.inspectorTextView, m.Value, pretty, w.inspectorRevision)
 				return
 			}
 			ui.Paragraph(value, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(tint).LineHeight(21).PadSides(10, 6, 8, 10)

@@ -18,20 +18,10 @@ import (
 // 数据库高亮是 fork 出来的独立功能：规则内置且收起，编辑器和结果表共用，
 // 不读取终端/远程日志的关键词规则。
 //
-// 上色方式照 Redis 详情面板的 JSON 高亮：改的是字符本身的颜色，不铺背景
-// 色块。深色主题用高亮档取色，浅色主题换成同色相深一档的字色，两种主题
-// 下都读得清。
+// 上色方式照 JSON 高亮（database_json_highlight.go）：改的是字符本身的颜色，
+// 不铺背景色块。深色主题用高亮档取色，浅色主题换成同色相深一档的字色，两种
+// 主题下都读得清；JSON 与规则高亮的固定色档都在那个文件统一管理。
 var (
-	databaseKeywordColor = highlight.RGB(0xC6, 0x78, 0xDD)
-	databaseLiteralColor = highlight.RGB(0x56, 0xB6, 0xC2)
-	databaseValueColor   = highlight.RGB(0xD1, 0x9A, 0x66)
-	// databaseLightInk 是浅色主题下同一批规则的字色：色相不变，明度压深，
-	// 免得固定在深色底上的亮色落在浅色底上看不清。
-	databaseLightInk = map[highlight.Color]gfx.Color{
-		databaseKeywordColor: gfx.RGB(0x7C, 0x3A, 0xED),
-		databaseLiteralColor: gfx.RGB(0x0E, 0x74, 0x90),
-		databaseValueColor:   gfx.RGB(0xB4, 0x53, 0x09),
-	}
 	databaseHighlights = highlight.Compile([]highlight.Rule{
 		{
 			Pattern: `https?://[^\s]+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w-]+\.[A-Za-z]{2,}\b|\b\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d+(?:\.\d+)?\b`,
