@@ -11,6 +11,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
+	"github.com/vivaui/viva/ui/textview"
 	"motty/internal/dbclient"
 )
 
@@ -762,25 +763,45 @@ func (w *databaseWindow) declareBrowserCellInspector() {
 		ui.Scroll().Grow(1).Children(func() {
 			value := m.InspectorEmpty
 			tint := ui.PageTheme().MutedForeground
+			pretty := ""
 			if selected, ok := w.selectedPreviewCell(); ok {
 				value, tint = selected, ui.PageTheme().Foreground
 			}
 			if w.previewFormatted {
-				if pretty := w.previewCellJSON(); pretty != "" {
-					value, tint = pretty, ui.PageTheme().Foreground
+				pretty = w.previewCellJSON()
+			}
+			if pretty != "" {
+				// JSON 预览与 Redis 详情面板同一套高亮：redisJSONSpans 只依赖
+				// 文本本身，深浅主题共用同一组 ARDM 固定色。
+				w.inspectorRevision++
+				theme := ui.PageTheme()
+				if w.inspectorTextView == nil {
+					w.inspectorTextView = &textview.View{}
 				}
+				w.inspectorTextView.Declare(textview.Spec{
+					Label:      m.Value,
+					Source:     textview.Strings(strings.Split(pretty, "\n")),
+					Font:       gfx.TextStyle{Size: theme.Metrics.FontSizeM, Mono: true, Color: theme.Foreground},
+					LineHeight: 21,
+					PadX:       10,
+					PadY:       8,
+					Selection:  theme.Selection,
+					Wrap:       true,
+					Revision:   w.inspectorRevision,
+					Spans:      redisJSONSpans,
+				})
+				return
 			}
 			ui.Paragraph(value, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(tint).LineHeight(21).PadSides(10, 6, 8, 10)
 		})
 	})
 }
 
-// previewCellJSON indents the selected cell's value when it parses as JSON, so a
-// long JSON column reads like Electerm's formatted preview; other values keep
-// the raw text and stay unformattable.
-func (w *databaseWindow) previewCellJSON() string {
-	value, ok := w.selectedPreviewCell()
-	if !ok || value == "" || len(value) > databaseSQLFormatLimit {
+// databasePrettyJSON indents a value when it parses as JSON, so a long JSON
+// column or key reads like a formatted preview; other values get no formatted
+// form. Both the MySQL inspector and the Redis detail panel share it.
+func databasePrettyJSON(value string) string {
+	if value == "" || len(value) > databaseSQLFormatLimit {
 		return ""
 	}
 	var parsed any
@@ -792,6 +813,15 @@ func (w *databaseWindow) previewCellJSON() string {
 		return ""
 	}
 	return string(pretty)
+}
+
+// previewCellJSON indents the selected cell's value when it parses as JSON.
+func (w *databaseWindow) previewCellJSON() string {
+	value, ok := w.selectedPreviewCell()
+	if !ok {
+		return ""
+	}
+	return databasePrettyJSON(value)
 }
 
 func (w *databaseWindow) previewColumnName() string {

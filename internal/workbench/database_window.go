@@ -19,6 +19,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 	"github.com/vivaui/viva/ui/pagination"
+	"github.com/vivaui/viva/ui/textview"
 	"motty/internal/dbclient"
 	"motty/internal/sshconn"
 )
@@ -440,6 +441,8 @@ type databaseWindow struct {
 	previewRow             int
 	previewColumn          int
 	previewFormatted       bool
+	inspectorTextView      *textview.View // 检查器 JSON 预览的高亮视图状态（懒建）
+	inspectorRevision      uint64         // 值或格式切换时递增，让 textview 重排
 	structureView          databaseStructureView
 	structureDatabase      string
 	structureTable         string
@@ -1479,6 +1482,7 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.copyPreviewCell()
 	case id == hitDatabaseWindowPreviewFormat:
 		w.previewFormatted = !w.previewFormatted
+		w.inspectorRevision++
 		w.invalidate()
 	case id == hitDatabaseWindowSessionRefresh:
 		w.refreshSessions()

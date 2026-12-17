@@ -216,19 +216,7 @@ func (w *databaseWindow) redisDetailValue() string {
 // JSON key reads like the MySQL inspector's formatted preview; other values
 // keep the raw text and stay unformattable.
 func (w *databaseWindow) redisDetailJSON() string {
-	value := w.redisDetailValue()
-	if value == "" || len(value) > databaseSQLFormatLimit {
-		return ""
-	}
-	var parsed any
-	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
-		return ""
-	}
-	pretty, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		return ""
-	}
-	return string(pretty)
+	return databasePrettyJSON(w.redisDetailValue())
 }
 
 // redisDetailCompactJSON is the line view's single-line JSON; non-JSON values
