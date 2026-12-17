@@ -329,7 +329,8 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 		w := &databaseWindow{
 			owner: state, profile: databaseProfile{ID: "database_double_click", Name: "Local", Kind: dbclient.MySQL},
 			client: client, ctx: context.Background(), cancel: func() {}, browseDatabase: "app", browseTable: "users",
-			result: client.result, resultColumns: slices.Clone(client.result.Columns),
+			result: client.result, resultColumns: slices.Clone(client.result.Columns), resultFromBrowser: true,
+			browserTab: databaseBrowserData, inspectorHidden: true,
 		}
 		w.queryField.Bind(&w.query)
 		w.rows.rows = &w.result.Rows
@@ -345,8 +346,11 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)
 		}
-		row := hitOf(t, driver, hitDatabaseWindowRows.At(1)).Bounds
-		x, y := row.X+row.Width/2, row.Y+row.Height/2
+		cell, ok := w.table.CellRect(1, 2)
+		if !ok {
+			t.Fatal("name cell of row 1 was not painted")
+		}
+		x, y := cell.X+cell.Width/2, cell.Y+cell.Height/2
 		if err := driver.Click(x, y); err != nil {
 			t.Fatal(err)
 		}
@@ -357,8 +361,9 @@ func TestDatabaseNativeWindowDoubleClickEditsSelectedRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		host.until(t, func() bool { return w.editDialog })
-		if w.editRow != 1 || w.inserting || len(w.editFields) != 2 || w.editFields[1].value.String() != "Grace" {
-			t.Fatalf("double-click editor state: row=%d inserting=%v fields=%#v", w.editRow, w.inserting, w.editFields)
+		if w.editRow != 1 || w.inserting || w.editingCell != 0 || len(w.editFields) != 1 ||
+			w.editFields[0].column != "name" || w.editFields[0].value.String() != "Grace" {
+			t.Fatalf("double-click cell editor state: row=%d inserting=%v editingCell=%d fields=%#v", w.editRow, w.inserting, w.editingCell, w.editFields)
 		}
 		if err := driver.Paint(); err != nil {
 			t.Fatal(err)

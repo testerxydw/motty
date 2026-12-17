@@ -498,7 +498,7 @@ func (w *databaseWindow) declareBrowserData() {
 					// previewRow/previewColumn 已由 pointer() 按命中单元格定位，这里不覆盖列。
 					info, _ := ui.Canvas().ClickInfo()
 					if info.Clicks >= 2 && w.canEditResult() {
-						ui.After(func() { w.openResultEditor() })
+						ui.After(func() { w.openCellEditor() })
 					}
 				}
 				// 右键行给出编辑、复制与删除；先选中指针下的行，菜单再按行号记录位置。
