@@ -1403,9 +1403,6 @@ func TestSFTPWorkspaceCrossWindowDragDrop(t *testing.T) {
 	group := NewGroup()
 	stateA, _, wA, localTabA, tabA, _, localDirA := openSFTPWorkspaceFixture(t)
 	stateB, _, wB, localTabB, tabB, remoteB, localDirB := openSFTPWorkspaceFixture(t)
-	// Both fixtures dial the same endpoint; giving B a distinct address keeps
-	// this copy on the relayed route instead of the same-server direct cp.
-	tabB.session.Address = "deploy@staging.example.com:22"
 	stateA.options.Group = group
 	stateB.options.Group = group
 	group.join(stateA)
