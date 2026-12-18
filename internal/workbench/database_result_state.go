@@ -24,6 +24,11 @@ type databasePageResult struct {
 	previewRow       int
 	previewColumn    int
 	previewFormatted bool
+	// browseDatabase/browseTable follow the data page's result: a query on the
+	// SQL page clears the shared table name, and switching back restores the
+	// table the data page was browsing (toolbar state depends on it).
+	browseDatabase string
+	browseTable    string
 }
 
 func newDatabasePageResult() databasePageResult {
@@ -59,6 +64,8 @@ func (w *databaseWindow) loadPageResult(page *databasePageResult) {
 	w.previewRow = page.previewRow
 	w.previewColumn = page.previewColumn
 	w.previewFormatted = page.previewFormatted
+	w.browseDatabase = page.browseDatabase
+	w.browseTable = page.browseTable
 	w.rebuildResultColumns()
 }
 
@@ -76,6 +83,8 @@ func (w *databaseWindow) storePageResult(page *databasePageResult) {
 	page.previewRow = w.previewRow
 	page.previewColumn = w.previewColumn
 	page.previewFormatted = w.previewFormatted
+	page.browseDatabase = w.browseDatabase
+	page.browseTable = w.browseTable
 }
 
 // switchPageResult rebinds the shared rendering state from one page's slot to
@@ -101,9 +110,11 @@ func (w *databaseWindow) clearPageResult(tab databaseBrowserTab) {
 	page.error = ""
 	page.selection.Clear()
 	page.previewRow, page.previewColumn, page.previewFormatted = -1, 0, true
+	page.browseDatabase, page.browseTable = "", ""
 	if w.browserTab == tab {
 		w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 		w.clearResultProjection()
 		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
+		w.browseDatabase, w.browseTable = "", ""
 	}
 }

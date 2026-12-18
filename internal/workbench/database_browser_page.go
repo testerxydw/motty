@@ -80,7 +80,7 @@ func (w *databaseWindow) declareBrowserWindow() {
 						ui.Column().Height(height).Shrink(1).Children(func() {
 							w.declareQuery()
 						})
-						ui.Splitter(&w.querySplit).Mins(160, 120).Label(m.Query)
+						ui.Splitter(&w.querySplit).Mins(280, 120).Label(m.Query)
 						w.declareResult()
 					})
 				case databaseBrowserStructure:
