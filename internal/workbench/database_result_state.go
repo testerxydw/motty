@@ -107,19 +107,3 @@ func (w *databaseWindow) clearPageResult(tab databaseBrowserTab) {
 		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
 	}
 }
-
-// activePage mutators: every read and write of result data goes through the
-// page the user is looking at, so helper code never has to know which tab is
-// showing.
-
-func (w *databaseWindow) pageResultData() *dbclient.Result {
-	return &w.activePageResult().result
-}
-
-func (w *databaseWindow) pageResultColumns() *[]string {
-	return &w.activePageResult().resultColumns
-}
-
-func (w *databaseWindow) pageResultError() *string {
-	return &w.activePageResult().error
-}
