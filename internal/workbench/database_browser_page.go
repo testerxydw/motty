@@ -293,17 +293,13 @@ func (w *databaseWindow) declareBrowserDataActions() {
 
 func (w *databaseWindow) declareBrowserQueryActions() {
 	m := w.owner.messages.Database
-	if w.running {
-		databaseActionButton(m.CancelRun, gfx.Icon{}, hitDatabaseWindowCancel, false, func() { w.act(hitDatabaseWindowCancel) })
-	} else {
-		databaseActionButton(m.Run, lucideIcons[iconPlay], hitDatabaseWindowRun, w.client == nil, func() { w.act(hitDatabaseWindowRun) })
-	}
-	databaseActionButton(m.SQLFormat, gfx.Icon{}, hitDatabaseWindowSQLFormat, w.running || strings.TrimSpace(w.query.String()) == "", func() { w.act(hitDatabaseWindowSQLFormat) })
-	databaseActionGroupSeparator()
+	// 运行/格式化/清空 SQL 在编辑器下方的提示行（declareQuery）；动作行只留
+	// 结果与导出类入口，不再和表格操作并排。
 	w.declareResultActions()
 	databaseActionGroupSeparator()
 	// 查询结果与数据页共用单元格检查器：点击单元格预览，这里给出手动开关。
 	if len(w.resultColumns) > 0 {
+		databaseActionButton(m.ClearResults, lucideIcons[iconEraser], hitDatabaseWindowClearResults, w.running, func() { w.act(hitDatabaseWindowClearResults) })
 		databaseActionButton(m.ToggleInspector, lucideIcons[iconColumns2], hitDatabaseWindowInspectorToggle, false, func() { w.act(hitDatabaseWindowInspectorToggle) })
 	}
 	w.declareExportActions()

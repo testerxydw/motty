@@ -177,12 +177,27 @@ func (w *databaseWindow) declareQuery() {
 		if w.profile.Kind == dbclient.Redis {
 			w.declareRedisConsoleHistory()
 		}
+		// 运行/格式化/清空贴近编辑器：动作行只留结果与导出类入口。
 		ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 			hint := m.QueryHint
 			if w.profile.ReadOnly {
 				hint = m.QueryHintReadOnly
 			}
 			ui.Text(hint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Grow(1).Ellipsis()
+			if w.running {
+				if ui.Button(m.CancelRun).Small().Ghost().Hit(hitDatabaseWindowCancel, m.CancelRun).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowCancel) })
+				}
+			} else {
+				if ui.Button(m.Run).Small().Ghost().Icon(lucideIcons[iconPlay]).Hit(hitDatabaseWindowRun, m.Run).
+					Disabled(w.client == nil).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowRun) })
+				}
+				if ui.Button(m.SQLFormat).Small().Ghost().Hit(hitDatabaseWindowSQLFormat, m.SQLFormat).
+					Disabled(strings.TrimSpace(w.query.String()) == "").Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowSQLFormat) })
+				}
+			}
 			if ui.Button(m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowQueryClear, m.QueryClear).
 				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowQueryClear) })

@@ -122,6 +122,7 @@ type DatabaseMessages struct {
 	ErrorQueryTooLong, LoadQueryRunning                       string
 	QueryCopied, QueryCopyFailed                              string
 	QueryClear, QueryHistory, QueryHint                       string
+	ClearResults                                              string
 	QueryHintReadOnly                                         string
 	SQLSplitFailed                                            string
 	SQLBatchProgressFmt, SQLBatchPartial                      string
@@ -425,6 +426,7 @@ var englishDatabase = DatabaseMessages{
 	ErrorQueryTooLong: "SQL exceeds the 16 KiB saved-query limit and was not saved.", LoadQueryRunning: "Wait for the running query before loading SQL.",
 	QueryCopied: "SQL copied", QueryCopyFailed: "Could not copy SQL",
 	QueryClear: "Clear", QueryHistory: "History", QueryHint: "Ctrl+Enter to run", QueryHintReadOnly: "Ctrl+Enter to run · connection is read-only",
+	ClearResults:   "Clear results",
 	SQLSplitFailed: "SQL contains an unterminated quote or comment; nothing was executed.", SQLBatchProgressFmt: "Statement %d/%d",
 	SQLBatchPartial: "Batch stopped after a failure; later statements were skipped.", SQLBatchCanceled: "Batch canceled; already completed results were kept.",
 	SQLStatePending: "Pending", SQLStateRunning: "Running", SQLStateSucceeded: "Succeeded", SQLStateFailed: "Failed", SQLStateCanceled: "Canceled", SQLStateSkipped: "Skipped",
@@ -706,6 +708,7 @@ var chineseDatabase = DatabaseMessages{
 	ErrorQueryTooLong: "SQL 超过 16 KiB 保存上限，未保存。", LoadQueryRunning: "请等待当前查询结束后再载入 SQL。",
 	QueryCopied: "已复制 SQL", QueryCopyFailed: "无法复制 SQL",
 	QueryClear: "清空", QueryHistory: "历史", QueryHint: "Ctrl+Enter 运行", QueryHintReadOnly: "Ctrl+Enter 运行 · 当前连接只读",
+	ClearResults:   "清空查询结果",
 	SQLSplitFailed: "SQL 存在未闭合的引号或注释，未执行任何语句。", SQLBatchProgressFmt: "语句 %d/%d",
 	SQLBatchPartial: "批次因失败停止，后续语句已跳过。", SQLBatchCanceled: "批次已取消，已完成的结果已保留。",
 	SQLStatePending: "待执行", SQLStateRunning: "执行中", SQLStateSucceeded: "成功", SQLStateFailed: "失败", SQLStateCanceled: "已取消", SQLStateSkipped: "已跳过",
@@ -987,6 +990,7 @@ var traditionalDatabase = DatabaseMessages{
 	ErrorQueryTooLong: "SQL 超過 16 KiB 儲存上限，未儲存。", LoadQueryRunning: "請等待目前查詢結束後再載入 SQL。",
 	QueryCopied: "已複製 SQL", QueryCopyFailed: "無法複製 SQL",
 	QueryClear: "清空", QueryHistory: "歷史", QueryHint: "Ctrl+Enter 執行", QueryHintReadOnly: "Ctrl+Enter 執行 · 目前連線唯讀",
+	ClearResults:   "清空查詢結果",
 	SQLSplitFailed: "SQL 存在未閉合的引號或註解，未執行任何陳述式。", SQLBatchProgressFmt: "陳述式 %d/%d",
 	SQLBatchPartial: "批次因失敗停止，後續陳述式已略過。", SQLBatchCanceled: "批次已取消，已完成的結果已保留。",
 	SQLStatePending: "待執行", SQLStateRunning: "執行中", SQLStateSucceeded: "成功", SQLStateFailed: "失敗", SQLStateCanceled: "已取消", SQLStateSkipped: "已略過",

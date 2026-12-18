@@ -76,6 +76,7 @@ var (
 	hitDatabaseWindowQuerySave                    = tree.ID(databaseWindowHits, "query-save")
 	hitDatabaseWindowQueryHistory                 = tree.ID(databaseWindowHits, "query-history")
 	hitDatabaseWindowQueryClear                   = tree.ID(databaseWindowHits, "query-clear")
+	hitDatabaseWindowClearResults                 = tree.ID(databaseWindowHits, "clear-results")
 	hitDatabaseWindowQueryLibrary                 = tree.ID(databaseWindowHits, "query-library")
 	hitDatabaseWindowLibrarySearch                = tree.ID(databaseWindowHits, "library-search")
 	hitDatabaseWindowLibraryHistory               = tree.ID(databaseWindowHits, "library-history")
@@ -1438,6 +1439,9 @@ func (w *databaseWindow) act(id gfx.ID) {
 		w.invalidate()
 	case id == hitDatabaseWindowQueryClear:
 		w.setQuery("")
+		w.invalidate()
+	case id == hitDatabaseWindowClearResults:
+		w.clearQueryResults()
 		w.invalidate()
 	case id == hitDatabaseWindowQueryLibrary:
 		w.openQueryLibrary()

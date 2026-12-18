@@ -118,3 +118,18 @@ func (w *databaseWindow) clearPageResult(tab databaseBrowserTab) {
 		w.browseDatabase, w.browseTable = "", ""
 	}
 }
+
+// clearQueryResults empties the SQL page's own result slot and, when the query
+// page is on screen, the shared projection the grid renders. The action bar
+// hides 清空查询结果 once no result columns remain.
+func (w *databaseWindow) clearQueryResults() {
+	w.resetSQLBatch()
+	w.sqlPage = newDatabasePageResult()
+	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
+	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
+	w.actionError, w.batchResultError = "", ""
+	w.resultTotal = 0
+	w.elapsed = 0
+	w.clearResultProjection()
+	w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
+}
