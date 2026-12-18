@@ -143,6 +143,12 @@ type Host struct {
 	// saved with the host catalog; saving its password also remembers the
 	// account under the address and protocol.
 	quickConnect bool
+	// linkOrigin marks the link open that gave this host its one-time password.
+	// Copies made for a split keep it, another link open gets its own, and
+	// zero is an ordinary host. Transports are shared only within one origin,
+	// so a link neither borrows another connection nor lends its own after
+	// linkPassword is cleared. Runtime-only, never saved.
+	linkOrigin uint64
 	// Transfer is the file protocol of the host's file panel.
 	Transfer                        transferMode
 	SFTPLocalStart, SFTPRemoteStart string
@@ -212,6 +218,13 @@ type Host struct {
 	DesktopWidth, DesktopHeight int
 	// DesktopScale is the interface scale an RDP host asks the server for.
 	DesktopScale desktopScale
+	// DesktopScreen and DesktopRegion are which part of a VNC host's remote
+	// desktop the tab shows when it is not all of it: DesktopScreen is a screen
+	// the server named (see desktop.ScreenSource), DesktopRegion a rectangle the
+	// user drew on the picture (x, y, width and height in remote pixels). Both
+	// zero shows the whole desktop.
+	DesktopScreen uint32
+	DesktopRegion desktop.Rect
 
 	// localShell is the shell a local terminal was opened with: a program path,
 	// or a WSL distribution as localshell.WSLShell names it. Empty starts the
@@ -443,6 +456,14 @@ type Session struct {
 	shared        bool // conn is a tab on another tab's connection
 	// An interactive remote command for this tab only; it is not persisted as a host setting.
 	containerCommand string
+	// localLaunchCommand is the one-shot command a launch request runs in this
+	// local shell when it is ready; it is cleared when armed, so a reconnect
+	// never replays it.
+	localLaunchCommand string
+	// pendingExecute holds a one-shot SFTP Execute command queued for a newly
+	// opened terminal session. It runs once on the first idle prompt and is
+	// cleared immediately so reconnects never replay it.
+	pendingExecute pendingSFTPExecute
 	// containerSudo starts containerCommand under sudo, with containerSudoPassword
 	// as the answer, when the tools' sudo switch authorized it. Both last only
 	// until the shell starts.

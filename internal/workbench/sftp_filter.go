@@ -72,7 +72,7 @@ func (state *State) SFTPInput(context app.TextInputContext) *app.TextInput {
 	} else {
 		session, ok = state.sessionByIDPointer(state.activeSessionID)
 	}
-	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modal != modalNone {
+	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modalBlocksPanel() {
 		return nil
 	}
 	view := session.files
@@ -219,7 +219,7 @@ func (state *State) sftpFilterShortcut(target gfx.ID) (gfx.EventResult, bool) {
 			session, local, ok = panelSession, target, true
 		}
 	}
-	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modal != modalNone || session.files.editPath != "" || session.files.dialogOpen() {
+	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modalBlocksPanel() || session.files.editPath != "" || session.files.dialogOpen() {
 		return gfx.EventResult{}, false
 	}
 	if local != hitSFTPFilter && !session.files.active().onListSurface(local) {
@@ -249,7 +249,7 @@ func (state *State) declareSFTPFilterField(folder *sftpFolder, id gfx.ID, onClea
 	if folder.filterInputEditor().String() != "" {
 		field = field.Action(lucideIcons[iconClose], messages.FilesFilterClear)
 		if field.ActionClicked() && onClear != nil {
-			ui.After(onClear)
+			state.after(onClear)
 		}
 	}
 	return field
@@ -260,6 +260,7 @@ func (state *State) applySFTPFilter(view *sftpView, folder *sftpFolder, clearSel
 	// While the list shows search results its place is a place among them, not
 	// among the folder's rows below; it comes back after the rows are rebuilt.
 	shownFirst, shownOffset := folder.first, folder.scrollOffset
+	pendingFirst := folder.listPendingFirst
 	if folder.searchShown {
 		folder.first, folder.anchor, folder.selected = 0, -1, -1
 	}
@@ -347,6 +348,11 @@ func (state *State) applySFTPFilter(view *sftpView, folder *sftpFolder, clearSel
 	}
 	folder.listNeedsSeed = true
 	folder.listPendingFirst = folder.first
+	// A reread that leaves the top row in place must not snap a partial
+	// row to its start or override a navigation still waiting for paint.
+	if !clearSelection && folder.first == shownFirst {
+		folder.listPendingFirst = pendingFirst
+	}
 	state.syncSFTPSearch(view, folder)
 }
 

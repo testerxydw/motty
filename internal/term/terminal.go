@@ -1,6 +1,10 @@
 package term
 
-import "unicode/utf8"
+import (
+	"slices"
+	"time"
+	"unicode/utf8"
+)
 
 // Limits that keep the memory a hostile or buggy stream can claim bounded.
 const (
@@ -159,6 +163,7 @@ type screen struct {
 
 // Terminal is the emulator. Create it with New.
 type Terminal struct {
+	outputLine     func(string, uint64)
 	cols, rows     int
 	wordSeparators string
 
@@ -250,8 +255,10 @@ type Terminal struct {
 	shellSuggestionColor     Color // custom zsh-autosuggestions foreground reported by the owning shell
 	inputStart               Point // where the shell's editable line begins; see InputMove
 	inputStartSet            bool
+	inputFirstWrite          int    // column of the first text run after OSC 133 B, or -1
 	inputSawText             bool   // printable non-space text was written at/after inputStart
 	multilineInputBottom     uint64 // furthest row reached while editing a multiline input, or zero
+	editRowDepth             uint64 // deepest row below the input the line editor wrote in this edit, or zero
 	editReset                bool   // the shell left bracketed paste mode for this prompt edit
 
 	// promptLine is the buffer line the shell's prompt began on (OSC 133 A), and
@@ -270,11 +277,17 @@ type Terminal struct {
 	promptSaved   []*line
 	promptCol     int
 
-	inputEnvironmentFn  func(InputEnvironment)
-	homeDirectoryFn     func(string)
-	commandStartFn      func()
-	commandFinishedFn   func(int)
+	inputEnvironmentFn func(InputEnvironment)
+	homeDirectoryFn    func(string)
+	commandStartFn     func()
+	commandFinishedFn  func(int)
+	// commands records completed shell command blocks for presentation. It is
+	// deliberately independent of the callbacks above, which describe whether
+	// the shell is ready for input and predate command decorations.
+	commands            commandBlockRecorder
+	commandRunning      bool // the owning shell reported a command start (OSC 133 C) that has not finished yet
 	screenClearedFn     func()
+	lineDroppedFn       func(uint64)
 	scrollbackClearedFn func()
 	syncFn              func(bool)
 	cwd                 Cwd
@@ -357,6 +370,25 @@ func (t *Terminal) Modes() Modes { return t.modes }
 // with (device attributes, cursor position reports, color queries). The slice
 // is only valid during the call; the function must not block.
 func (t *Terminal) SetReply(reply func([]byte)) { t.replyFn = reply }
+
+// SetOutputLine installs a receiver for main-screen output lines when a hard
+// newline or cursor-moving escape sequence is received.
+// Soft wraps are joined and ANSI controls have already been interpreted. Lines
+// longer than 16 KiB are skipped. The receiver runs inside Write and must not
+// write to the terminal. Owners can install it only around remote writes to
+// exclude local messages and input prediction.
+func (t *Terminal) SetOutputLine(receive func(string, uint64)) { t.outputLine = receive }
+
+func (t *Terminal) emitOutputLine() {
+	if t.outputLine != nil && !t.onAlt {
+		if line, id, ok := t.LiveLineText(16 * 1024); ok {
+			t.outputLine(line, id)
+		}
+	}
+}
+
+// SetLineDropped reports each line ID evicted from the oldest end of the buffer.
+func (t *Terminal) SetLineDropped(fn func(uint64)) { t.lineDroppedFn = fn }
 
 // SetCellPixels records the size of one character cell in device pixels, as the
 // owner's font measured it. The terminal answers the size reports that name
@@ -441,6 +473,7 @@ func (t *Terminal) ClearScreen() bool {
 	t.promptStale = false
 	t.EndMultilineInput()
 	t.dropPromptRows()
+	t.commands.reset()
 	lines := t.main.lines
 	lines[t.cy], lines[0] = lines[0], lines[t.cy]
 	for i := 1; i < len(lines); i++ {
@@ -605,6 +638,9 @@ func (t *Terminal) historyBytes() int {
 // line numbers the gutter shows keep counting past it as if nothing had been
 // dropped. See LogicalLineNumbers.
 func (t *Terminal) noteDropped(l *line) {
+	if t.lineDroppedFn != nil {
+		t.lineDroppedFn(l.id)
+	}
 	if t.droppedWrapped {
 		t.droppedContinuations++
 	}
@@ -715,8 +751,10 @@ func (t *Terminal) Reset() {
 // resetState sets modes, cursor, margins and tabs to their defaults.
 func (t *Terminal) resetState() {
 	t.inputStartSet = false
+	t.commandRunning = false
 	t.promptActive, t.promptDrawing, t.promptWrote, t.promptStale = false, false, false, false
 	t.dropPromptRows()
+	t.commands.reset()
 	t.setSync(false)
 	t.cx, t.cy, t.pend = 0, 0, false
 	t.top, t.bot = 0, t.rows-1
@@ -1429,9 +1467,24 @@ func (t *Terminal) Text() string {
 // breaks are preserved; trailing empty rows are omitted. Concealed cells are
 // exported as spaces rather than leaking their contents.
 func (t *Terminal) AppendRetainedText(dst []byte) []byte {
+	return t.appendRetainedText(dst, nil)
+}
+
+// AppendRetainedTextWithTimestamps appends the visible text retained by the
+// active terminal buffer, prefixing each timestamped logical line with the
+// local date and time it was written. Soft-wrapped rows stay joined.
+func (t *Terminal) AppendRetainedTextWithTimestamps(dst []byte) []byte {
+	return t.appendRetainedText(dst, time.Local)
+}
+
+func (t *Terminal) appendRetainedText(dst []byte, timestampZone *time.Location) []byte {
 	start := len(dst)
+	var written int64
 	for index := 0; index < t.bufferLineCount(); index++ {
 		line := t.bufferLine(index)
+		if timestampZone != nil && !t.onAlt && t.lineHead(index) {
+			written = line.at
+		}
 		lineStart := len(dst)
 		mark := 0
 		for column, cell := range line.cells {
@@ -1458,6 +1511,15 @@ func (t *Terminal) AppendRetainedText(dst []byte) []byte {
 		}
 		for len(dst) > lineStart && dst[len(dst)-1] == ' ' {
 			dst = dst[:len(dst)-1]
+		}
+		// Wait for the first visible text of the logical line. A blank or
+		// entirely concealed line must not produce a timestamp on its own.
+		if written != 0 && len(dst) > lineStart {
+			const layout = time.DateTime + " "
+			var scratch [len(layout)]byte
+			prefix := time.Unix(written, 0).In(timestampZone).AppendFormat(scratch[:0], layout)
+			dst = slices.Insert(dst, lineStart, prefix...)
+			written = 0
 		}
 		if !line.wrapped {
 			dst = append(dst, '\n')
@@ -1486,6 +1548,12 @@ func (t *Terminal) SetClock(now func() int64) {
 // history drops its oldest lines, and is not meaningful on the alternate
 // screen.
 func (t *Terminal) LineNumber(i int) uint64 { return t.scrolled - uint64(t.view) + uint64(i) + 1 }
+
+// LineHasContent reports whether a retained line holds more than blank cells.
+func (t *Terminal) LineHasContent(line uint64) bool {
+	base := t.lineBase()
+	return line >= base && line-base < uint64(t.bufferLineCount()) && t.lineHasContent(t.bufferLine(int(line-base)))
+}
 
 // LineID returns the ID of the retained line numbered line, in the numbering
 // LineNumber and RetainedFrom use. Unlike Row it finds lines in the history as

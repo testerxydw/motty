@@ -63,9 +63,12 @@ const (
 var snippetsHits = tree.Feature("snippets")
 
 var (
-	hitSnippetAdd    = tree.ID(snippetsHits, "snippet-add")
-	hitSnippetSend   = tree.ID(snippetsHits, "snippet-send")
-	hitSnippetRemove = tree.ID(snippetsHits, "snippet-remove")
+	hitSnippetAdd      = tree.ID(snippetsHits, "snippet-add")
+	hitSnippetTransfer = tree.ID(snippetsHits, "snippet-transfer")
+	hitSnippetImport   = tree.ID(snippetsHits, "snippet-import")
+	hitSnippetExport   = tree.ID(snippetsHits, "snippet-export")
+	hitSnippetSend     = tree.ID(snippetsHits, "snippet-send")
+	hitSnippetRemove   = tree.ID(snippetsHits, "snippet-remove")
 	// The delete confirmation's buttons.
 	hitSnippetDeleteDismiss = tree.ID(snippetsHits, "snippet-delete-dismiss")
 	hitSnippetDeleteClose   = tree.ID(snippetsHits, "snippet-delete-close")
@@ -169,6 +172,7 @@ type snippetsUI struct {
 	drawInlineFields    func(*ui.DrawContext)
 	folderMenu          snippetFolderMenu
 	blankMenu           snippetBlankMenu
+	transferMenu        bool
 
 	// Inline editor state on the Snippets page.
 	inline snippetInlineEditor
@@ -457,7 +461,7 @@ func (state *State) sendSnippet(index int) bool {
 func (state *State) sendResolvedSnippet(entry snippet, command string, session *Session) bool {
 	m := state.messages.Tools
 	if entry.Lines && strings.Contains(command, "\n") {
-		if !state.startPasteQueue(session, splitPasteLines(command), entry.Run, pasteLineGap) {
+		if !state.startPasteQueue(session, splitPasteLines(command), pasteOptions{submitLast: entry.Run, gap: pasteLineGap}) {
 			state.showActionWarning(m.SnippetsTitle, m.StatusSnippetNotConnected)
 			return false
 		}
