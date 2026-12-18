@@ -526,6 +526,8 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 	}, true, func() {
 		// 检查结果复制到值面板的独立来源，避免后续扫描覆盖主结果。
 		browser.detailResult = w.result
+		// Redis 键检查结果也落进查询页的槽，与 executeDatabaseCommand 对齐。
+		w.storePageResult(&w.sqlPage)
 		browser.detailCount, browser.detailCountValid = detailCount, detailCountValid
 		browser.detailView = redisViewJSON
 		browser.detailJSONRevision++

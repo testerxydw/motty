@@ -84,6 +84,9 @@ func (w *databaseWindow) startSQLBatch(statements []string) {
 	}
 	w.sqlBatch, w.sqlBatchChoice = batch, ""
 	w.batchSelectedStatement = ""
+	// 批量查询写查询页自己的槽；数据页的表格不受影响。
+	w.sqlPage = newDatabasePageResult()
+	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.batchResultError = ""
 	w.clearResultProjection()
@@ -255,6 +258,8 @@ func (w *databaseWindow) showSQLBatchResult(batch *databaseSQLBatch, index int) 
 	w.result, w.resultColumns, w.resultError, w.elapsed = entry.result, append([]string(nil), entry.result.Columns...), entry.err, entry.elapsed
 	w.clearResultProjection()
 	w.schemaMode = false
+	// 展示的是查询页自己的结果，同步落回查询页的槽。
+	w.storePageResult(&w.sqlPage)
 	w.rebuildResultColumns()
 }
 

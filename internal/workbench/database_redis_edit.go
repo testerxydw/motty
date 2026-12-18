@@ -636,6 +636,8 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) b
 					editor.cursorStack = nil
 				}
 			}
+			// Redis 键检查落在查询页的槽（Redis 无数据页表格语义）。
+			w.storePageResult(&w.sqlPage)
 			w.rebuildResultColumns()
 			w.invalidate()
 		}, discard)

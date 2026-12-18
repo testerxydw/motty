@@ -351,6 +351,10 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 	client, generation := w.client, w.generation
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.commandCancel, w.running, w.browseRunning = cancel, true, true
+	// 浏览结果写进数据页自己的槽；SQL 页的数据不受影响。共享投影由
+	// rebuildResultColumns 从活跃页重建。
+	w.dataPage = newDatabasePageResult()
+	w.dataPage.previewRow, w.dataPage.previewFormatted = -1, true
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.batchResultError = ""
 	w.clearResultProjection()
@@ -418,6 +422,8 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 			w.resultView = databaseNormalizeColumnView(w.resultColumns, view)
 			w.resultFromBrowser = true
 			w.syncColumnWidthSliders(true)
+			// 落盘到数据页的槽：切页与查询都不会丢这份表格。
+			w.storePageResult(&w.dataPage)
 			if recordHistory {
 				w.owner.recordDatabaseHistory(w.profile.ID, dbclient.MySQL, statement, true, time.Now())
 				w.syncDatabaseLibraryChoices()

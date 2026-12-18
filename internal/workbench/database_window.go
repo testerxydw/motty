@@ -395,10 +395,13 @@ type databaseWindow struct {
 	columnResize             databaseColumnResize
 
 	browserTab databaseBrowserTab
-	// tabResults holds each page's own result set: the data page and the SQL
-	// page keep separate grids (electerm-style), so a query never overwrites
-	// the table being browsed and switching tabs swaps the snapshot back in.
-	tabResults             map[databaseBrowserTab]databaseTabResult
+	// dataPage and sqlPage each hold one result set for the window's lifetime
+	// (electerm-style): a query never overwrites the table being browsed, and
+	// switching pages only rebinds the shared rendering projection. The fields
+	// above (result … previewFormatted) are that projection: shared rendering
+	// state loaded from the active page, never page ownership.
+	dataPage               databasePageResult
+	sqlPage                databasePageResult
 	browserSidebar         ui.SplitterState
 	querySplit             ui.SplitterState
 	inspectorSplit         ui.SplitterState
@@ -518,75 +521,15 @@ func (source *databaseResultSource) Cell(row, column int) string {
 	return (*source.rows)[row][column]
 }
 
-// databaseTabResult is one page's own copy of the shared result state. The
-// data page and the SQL page each keep one: a query on one page must not
-// blank the grid the user was reading on the other.
-type databaseTabResult struct {
-	tab              databaseBrowserTab
-	result           dbclient.Result
-	resultColumns    []string
-	resultView       databaseColumnView
-	displayColumns   []string
-	columnIndexes    []int
-	displayRows      [][]string
-	fromBrowser      bool
-	selection        ui.Selection
-	previewRow       int
-	previewColumn    int
-	previewFormatted bool
-}
-
-// swapTabResult parks the live result state in the snapshot for previous and
-// loads the one saved for current, rebuilding projection for whatever comes
-// back. Slots are keyed by tab, so both pages keep their grid across the
-// round trip; a page visited for the first time shows an empty grid.
-func (w *databaseWindow) swapTabResult(previous, current databaseBrowserTab) {
-	if previous == current {
-		return
-	}
-	if w.tabResults == nil {
-		w.tabResults = make(map[databaseBrowserTab]databaseTabResult)
-	}
-	saved, ok := w.tabResults[previous]
-	if !ok {
-		saved = databaseTabResult{tab: previous, previewRow: -1, previewFormatted: true}
-	}
-	saved.result = w.result
-	saved.resultColumns = w.resultColumns
-	saved.resultView = w.resultView
-	saved.displayColumns = w.displayColumns
-	saved.columnIndexes = w.columnIndexes
-	saved.displayRows = w.displayRows
-	saved.fromBrowser = w.resultFromBrowser
-	saved.selection = w.resultSelection
-	saved.previewRow = w.previewRow
-	saved.previewColumn = w.previewColumn
-	saved.previewFormatted = w.previewFormatted
-	w.tabResults[previous] = saved
-
-	restored, ok := w.tabResults[current]
-	if !ok {
-		restored = databaseTabResult{tab: current, previewRow: -1, previewFormatted: true}
-	}
-	w.result = restored.result
-	w.resultColumns = restored.resultColumns
-	w.resultView = restored.resultView
-	w.displayColumns = restored.displayColumns
-	w.columnIndexes = restored.columnIndexes
-	w.displayRows = restored.displayRows
-	w.resultFromBrowser = restored.fromBrowser
-	w.resultSelection = restored.selection
-	w.previewRow = restored.previewRow
-	w.previewColumn = restored.previewColumn
-	w.previewFormatted = restored.previewFormatted
-	w.rebuildResultColumns()
-}
-
+// clearResultProjection empties the shared rendering projection. Page data is
+// owned by the page slots (dataPage/sqlPage); this only resets what the grid
+// shows for the active page, so a caller that just assigned w.result keeps it.
 func (w *databaseWindow) clearResultProjection() {
 	w.resultView = databaseColumnView{}
 	w.displayColumns, w.columnIndexes, w.displayRows = nil, nil, nil
 	w.resultFromBrowser = false
 	w.resultSelection.Clear()
+	w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
 	w.rows.rows = &w.displayRows
 	w.rows.numbered = false
 }
@@ -741,9 +684,10 @@ func (w *databaseWindow) connect() {
 	if w.session.ID != 0 && w.owner.modalSession == w.session.ID {
 		w.owner.closeModal()
 	}
+	// 重连清两页的数据槽，再把共享投影一并清空（槽里已是零值）。
+	w.dataPage, w.sqlPage = newDatabasePageResult(), newDatabasePageResult()
 	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
 	w.clearResultProjection()
-	w.tabResults = map[databaseBrowserTab]databaseTabResult{}
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
 	w.schemaLoading, w.schemaError = false, ""
 	w.clearMySQLStructure()
@@ -1092,6 +1036,10 @@ func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, r
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.commandCancel, w.running = cancel, true
 	w.browseRunning = false
+	// 命令结果写进查询页自己的槽：数据页正在浏览的表格不被冲掉。共享
+	// 投影同步清空，完成回调把结果落回查询页并重建投影。
+	w.sqlPage = newDatabasePageResult()
+	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
 	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
 	w.batchResultError = ""
 	w.clearResultProjection()
@@ -1127,6 +1075,8 @@ func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, r
 				w.owner.recordDatabaseHistory(w.profile.ID, kind, statement, err == nil, time.Now())
 				w.syncDatabaseLibraryChoices()
 			}
+			// 落盘到查询页的槽：共享投影就是查询页刚出的结果。
+			w.storePageResult(&w.sqlPage)
 			w.rebuildResultColumns()
 			w.invalidate()
 			if done != nil {

@@ -164,6 +164,8 @@ func (w *databaseWindow) updateResultView(view databaseColumnView) {
 	}
 	w.resultView = normalized
 	w.columnError = ""
+	// 列视图是活跃页数据的一部分，同步落回页槽再重建投影。
+	w.storePageResult(w.activePageResult())
 	w.rebuildResultColumns()
 	w.syncColumnWidthSliders(true)
 	w.owner.saveDatabaseColumnView(w.profile.ID, w.browseDatabase, w.browseTable, w.resultView, time.Now().Unix())
