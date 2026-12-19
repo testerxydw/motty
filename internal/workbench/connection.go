@@ -119,6 +119,19 @@ func (conn realConn) Share(notify func()) (Connection, error) {
 	return realConn{child}, nil
 }
 
+// containerTransport is a Connection that reports the transport it shares with
+// the tabs borrowing its client. A tab of a split or a copied tab is a
+// Connection of its own on the same transport, so what the server counts per
+// connection is keyed on the transport, not on the wrapper.
+type containerTransport interface{ ContainerTransport() any }
+
+func (conn realConn) ContainerTransport() any {
+	if conn.Conn == nil {
+		return nil
+	}
+	return conn.Conn.Transport()
+}
+
 // reusablePasswordSubmitter is an optional Connection method for submitting a
 // static password known to be reusable (for example, a saved vault password
 // with no OTP combined).
@@ -335,6 +348,8 @@ type Options struct {
 	// SetGlobalToggleShortcut registers, replaces or clears the system-wide
 	// hotkey that brings Motty to the front or hides it. Nil hides the setting.
 	SetGlobalToggleShortcut func(shortcut app.GlobalShortcut, enabled bool) error
+	// GlobalShortcutPortal is present when binding may ask for desktop consent.
+	GlobalShortcutPortal *GlobalShortcutPortal
 	// CheckUpdate asks the release feed for the newest version using the given HTTP client (or default when nil).
 	CheckUpdate func(*http.Client) (update.Release, error)
 	// Updater installs a newer release over the running program. Nil, or a nil
@@ -752,7 +767,6 @@ const (
 	modalTriggerRule
 	modalTriggerAlert
 	modalAutofillConfirm
-	modalHistory
 	modalUpdate
 	modalUpdateProgress
 	modalFileProperties

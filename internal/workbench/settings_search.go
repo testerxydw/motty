@@ -134,6 +134,8 @@ type settingsUI struct {
 	aboutCopied bool
 	// demo is the row demo that is open, if one is.
 	demo settingsDemoUI
+	// demoHover is where the mouse is for the demos' ▶s.
+	demoHover settingsDemoHover
 	// aboutSelection is what the user selected of the build's facts, to copy it.
 	aboutSelection ui.TextSelectionState
 
@@ -476,6 +478,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		agentAlias += " 金鑰 密碼管理器"
 	}
 	rowSearch(settingsConnection, m.SettingsSSHAgent, m.SettingsSSHAgentDescription, agentAlias)
+	row(settingsConnection, m.SettingsShellIntegration, m.SettingsShellIntegrationDescription)
 	row(settingsConnection, m.SettingsNetworkProxy, m.SettingsNetworkProxyDescription)
 	row(settingsConnection, tools.ProxyRow, tools.ProxyDescriptionNone)
 	row(settingsConnection, m.SettingsDefaultSSHUsername, m.SettingsDefaultSSHUsernameDescription)

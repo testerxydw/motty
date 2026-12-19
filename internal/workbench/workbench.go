@@ -280,6 +280,7 @@ var (
 	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
 	hitSettingsLigatures                = tree.ID(settingsHits, "settings-ligatures")
 	hitSettingsCommandBlocks            = tree.ID(settingsHits, "settings-command-blocks")
+	hitSettingsShellIntegration         = tree.ID(settingsHits, "settings-shell-integration")
 	hitSettingsWordWrap                 = tree.ID(settingsHits, "settings-word-wrap")
 	hitSettingsLatencyToggle            = tree.ID(settingsHits, "settings-latency")
 	hitSettingsLinkPlainClick           = tree.ID(settingsHits, "settings-link-plain-click")
@@ -342,6 +343,7 @@ var (
 	hitKnownHostsRefresh       = tree.ID(knownHostsHits, "known-hosts-refresh")
 	hitKnownHostsDelete        = tree.ID(knownHostsHits, "known-hosts-delete")
 	hitKnownHostsRetrust       = tree.ID(knownHostsHits, "known-hosts-retrust")
+	hitKnownHostsSelectAll     = tree.ID(knownHostsHits, "known-hosts-select-all")
 	hitKnownHostsPrevious      = tree.ID(knownHostsHits, "known-hosts-previous")
 	hitKnownHostsNext          = tree.ID(knownHostsHits, "known-hosts-next")
 	hitKnownHostsDialogDismiss = tree.ID(knownHostsHits, "known-hosts-dialog-dismiss")
@@ -359,6 +361,7 @@ var (
 	hitSFTPUp              = tree.ID(sftpHits, "sftp-up")
 	hitSFTPParentRow       = tree.ID(sftpHits, "parent-row")
 	hitSFTPRefresh         = tree.ID(sftpHits, "sftp-refresh")
+	hitSFTPContainerMenu   = tree.ID(sftpHits, "sftp-container-menu")
 	hitSFTPFollowToggle    = tree.ID(sftpHits, "sftp-follow-toggle")
 	hitSFTPDownload        = tree.ID(sftpHits, "sftp-download")
 	hitSFTPUpload          = tree.ID(sftpHits, "sftp-upload")
@@ -544,10 +547,15 @@ type State struct {
 	// in the pinned top SFTP tab.
 	sftpWorkspace            *sftpWindow
 	sftpWorkspaceInitialized bool
-	documentTabs             []*fileDocument
-	activeDocumentTab        uint32
-	nextDocumentTabID        uint32
-	documentTabRect          gfx.Rect
+	// containerBudgets hands every container view on one host transport the same
+	// session channels, so two views cannot together exceed what the transport's
+	// session limit allows. Tabs that share a connection share its transport.
+	containerBudgetMu sync.Mutex
+	containerBudgets  map[any]*containerChannelBudget
+	documentTabs      []*fileDocument
+	activeDocumentTab uint32
+	nextDocumentTabID uint32
+	documentTabRect   gfx.Rect
 	// settingsTab is the settings page's tab on the window bar. It is open from
 	// the moment settings are opened until the tab is closed, and whenever the
 	// settings section is in front it is open.
@@ -672,6 +680,7 @@ type State struct {
 	localShellPicker   localShellPicker
 	snippetMenu        snippetMenu
 	sftpMenu           sftpMenu
+	panelContainerMenu sftpContainerMenu
 	sftpHeaderMenu     sftpHeaderMenuRequest
 	fileProperties     sftpFileProperties
 	popups             popupMenus
@@ -775,14 +784,20 @@ type State struct {
 	// dockDragWorkspace is the workspace whose panel the drag sizes; a drag does
 	// not follow the user into another one.
 	dockDragWorkspace layoutcore.WorkspaceID
-	mux               muxPanel
-	hostSideRows      []hostSideRow
-	hostTreeRows      []hostTreeRow
-	hostList          hostCatalogList
-	hostDetail        hostDetailState
-	hostGridDrag      hostGridDrag
-	hostsScroll       float32
-	tabDrag           tabDrag
+	// dockStackDragPanel is 1 plus the lower panel of a stack whose divider the
+	// pointer holds; dockStackDragFrom and dockStackDragStart are the pointer's Y
+	// and the top panel's share when the press began.
+	dockStackDragPanel                    uint8
+	dockStackDragFrom, dockStackDragStart float32
+	dockStackDragWorkspace                layoutcore.WorkspaceID
+	mux                                   muxPanel
+	hostSideRows                          []hostSideRow
+	hostTreeRows                          []hostTreeRow
+	hostList                              hostCatalogList
+	hostDetail                            hostDetailState
+	hostGridDrag                          hostGridDrag
+	hostsScroll                           float32
+	tabDrag                               tabDrag
 	// tabGhost is where the dragged tab was last drawn, and tabLanding the tab
 	// just dropped, which slides from there to its slot on the next paint.
 	tabGhost      gfx.Point
@@ -982,6 +997,15 @@ type State struct {
 	// localShellArgs is the line of launch arguments each local shell program
 	// starts with, by the same key; this computer's own, like the commands.
 	localShellArgs map[string]string
+	// localShellEnv is the environment variables each local shell program adds
+	// to what it inherits, one NAME=value per line, by the same key; this
+	// computer's own, like the arguments.
+	localShellEnv map[string]string
+	// localCustomShells are the shells the user added by hand for programs
+	// Motty does not detect. They appear in the shell lists after the detected
+	// ones, and their arguments, environment and startup command are kept in
+	// the maps above under their paths.
+	localCustomShells []localCustomShell
 	// localStartupDialog is the popup that edits one shell's startup command.
 	localStartupDialog localStartupDialog
 	// desktopResolution is the popup that types a custom remote resolution for
@@ -1037,8 +1061,8 @@ type State struct {
 	// What a launch opens once, from the first Wake (see openStartupSessions):
 	// a local terminal, and the saved hosts to connect, by catalog id.
 	// startupLocal opens the machine's default local terminal at a launch;
-	// startupShell opens a specific one of the detected shells instead. At
-	// most one of the two holds.
+	// startupShell opens a specific one of the local shells instead. At most
+	// one of the two holds.
 	startupLocal bool
 	startupShell string
 	startupHosts []string
@@ -1221,7 +1245,12 @@ type State struct {
 	// It is off in existing and new profiles so shells without Motty's marker
 	// integration retain the ordinary terminal appearance.
 	terminalCommandBlocks bool
-	terminalWordWrapOff   bool
+	// shellIntegrationOff keeps Motty from writing its integration script into
+	// the remote shell of an SSH session. The script reports the folder and
+	// the prompt, which the folder following, the command blocks and the
+	// completion hint need; without it they stay quiet.
+	shellIntegrationOff bool
+	terminalWordWrapOff bool
 	// pointerHeld is true while a drag captures the pointer. The panes can change
 	// size on every motion then, and the shells are told once it is released;
 	// see resizeShell.
@@ -1266,6 +1295,8 @@ type State struct {
 	shortcutCapture          shortcutAction
 	shortcutError            string
 	globalToggleShortcut     keymap.Chord
+	globalToggleChoice       keymap.Chord
+	globalToggleApproved     bool
 	globalToggleText         string
 	globalToggleErr          error
 	globalToggleError        string
@@ -1723,8 +1754,6 @@ func New(options Options) *State {
 		terminalIntense:       defaultTerminalIntense,
 		shortcuts:             defaultShortcuts(),
 		closeOnEnd:            closeOnEndClean,
-		globalToggleShortcut:  defaultGlobalToggleShortcut(),
-		globalToggleText:      chordLabel(defaultGlobalToggleShortcut()),
 		terminalSchemes:       [2]string{defaultSchemeID, defaultSchemeID},
 		localProxyPort:        defaultLocalProxyPort,
 		lookupSystemProxy:     systemproxy.Lookup,
@@ -1733,6 +1762,7 @@ func New(options Options) *State {
 		update:                updateState{firstDelay: updateFirstDelayDefault, every: updateIntervalDefault},
 		winChrome:             windowChrome{remember: options.RememberWindowFrame},
 	}
+	state.restoreGlobalToggleShortcut(nil)
 	if options.Group != nil {
 		state.sshDebugLogProcess = &options.Group.sshDebugLog
 	}
@@ -2132,11 +2162,18 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.desktopResolution.editor
 		}
 	case modalLocalStartupCommand:
+		dialog := &state.localStartupDialog
 		switch hit {
 		case hitLocalStartupField:
-			return &state.localStartupDialog.editor
+			return &dialog.commandEditor
 		case hitLocalStartupArgsField:
-			return &state.localStartupDialog.argsEditor
+			return &dialog.argsEditor
+		case hitLocalStartupEnvField:
+			return &dialog.envEditor
+		case hitLocalStartupNameField:
+			return &dialog.nameEditor
+		case hitLocalStartupProgramField:
+			return &dialog.programEditor
 		}
 	case modalAIRename:
 		if hit == hitAIRenameField {
@@ -2265,10 +2302,6 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		}
 		if hit == hitSnippetSendInput && state.commandPalette.snippets {
 			return &state.snippetSend.input
-		}
-	case modalHistory:
-		if hit == hitHistorySearch {
-			return &state.history.search
 		}
 	case modalWorkspaceDraft:
 		if index, ok := hit.In(hitWorkspaceDraftPaneField); ok && index < len(state.workspaceDraft.order) {
@@ -2638,9 +2671,6 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalNewConnection:
 		state.chooseNewConnection(id)
 		return
-	case modalHistory:
-		state.clickHistory(id)
-		return
 	case modalShortcutCapture:
 		state.clickShortcutCapture(id)
 		return
@@ -2865,7 +2895,10 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case id == hitCommandPalette:
 		state.openCommandPalette()
 	case id == hitHistoryOpen:
-		state.openHistoryActive()
+		state.toggleHistoryPanel()
+		if state.historyPanelVisible() {
+			state.pendingFocus = hitHistoryPanelSearch
+		}
 	case id == hitSettingsHistoryToggle:
 		state.toggleHistory()
 	case id == hitSettingsCompletionHint:
@@ -2975,8 +3008,12 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		// same identities, and goes to the panel when no tab is in front.
 		if w := state.activeSFTPWindow(); w != nil && !w.closed {
 			w.click(id)
-		} else if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil && session.files.bookmark.open {
-			sftpPlaceBrowser{owner: state, session: session, view: session.files}.clickBookmarkEditor(id)
+		} else if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil {
+			if state.panelContainerMenu.open && state.panelContainerMenu.sessionID == session.ID {
+				state.clickSFTP(id)
+			} else if session.files.bookmark.open {
+				sftpPlaceBrowser{owner: state, session: session, view: session.files}.clickBookmarkEditor(id)
+			}
 		}
 	case id.Scope() == hitTabCloseList:
 		state.closeWorkspace(layoutcore.WorkspaceID(uint32(item(id))))
@@ -3677,8 +3714,8 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		return gfx.EventResult{Handled: true}
 	}
 	defer state.afterEvent(&outcome)
-	if state.activeSection == sectionSettings {
-		state.settingsDemoPointer(event)
+	if state.activeSection == sectionSettings && state.settingsDemoPointer(event) {
+		defer func() { outcome.Repaint = true }()
 	}
 	// A middle click that dismissed the files drawer must not also paste
 	// into the terminal underneath on the next press of the same sequence.
@@ -4130,6 +4167,7 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 	// A key press belongs to the tab in front, not to a hover that has not
 	// fired yet; typing or switching tabs must not be undone by its timer.
 	state.tabHover = windowTabHover{}
+	state.cancelSettingsDemoHover()
 	if result := state.appLockShortcut(event, nil); result.Handled {
 		return result
 	}
@@ -4375,6 +4413,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 	if result, handled := state.menuKey(event); handled {
 		return result
 	}
+	if result, handled := state.historyPanelKey(event); handled {
+		return result
+	}
 	if result, handled := state.devEditorKey(event); handled {
 		return result
 	}
@@ -4402,9 +4443,6 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.newConnectionPickerKey(event); handled {
-		return result
-	}
-	if result, handled := state.historyKey(event); handled {
 		return result
 	}
 	if result, handled := state.knownHostsKey(event); handled {

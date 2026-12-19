@@ -422,9 +422,15 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	if !terminal {
 		state.paintToolbarDockSide(canvas, size)
 	}
-	state.paintToolbarDockBottom(canvas, size)
+	state.paintToolbarDockBottom(canvas)
 	viewport := state.windowRect()
-	state.paintAITargetSelect(canvas)
+	if !state.sidePanelDetached(sidePanelAssistant) {
+		state.paintAITargetSelect(canvas, aiTargetSelectFrame{
+			window: viewport,
+			area:   gfx.Rect{Y: windowBarHeight, Width: state.viewport.Width, Height: max(state.viewport.Height-windowBarHeight, 0)},
+			drawer: !state.aiDocked(state.deck.ActiveWorkspace(), state.viewport),
+		}, &state.popups)
+	}
 	state.settleFindPreferences(canvas)
 	state.paintQueuedSFTPHeaderMenu(canvas)
 	state.paintHostMenus(canvas, viewport)
@@ -439,7 +445,8 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.paintLocalProxyFocus(canvas)
 	state.transfers.recordHoverPointer(canvas)
 	// Last, so a tooltip is never covered by what it describes.
-	sftpTooltipActive := state.activeSection == sectionSFTP && state.sftpWorkspace != nil && !state.sftpWorkspace.ui.tooltip.Showing().IsZero()
+	sftpTooltipActive := state.activeSection == sectionSFTP && state.sftpWorkspace != nil &&
+		state.sftpTooltipHitInside(canvas, state.fileManagerPixelBounds(size))
 	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting && canvas.Hovered() != hitTransferCenter && !sftpTooltipActive && !state.hostDetail.suppressesTooltip() {
 		state.tooltip.Paint(canvas, state.Theme(), viewport, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
 	}
@@ -542,6 +549,7 @@ type windowBar struct {
 	title           ui.Box
 	titleLabel      string
 	tabs            []barTab
+	tooltipGapTab   gfx.ID
 }
 
 // tabBadgeSpec is a tab's optional icon and ink for its badge. It is neutral
@@ -1056,6 +1064,7 @@ func (state *State) declareShell() {
 			state.declareContextPanel()
 			state.declareHostsPanel()
 			state.declareMuxPanel()
+			state.declareHistoryPanel()
 			state.declareNoteSidebar()
 		} else if state.activeSFTPWindow() != nil {
 			// The file-manager tab is part of the page like the panes, and so is
@@ -1090,7 +1099,6 @@ func (state *State) declareShell() {
 	// The "new connection" picker is a dialog of the same page.
 	state.declareNewConnectionPicker()
 	// The command-history picker is a dialog of the same page.
-	state.declareHistory()
 	// The workbench's modal dialogs are overlays of this same page.
 	state.declareAIDialogs()
 	state.declareCredentialDialog()
@@ -1429,8 +1437,8 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 	// Every tab shows its full name as a tooltip on hover, so a long, elided
 	// label (a deep path or a long host label among many tabs) stays readable.
 	// The shared hover tooltip paints Hit, so naming it here is all it takes.
-	if !editing {
-		// A tooltip must not cover the field the name is being typed in.
+	if !editing && state.tabHintAllowed(id) {
+		// Keep the keyboard hint even when the pointer is on the spacer.
 		tabOptions.Hint = state.workspaceTabHint(workspace, label, entry.number)
 	}
 	if editing {
@@ -3432,7 +3440,11 @@ func (state *State) declareHostTreeRow(d *hostRowDrawer, rowWidth, left float32,
 			if notesWidth > 0 {
 				ui.Row().Width(w[hostColNotes]).Shrink(0).Items(ui.Center).Children(func() {
 					if note := hostNotesPreview(host.Notes); note != "" {
-						ui.Text(note).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(22).Width(notesWidth).Shrink(0).Ellipsis()
+						if state.hostPrivacy.notesHidden() {
+							d.notes = ui.Slot().Height(22).Width(notesWidth).Shrink(0)
+						} else {
+							ui.Text(note).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(22).Width(notesWidth).Shrink(0).Ellipsis()
+						}
 					}
 				})
 			}
@@ -3651,6 +3663,9 @@ func (state *State) paintHostTreeRowControls(canvas *gfx.Canvas, row gfx.Rect, h
 		if d.address.Valid() {
 			state.paintHostPrivacyTarget(canvas, d.address.Rect(), host, 22, gfx.TextStyle{Size: metrics.FontSizeS, Weight: gfx.WeightMedium, Color: state.pal.text})
 		}
+		if d.notes.Valid() {
+			state.paintHostPrivacyMask(canvas, d.notes.Rect(), hostNotesPreview(host.Notes), gfx.TextStyle{Size: metrics.FontSizeS, Color: state.pal.muted})
+		}
 	}
 	state.paintHostCatalogIcon(canvas, host, d.avatar.Rect(), background)
 	_, dot := state.hostStatus(host)
@@ -3710,21 +3725,8 @@ func (state *State) paintHostCatalogIcon(canvas *gfx.Canvas, host Host, bounds g
 		paintSystemBadge(canvas, system, bounds, state.pal)
 		return
 	}
-	kind := iconHosts
-	switch host.Icon {
-	case hostIconTerminal:
-		kind = iconTerminal
-	case hostIconSerial:
-		kind = iconSerial
-	case hostIconGlobe:
-		kind = iconGlobe
-	case hostIconKey:
-		kind = iconKey
-	case hostIconDesktop:
-		kind = iconDesktop
-	}
 	canvas.Rounded(bounds, bounds.Width*0.24, state.hostBadgeFill(background))
-	paintIcon(canvas, kind, insetRect(bounds, 0.24), state.pal.accent)
+	paintIcon(canvas, hostIconKind(host.Icon), insetRect(bounds, 0.24), state.pal.accent)
 }
 
 // hostBadgeFill keeps the line icon's rounded square visible on a selected grid

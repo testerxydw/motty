@@ -440,6 +440,9 @@ type Messages struct {
 	SettingsNetworkProxyDirect               string
 	SettingsSSHBrowser                       string
 	SettingsSSHBrowserDescription            string
+	SettingsShellIntegration                 string
+	SettingsShellIntegrationDescription      string
+	SettingsNoShellIntegration               string
 	SettingsToolbarPosition                  string
 	SettingsToolbarPositionDescription       string
 	SettingsToolbarPositionLeft              string
@@ -470,6 +473,18 @@ type Messages struct {
 	SettingsLocalStartupEdit                 string
 	SettingsLocalStartupSave                 string
 	SettingsLocalStartupInvalid              string
+	SettingsLocalCustomShell                 string
+	SettingsLocalCustomShellAdd              string
+	SettingsLocalShellName                   string
+	SettingsLocalShellNameInvalid            string
+	SettingsLocalShellProgram                string
+	SettingsLocalShellProgramInvalid         string
+	SettingsLocalShellEnv                    string
+	SettingsLocalShellEnvPlaceholder         string
+	SettingsLocalShellEnvInvalid             string
+	SettingsLocalShellDelete                 string
+	SettingsLocalCustomShellDeleteTitle      string
+	SettingsLocalCustomShellDeleteBodyFmt    string
 	LocalShellDefault                        string
 	ShellEyeHide                             string
 	ShellEyeShow                             string
@@ -686,6 +701,8 @@ type Messages struct {
 	ShortcutGlobalToggle                 string
 	ShortcutGlobalToggleDescription      string
 	ShortcutsGlobalCaptureDescription    string
+	ShortcutsGlobalRemappedFmt           string
+	ShortcutsGlobalUnverified            string
 	ShortcutsGlobalInvalid               string
 	ShortcutsGlobalUnsupported           string
 	ShortcutsGlobalRegisterFailedFmt     string

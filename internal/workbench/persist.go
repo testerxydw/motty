@@ -80,6 +80,8 @@ type savedState struct {
 	LocalShell                 string                  `json:"local_shell,omitempty"`
 	LocalStartupCommands       map[string]string       `json:"local_startup_commands,omitempty"` // the line each shell types when it starts, by choice path; this computer's own
 	LocalShellArgs             map[string]string       `json:"local_shell_args,omitempty"`       // the launch arguments of each shell program, by choice path; this computer's own
+	LocalShellEnv              map[string]string       `json:"local_shell_env,omitempty"`        // the environment variables of each shell program, one NAME=value per line; this computer's own
+	LocalCustomShells          []localCustomShell      `json:"local_custom_shells,omitempty"`    // the shells the user added by hand; this computer's own
 	HiddenShells               []string                `json:"hidden_shells,omitempty"`
 	LocalStart                 string                  `json:"local_start,omitempty"`
 	LastLocalDirectory         string                  `json:"last_local_directory,omitempty"`
@@ -174,6 +176,7 @@ type savedState struct {
 	TerminalBellOff           bool         `json:"terminal_bell_off,omitempty"`
 	TerminalLigaturesOff      bool         `json:"terminal_ligatures_off,omitempty"`
 	TerminalCommandBlocks     bool         `json:"terminal_command_blocks,omitempty"`
+	ShellIntegrationOff       bool         `json:"shell_integration_off,omitempty"`
 	TerminalPasteConfirmOff   bool         `json:"terminal_paste_confirm_off,omitempty"`
 	TerminalPasteLineDelayMS  int          `json:"terminal_paste_line_delay_ms,omitempty"`
 	TerminalInputClickOff     bool         `json:"terminal_input_click_off,omitempty"`
@@ -279,6 +282,8 @@ type savedState struct {
 	CommandTabCycle      bool                `json:"command_tab_cycle,omitempty"`
 	// A shared profile can only use the command reviewed on this device.
 	ProxyCommandApprovals map[string]string `json:"proxy_command_approvals,omitempty"`
+	// Only the rules sync. Permission to answer automatically stays here.
+	AutofillApprovals map[string]string `json:"autofill_approvals,omitempty"`
 	// CommandCompletionMode is the completion mode as one value: "off", "list"
 	// (automatic) or "inline". It is absent in a file written before the modes
 	// were named; the two booleans are then read instead.
@@ -342,6 +347,9 @@ type savedState struct {
 	HostsPanelDetailed bool             `json:"hosts_panel_detailed,omitempty"`
 	MuxPanelOpen       bool             `json:"mux_panel_open,omitempty"`
 	MuxPanelWidth      float32          `json:"mux_panel_width,omitempty"`
+	HistoryPanelOpen   bool             `json:"history_panel_open,omitempty"`
+	HistoryPanelWidth  float32          `json:"history_panel_width,omitempty"`
+	HistoryPanelAll    bool             `json:"history_panel_all,omitempty"`
 	MuxKind            uint8            `json:"mux_kind,omitempty"`
 	HiddenHostTags     []string         `json:"hidden_host_tags,omitempty"`
 	// SettingsTabs is the sub-page last chosen in each settings category that has them.
@@ -351,6 +359,7 @@ type savedState struct {
 	HostPrivacyShowName    bool              `json:"host_privacy_show_name,omitempty"`
 	HostPrivacyShowAddress bool              `json:"host_privacy_show_address,omitempty"`
 	HostPrivacyShowUser    bool              `json:"host_privacy_show_user,omitempty"`
+	HostPrivacyShowNotes   bool              `json:"host_privacy_show_notes,omitempty"`
 	Background             *savedBackground  `json:"background,omitempty"`
 	// Provider collections are nil while the assistant's database is unread.
 	AIProviders    *[]savedAIProvider `json:"ai_providers,omitempty"`
@@ -753,6 +762,8 @@ func (state *State) snapshot() savedState {
 		LocalShell:                 state.localShell,
 		LocalStartupCommands:       maps.Clone(state.localStartupCommands),
 		LocalShellArgs:             maps.Clone(state.localShellArgs),
+		LocalShellEnv:              maps.Clone(state.localShellEnv),
+		LocalCustomShells:          slices.Clone(state.localCustomShells),
 		HiddenShells:               slices.Clone(state.hiddenShells),
 		LocalStart:                 state.localStart.String(),
 		LastLocalDirectory:         state.lastLocalDirectory,
@@ -822,6 +833,7 @@ func (state *State) snapshot() savedState {
 		TerminalBellOff:            state.terminalBellOff,
 		TerminalLigaturesOff:       state.terminalLigaturesOff,
 		TerminalCommandBlocks:      state.terminalCommandBlocks,
+		ShellIntegrationOff:        state.shellIntegrationOff,
 		TerminalPasteConfirmOff:    state.pasteConfirmOff,
 		TerminalPasteLineDelayMS:   state.pasteLineDelayMS,
 		TerminalInputClickOff:      state.terminalInputClickOff,
@@ -900,7 +912,7 @@ func (state *State) snapshot() savedState {
 		ShortcutVersion:            shortcutSchemaVersion,
 		ShortcutDefaultsGeneration: shortcutDefaultsGeneration,
 		Shortcuts:                  make([]savedShortcut, 0, shortcutActionCount-1),
-		GlobalToggleShortcut:       savedGlobalToggleShortcut(state.globalToggleShortcut),
+		GlobalToggleShortcut:       state.savedGlobalToggleShortcut(),
 		Workspace:                  state.workspaceName(),
 		HostCatalogVersion:         hostCatalogSchemaVersion,
 		Hosts:                      make([]savedHost, 0, len(state.hosts)),
@@ -917,7 +929,7 @@ func (state *State) snapshot() savedState {
 	state.saveWindowPlacement(&saved)
 	saved.HighlightOff = state.highlighting.off
 	saved.Highlights = state.savedHighlightRules()
-	saved.Autofill = state.savedAutofillRules()
+	state.saveAutofillRules(&saved)
 	saved.Triggers = state.savedTriggers()
 	saved.Credentials = state.savedCredentials()
 	state.snapshotDatabase(&saved)
@@ -1069,6 +1081,7 @@ func (state *State) snapshot() savedState {
 	saved.PanelDocks = state.savedPanelDocks()
 	saved.ModuleWindows = state.savedModuleWindows()
 	saved.MuxPanelOpen, saved.MuxPanelWidth, saved.MuxKind = state.mux.open, state.mux.width, uint8(state.mux.kind)
+	saved.HistoryPanelOpen, saved.HistoryPanelWidth, saved.HistoryPanelAll = state.history.panel.open, state.history.panel.width, state.history.panel.all
 	saved.HiddenHostTags = state.hiddenHostTags
 	saved.SettingsTabs = state.savedSettingsTabs()
 	saved.CustomHostTags = state.customHostTags
@@ -1076,6 +1089,7 @@ func (state *State) snapshot() savedState {
 	saved.HostPrivacyShowName = !state.hostPrivacy.maskName
 	saved.HostPrivacyShowAddress = !state.hostPrivacy.maskAddress
 	saved.HostPrivacyShowUser = !state.hostPrivacy.maskUser
+	saved.HostPrivacyShowNotes = !state.hostPrivacy.maskNotes
 	saved.Background = state.savedBackgroundValue()
 	if len(state.workspaceTabs) > 0 {
 		deck := state.savedWorkspaceDeck()
@@ -1435,6 +1449,11 @@ func (state *State) restoreLocal(saved savedState) {
 	state.localShell = saved.LocalShell
 	state.localStartupCommands = cleanLocalStartupCommands(saved.LocalStartupCommands)
 	state.localShellArgs = cleanLocalShellArgs(saved.LocalShellArgs)
+	state.localShellEnv = cleanLocalShellEnv(saved.LocalShellEnv)
+	state.localCustomShells = cleanLocalCustomShells(saved.LocalCustomShells)
+	if state.localShellMenu.loaded {
+		state.rebuildLocalShellMenu()
+	}
 	state.hiddenShells = cleanShellPaths(saved.HiddenShells)
 	state.recentConnectSort = saved.RecentConnectSort
 	state.localShellsExpanded = saved.LocalShellsExpanded
@@ -1507,6 +1526,12 @@ func (state *State) restoreLocal(saved savedState) {
 	state.restorePanelDocks(saved.PanelDocks)
 	state.restoreModuleWindows(saved.ModuleWindows)
 	state.mux.open = saved.MuxPanelOpen
+	if saved.HistoryPanelWidth >= historyPanelMinWidth && saved.HistoryPanelWidth <= historyPanelMaxWidth {
+		state.history.panel.width = saved.HistoryPanelWidth
+	}
+	state.history.panel.open = saved.HistoryPanelOpen
+	state.history.panel.all = saved.HistoryPanelAll
+	state.history.panel.stale = true
 	if saved.MuxPanelWidth >= muxPanelMinWidth && saved.MuxPanelWidth <= muxPanelMaxWidth {
 		state.mux.width = saved.MuxPanelWidth
 	}
@@ -1517,6 +1542,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.hostPrivacy.maskName = !saved.HostPrivacyShowName
 	state.hostPrivacy.maskAddress = !saved.HostPrivacyShowAddress
 	state.hostPrivacy.maskUser = !saved.HostPrivacyShowUser
+	state.hostPrivacy.maskNotes = !saved.HostPrivacyShowNotes
 	if !state.profileDeferred {
 		state.restoreWindowPlacement(saved)
 	}
@@ -1644,6 +1670,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.terminalBellOff = saved.TerminalBellOff
 	state.terminalLigaturesOff = saved.TerminalLigaturesOff
 	state.terminalCommandBlocks = saved.TerminalCommandBlocks
+	state.shellIntegrationOff = saved.ShellIntegrationOff
 	state.pasteConfirmOff = saved.TerminalPasteConfirmOff
 	state.pasteLineDelayMS = saved.TerminalPasteLineDelayMS
 	if state.pasteLineDelayMS < 1 || state.pasteLineDelayMS > maxPasteLineDelayMS {

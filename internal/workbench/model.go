@@ -107,6 +107,9 @@ type Host struct {
 	// NoHistory keeps what is typed in this host's terminals out of the command
 	// history, whatever the global switch says.
 	NoHistory bool
+	// NoShellIntegration keeps Motty from injecting its integration script into
+	// this host's shell, whatever the global switch says.
+	NoShellIntegration bool
 	// AutoRecord starts a terminal recording automatically when a new tab opens
 	// for this host.
 	AutoRecord bool
@@ -593,6 +596,12 @@ type Session struct {
 	questions []sshconn.Question
 	identity  string
 	files     *sftpView
+	// The docked file panel can show a container's filesystem instead of the
+	// host's; filesHost keeps the host view and filesContainers caches visited
+	// containers.
+	filesHost       *sftpView
+	filesContainer  *sftpContainerLocation
+	filesContainers map[string]*sftpContainerLocation
 
 	// Idle pane history lives with this session, not its worker.
 	fileHistory [2]sftpSavedHistory
