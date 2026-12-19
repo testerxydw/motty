@@ -157,6 +157,51 @@ func (state *State) databaseConnectPickerCandidates(add func(connectPickerCandid
 	}
 }
 
+// connectPickerDatabaseGroupKey is the tree fold key of the database group: it
+// cannot collide with a folder name or the unnamed bucket's key.
+const connectPickerDatabaseGroupKey = "\x00connect-picker-databases"
+
+// appendDatabaseConnectPickerTree appends the saved profiles to the new-tab
+// picker's host tree as one virtual group at the root, folded like a host
+// group; a search still matches the rows inside a closed group.
+func (state *State) appendDatabaseConnectPickerTree(entries []commandPaletteEntry) []commandPaletteEntry {
+	if len(state.database.profiles) == 0 {
+		return entries
+	}
+	palette := &state.commandPalette
+	key := connectPickerDatabaseGroupKey
+	expanded := palette.connectGroupExpanded(key)
+	group := &hostGroup{Name: state.messages.Database.SidebarGroup, Count: strconv.Itoa(len(state.database.profiles))}
+	entries = append(entries, commandPaletteEntry{
+		label: state.connectPickerGroupLabel(*group), detail: group.Count,
+		header: true, foldKey: key, expanded: expanded, depth: 0,
+	})
+	indexes := make([]int, 0, len(state.database.profiles))
+	for index := range state.database.profiles {
+		indexes = append(indexes, index)
+	}
+	sort.SliceStable(indexes, func(left, right int) bool {
+		first, second := state.database.profiles[indexes[left]], state.database.profiles[indexes[right]]
+		firstGroup, secondGroup := databaseSidebarGroupName(first), databaseSidebarGroupName(second)
+		if (firstGroup == "") != (secondGroup == "") {
+			return secondGroup == ""
+		}
+		if firstGroup != secondGroup {
+			return strings.ToLower(firstGroup) < strings.ToLower(secondGroup)
+		}
+		return strings.ToLower(first.Name) < strings.ToLower(second.Name)
+	})
+	for _, index := range indexes {
+		profile := state.database.profiles[index]
+		entry := connectPickerCandidate{label: profile.Name, detail: databaseCatalogDetail(profile), target: connectPickDatabaseID(index), group: group}.entry()
+		entry.hostGroup = state.hostGroupLabel(*group)
+		entry.depth = 1
+		entry.groupFolded = !expanded
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
 // databaseSidebarRowAt is the database view of one session-manager row: the
 // database rows are the panel's tail, so its position names the row.
 func (state *State) databaseSidebarRowAt(i int) (databaseSidebarRow, bool) {

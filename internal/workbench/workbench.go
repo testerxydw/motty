@@ -518,15 +518,16 @@ const (
 // Paint reads it synchronously and never starts work or allocates background
 // resources.
 type State struct {
-	lockUI             appLockUI
-	cancelLockAction   context.CancelFunc
-	cancelSync         context.CancelFunc
-	syncGeneration     uint64
-	appProtection      *applicationProtection
-	profileDeferred    bool
-	afterProfileUnlock func()
-	protectedChildren  []*app.ContentWindow
-	dashboard          dashboardState
+	lockUI              appLockUI
+	cancelLockAction    context.CancelFunc
+	cancelSync          context.CancelFunc
+	syncGeneration      uint64
+	appProtection       *applicationProtection
+	profileDeferred     bool
+	afterProfileUnlock  func()
+	protectedChildren   []*app.ContentWindow
+	dashboard           dashboardState
+	clipboardGeneration atomic.Uint64
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
@@ -652,6 +653,7 @@ type State struct {
 	tabHoverDelayMS        int
 	tabHover               windowTabHover
 	tabNumbers             bool // each tab shows its place number next to the name
+	tabIconsHidden         bool // the tab icons are hidden, keeping the label and the connection light
 	numberDuplicateTabs    bool
 	// hiddenNav is the set of page rows the sidebar leaves out. Hiding is the
 	// entry only: the page keeps its section, shortcuts and command entry.
@@ -1055,6 +1057,7 @@ type State struct {
 	sshPortEdit        numberStepperEdit
 	defaultSSHUsername string
 	sshUsernameField   ui.Field
+	sshPromptUsername  bool
 	sshHostDefaults    newSSHHostDefaults
 	closeOnEnd         closeOnEndPolicy
 	restoreConnect     restoreConnectPolicy
@@ -1519,6 +1522,9 @@ type State struct {
 	// split from the directory of the pane it came from, taken by the session
 	// that opens in the new pane.
 	pendingDirectory string
+	// pendingUsername is the login the next session's username prompt starts
+	// with, taken by that session (see openSessionLogHost).
+	pendingUsername string
 	// pendingLocalCommand is the command the next local terminal types once its
 	// shell is ready: set by a launch request, taken by the session that opens.
 	pendingLocalCommand string
@@ -1536,9 +1542,10 @@ type State struct {
 	// pendingMux is the multiplexer session the next command tab attaches to,
 	// and the tab it is opened from.
 	pendingMux pendingMuxTab
-	// pendingSplitFrom is the session the next session repeats: set by a split
-	// or a duplicated terminal, taken by the pane that opens beside it.
+	// pendingSplitFrom is the source session for the next split or terminal copy.
 	pendingSplitFrom uint32
+	// pendingDuplicateWorkspace is the workspace to return to if a terminal copy fails.
+	pendingDuplicateWorkspace layoutcore.WorkspaceID
 
 	// Prompt state, filled when a connection asks a question.
 	hostKeyDescription          string
@@ -1559,6 +1566,7 @@ type State struct {
 	keyPassphraseErrorSelection ui.TextSelectionState // what the user selected of keyPassphraseError, to copy it
 	keyPassphraseDescription    string
 	keyPassphraseInput          dialogField
+	sshUsernamePrompt           sshUsernamePrompt
 	clipboardRequest            remoteClipboardRequest
 	autofillRules               autofillUI
 	triggers                    triggerUI
@@ -1738,7 +1746,7 @@ func New(options Options) *State {
 		terminalLineHeight: ui.SliderState{Value: terminalLineHeightDefault},
 		terminalFindPrefs:  defaultTerminalFindPreferences,
 		tabTitleMode:       tabTitleConnection,
-		tabDoubleClick:     tabDoubleClickRename,
+		tabDoubleClick:     tabDoubleClickTerminal,
 		startupReuse:       false,
 		startupEnabled:     true,
 		// The defaults a fresh window starts from, before the saved state is
@@ -1832,6 +1840,7 @@ func (state *State) loadApplicationProfile() {
 	state.keysRows.records = &state.identities
 	state.initForwardList()
 	state.initProxyList()
+	state.initModuleWindows()
 	state.pristine = state.snapshot()
 	// A locked startup may already have loaded the saved D3D11 preference.
 	state.pristine.D3D11LowMemoryUploads = false
@@ -2208,6 +2217,10 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		if hit == hitKeyPassphraseField {
 			return &state.keyPassphrase
 		}
+	case modalSSHUsername:
+		if hit == hitSSHUsernameField {
+			return &state.sshUsernamePrompt.editor
+		}
 	case modalVaultUnlock:
 		if hit == hitVaultUnlockField {
 			return &state.secrets.unlock
@@ -2552,6 +2565,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalKeyPassphrase:
 		state.clickKeyPassphrase(id)
 		return
+	case modalSSHUsername:
+		state.clickSSHUsername(id)
+		return
 	case modalVaultUnlock:
 		state.clickVaultUnlock(id)
 		return
@@ -2697,7 +2713,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clickHostGroupActions(id) || state.clickTabMenu(id) {
 		return
 	}
-	if state.clickPasteStop(id) || state.clickWorkspaceCommand(id) {
+	if state.clickCancelTOTPWait(id) || state.clickPasteStop(id) || state.clickWorkspaceCommand(id) {
 		return
 	}
 	if state.clickCommandsDrawer(id) {
@@ -3318,7 +3334,7 @@ func (state *State) closeWorkspaceNow(id layoutcore.WorkspaceID) {
 // with its exec, and a session opened with no name cannot be found again: their
 // tabs are not dialed again.
 func (session *Session) redialable() bool {
-	return session.containerCommand == "" || session.muxName != ""
+	return !session.duplicatePending && (session.containerCommand == "" || session.muxName != "")
 }
 
 func (state *State) canReconnect(session *Session) bool {
@@ -3589,7 +3605,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 	}
 	user, port := parsed.user, parsed.port
 	if parsed.quickConnect && user == "" {
-		user, port = state.quickConnectAccount(parsed.protocol, parsed.host, parsed.port, parsed.explicitPort)
+		user, port = state.quickConnectAccount(parsed.protocol, parsed.host, parsed.port, parsed.explicitPort, !parsed.files)
 	}
 	if parsed.protocol == protocolRDP && user == "" {
 		// A saved RDP host carries its own account, but a typed target has to
@@ -3621,10 +3637,15 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 // quickConnectAccount is the account and port a temporary connection uses when
 // the typed target named no account: the saved quick-connect credential for
 // that address and protocol when there is one, otherwise the protocol's
-// default login.
-func (state *State) quickConnectAccount(protocol hostProtocol, address string, port uint16, explicitPort bool) (string, uint16) {
+// default login. With no default SSH username set, an SSH terminal leaves the
+// account empty instead of using root when the user asked to be prompted for
+// it; the tab then asks before it dials.
+func (state *State) quickConnectAccount(protocol hostProtocol, address string, port uint16, explicitPort, terminal bool) (string, uint16) {
 	if user, savedPort, ok := state.rememberedQuickConnectAccount(protocol, address, port, explicitPort); ok {
 		return user, savedPort
+	}
+	if terminal && protocol == protocolSSH && state.sshPromptUsername && strings.TrimSpace(state.defaultSSHUsername) == "" {
+		return "", port
 	}
 	return state.quickConnectDefaultUser(protocol), port
 }
@@ -4599,6 +4620,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		state.submitKeyPassphrase()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
+	if result, handled := state.sshUsernameKey(event); handled {
+		return result
+	}
 	if result, handled := state.verticalTabGroupKey(event); handled {
 		return result
 	}
@@ -4678,13 +4702,19 @@ func (state *State) openHostSession(host Host) *Session {
 		// below rewrites the address from the current host before dialing. Live
 		// sessions still require an exact endpoint match so distinct hosts cannot
 		// share a transport accidentally.
-		if session.Address != address && (host.ID == 0 || !state.canReconnect(session)) {
+		// A tab that was asked for its login dialed the host under that login.
+		dialed, dialedAddress := host, address
+		if session.host.askedUser {
+			dialed = state.withAskedUser(session.host, host)
+			dialedAddress = state.sessionAddress(dialed)
+		}
+		if session.Address != dialedAddress && (host.ID == 0 || !state.canReconnect(session)) {
 			continue
 		}
 		// Prefer an open connection (including one still dialing) over a retry,
 		// and keep the active matching session when several were opened explicitly.
 		if !state.canReconnect(session) {
-			if !routeValid || !session.reuseRouteValid || session.reusePolicy != reusePolicyFor(host) ||
+			if !routeValid || !session.reuseRouteValid || session.reusePolicy != reusePolicyFor(dialed) ||
 				session.reuseRoute.proxyKey != route.proxyKey || session.reuseRoute.jumpPath != route.jumpPath ||
 				!slices.EqualFunc(session.reuseRoute.jumpPolicies, route.jumpPolicies, jumpPolicy.equal) {
 				continue
@@ -4792,6 +4822,8 @@ func (state *State) createHostSessionWithConnection(host Host, address string, c
 	state.pendingMux = pendingMuxTab{}
 	splitFrom := state.pendingSplitFrom
 	state.pendingSplitFrom = 0
+	duplicateWorkspace := state.pendingDuplicateWorkspace
+	state.pendingDuplicateWorkspace = 0
 	if pane, ok := state.deck.Pane(workspaceID, paneID); !ok || pane.SessionID != 0 {
 		var err error
 		workspaceID, paneID, err = state.deck.Create(title)
@@ -4809,6 +4841,8 @@ func (state *State) createHostSessionWithConnection(host Host, address string, c
 	}
 	session.setStartDirectory(directory)
 	session.splitFrom = splitFrom
+	session.duplicatePending = duplicateWorkspace != 0
+	session.duplicateReturnWorkspace = duplicateWorkspace
 	session.localLaunchCommand = localCommand
 	if command != "" && sudo {
 		session.containerSudo, session.containerSudoPassword = true, sudoPassword

@@ -522,7 +522,7 @@ func (state *State) paintHostGridSectionDivider(canvas *gfx.Canvas, cell gfx.Rec
 	}
 	pal, group := state.pal, state.hostGroups[groupIndex]
 	label := group.Label
-	if group.Name == "" {
+	if hostGroupIsBucket(group.Name) {
 		label = state.messages.HostGroupDefault
 	}
 	indent := float32(max(0, int(depth)-1)) * 22
@@ -547,7 +547,7 @@ func (state *State) paintHostGridSectionDivider(canvas *gfx.Canvas, cell gfx.Rec
 func (state *State) paintHostGridHeader(canvas *gfx.Canvas, cell gfx.Rect, groupIndex int, depth uint8) {
 	pal, group := state.pal, state.hostGroups[groupIndex]
 	label := group.Label
-	if group.Name == "" {
+	if hostGroupIsBucket(group.Name) {
 		label = state.messages.HostGroupDefault
 	}
 	chevron := iconChevronRight

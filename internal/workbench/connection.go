@@ -793,6 +793,7 @@ const (
 	modalDeleteDatabase
 	modalDatabaseSecurity
 	modalCopyCredentialConfirm
+	modalSSHUsername
 	modalX11Access
 )
 
@@ -810,8 +811,14 @@ const maxBannerLines = 8
 
 // startConnection dials host for session and shows progress on its connection
 // page. A tab that is dialed again keeps its terminal history. Dialing returns
-// at once; everything after happens on the connection's goroutine.
+// at once; everything after happens on the connection's goroutine. An SSH tab
+// whose host names no login may wait for one first (see waitForSSHUsername).
 func (state *State) startConnection(session *Session, host Host) {
+	host = state.withAskedUser(session.host, host)
+	if state.waitForSSHUsername(session, host) {
+		return
+	}
+	session.usernameAsked, session.usernameQueued = false, false
 	session.recordRecent = !session.autoRestore
 	state.cancelReconnect(session)
 	// A user dial is a new logical session; automatic retries and the
@@ -973,6 +980,9 @@ func (state *State) startConnectionWithSize(session *Session, host Host, automat
 		return
 	}
 	state.connectSSHTransport(session, avoidShare, borrow)
+	if session.duplicatePending && session.conn == nil {
+		return
+	}
 	state.finishStartingConnection(session, automatic)
 	if session.shared {
 		state.startBorrowedShell(session)
@@ -1011,6 +1021,12 @@ func (state *State) connectSSHTransport(s *Session, avoidShare bool, borrow uint
 		}
 	}
 	s.shared = s.conn != nil
+	if s.duplicatePending && !s.shared {
+		if s.err == nil {
+			s.err = sshconn.ErrNotShareable
+		}
+		return
+	}
 	if !s.shared && s.waitingFor == nil {
 		s.conn = state.options.Dial(config)
 	}
@@ -1172,6 +1188,8 @@ func (state *State) shareFrom(session *Session, host Host, only uint32) (Connect
 		}
 		if shared, err := lender.Share(state.notifyFor(session)); err == nil {
 			return shared, other
+		} else if session.duplicatePending {
+			session.err = err
 		}
 	}
 	return nil, nil
@@ -1326,7 +1344,9 @@ func (state *State) Wake() {
 		}
 		// Collected rather than closed here: closing deletes the session this
 		// loop is walking.
-		if state.shouldCloseEndedSession(session) {
+		if session.duplicatePending && (session.shellFailed || session.phase == sshconn.PhaseClosed || session.phase == sshconn.PhaseFailed) {
+			endedTabs = append(endedTabs, session.ID)
+		} else if state.shouldCloseEndedSession(session) {
 			endedTabs = append(endedTabs, session.ID)
 		}
 	}
@@ -1334,7 +1354,11 @@ func (state *State) Wake() {
 		state.advanceTabShares()
 	}
 	for _, id := range endedTabs {
-		state.closeEndedSession(id)
+		if session, ok := state.sessionByIDPointer(id); ok && session.duplicatePending {
+			closeFailedDuplicate(state, session, true)
+		} else {
+			state.closeEndedSession(id)
+		}
 	}
 	state.refreshOutputAlerts(nil)
 	state.pumpForwardTunnels()
@@ -1610,6 +1634,7 @@ func (state *State) closeDisconnectedShell(session *Session) {
 	// As in shellEnded: the program that asked for mouse reports is gone.
 	terminal.screen.StopMouseReports()
 	terminal.stopIdleKeepAlive()
+	terminal.cancelTOTPWait()
 	state.abortLoginOnDisconnect(session)
 	terminal.login = loginCommand{}
 	terminal.recording.stop()
@@ -1950,6 +1975,9 @@ func (state *State) showNextPrompt() {
 			state.keyPassphraseDescription = fmt.Sprintf(state.messages.KeyPassphraseDescriptionFmt, state.identityLabel(session.identity))
 		}
 		state.raiseSFTPAuthentication(session)
+		return
+	}
+	if state.showSSHUsernamePrompt() {
 		return
 	}
 	if state.clipboardRequest.pending {

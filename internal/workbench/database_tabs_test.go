@@ -306,6 +306,21 @@ func clickPickerRow(t *testing.T, state *State, label string) {
 	t.Fatalf("the picker has no row for %q", label)
 }
 
+// clickPickerGroupHeader folds or opens one picker tree group by its label.
+// A foldable header paints its hit under the items scope (declareFoldRow).
+func (state *State) clickPickerGroupHeader(t *testing.T, label string) {
+	t.Helper()
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	for _, hit := range canvas.Hits() {
+		if hit.ID.Scope() == hitCommandPaletteItems && hit.Label == label {
+			state.Click(hit.ID)
+			return
+		}
+	}
+	t.Fatalf("the picker has no group header for %q", label)
+}
+
 func TestDatabaseTabsShareOrderCyclingAndCloseSelection(t *testing.T) {
 	state, tabs := fourTabs(t)
 	native := databaseTabFixture(t, state, 604, "Native", "")
@@ -440,10 +455,10 @@ func TestNewTabPickerListsAndOpensSavedDatabaseProfiles(t *testing.T) {
 		t.Fatalf("modal=%d connect=%v", state.modal, state.commandPalette.connect)
 	}
 	rows := pickerRowLabels(state)
-	if !slices.Equal(rows[len(rows)-3:], []string{state.messages.Database.SidebarGroup, "Orders", "Prod Cache"}) {
-		t.Fatalf("picker rows = %v, want the database group with its profiles last", rows)
+	if len(rows) == 0 || rows[len(rows)-1] != state.messages.Database.SidebarGroup {
+		t.Fatalf("picker rows = %v, want the database group header last", rows)
 	}
-	// A search keeps the rows it matches, headed by no group.
+	// A search reaches the rows inside the closed group, headed by no group.
 	state.commandPalette.search.Insert("orders")
 	state.refreshCommandPalette()
 	if got := pickerRowLabels(state); !slices.Equal(got, []string{"Orders"}) {
@@ -451,6 +466,14 @@ func TestNewTabPickerListsAndOpensSavedDatabaseProfiles(t *testing.T) {
 	}
 	state.commandPalette.search.ReplaceRange(text.Range{Start: 0, End: state.commandPalette.search.RuneCount()}, "")
 	state.refreshCommandPalette()
+
+	// Opening the group lists its profiles under it.
+	state.Click(hitNewTab)
+	state.clickPickerGroupHeader(t, state.messages.Database.SidebarGroup)
+	rows = pickerRowLabels(state)
+	if !slices.Equal(rows[len(rows)-3:], []string{state.messages.Database.SidebarGroup, "Orders", "Prod Cache"}) {
+		t.Fatalf("picker rows = %v, want the database group with its profiles last", rows)
+	}
 
 	clickPickerRow(t, state, "Prod Cache")
 	if state.modal != modalNone {
