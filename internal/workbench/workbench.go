@@ -518,6 +518,7 @@ const (
 // Paint reads it synchronously and never starts work or allocates background
 // resources.
 type State struct {
+	connectionTimings   connectionTimingsDialog
 	lockUI              appLockUI
 	cancelLockAction    context.CancelFunc
 	cancelSync          context.CancelFunc
@@ -2526,6 +2527,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalQuitKeepWindows:
 		state.clickQuitKeepWindows(id)
 		return
+	case modalConnectionTimings:
+		state.clickConnectionTimings(id)
+		return
 	case modalSessionLink:
 		state.clickSessionLinkDialog(id)
 		return
@@ -4504,6 +4508,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.closeTabsKey(event); handled {
+		return result
+	}
+	if result, handled := state.connectionTimingsKey(event); handled {
 		return result
 	}
 	if result, handled := state.sessionLinkKey(event); handled {

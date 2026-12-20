@@ -406,7 +406,7 @@ func (state *State) hostListPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 		if !hostOK {
 			// A press on the list's own ground starts a catalog at the top level;
 			// an open menu's backdrop has its own target and is left to it.
-			if event.Target.IsZero() && pointInRect(event.X, event.Y, state.chrome.hostList) {
+			if !event.OnSurface && event.Target.IsZero() && pointInRect(event.X, event.Y, state.chrome.hostList) {
 				state.openHostBlankMenu(at)
 				return gfx.EventResult{Handled: true, Repaint: true}, true
 			}
