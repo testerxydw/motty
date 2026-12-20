@@ -164,7 +164,7 @@ func (state *State) appendConnectPickerTree(entries []commandPaletteEntry) []com
 		for _, host := range state.hosts {
 			addHost(host, nil, 0, false)
 		}
-		return entries
+		return state.appendDatabaseConnectPickerTree(entries)
 	}
 	hostsByGroup := make(map[string][]int)
 	for index, host := range state.hosts {
