@@ -7,10 +7,55 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"motty/internal/dbclient"
 	"path/filepath"
 )
+
+func databaseTestPoint(t *testing.T, state *State, id uint32) (float32, float32) {
+	t.Helper()
+	for _, tab := range state.chrome.bar.tabs {
+		if tab.id != databaseTabID(id) {
+			continue
+		}
+		rect := tab.title.Rect()
+		if rect.Width <= 0 || rect.Height <= 0 {
+			rect = tab.box.Rect()
+		}
+		if rect.Width > 0 && rect.Height > 0 {
+			return rect.X + min(rect.Width/2, 24), rect.Y + rect.Height/2
+		}
+	}
+	t.Fatalf("database tab %d was not in the window bar", id)
+	return 0, 0
+}
+
+func databaseTestBarRect(t *testing.T, state *State, id uint32) gfx.Rect {
+	t.Helper()
+	for _, tab := range state.chrome.bar.tabs {
+		if tab.id == databaseTabID(id) {
+			if rect := tab.box.Rect(); rect.Width > 0 && rect.Height > 0 {
+				return rect
+			}
+		}
+	}
+	t.Fatalf("database tab %d was not in the window bar", id)
+	return gfx.Rect{}
+}
+
+func databaseTestWorkspaceRect(t *testing.T, state *State) gfx.Rect {
+	t.Helper()
+	for _, tab := range state.chrome.bar.tabs {
+		if tab.workspace.ID != 0 {
+			if rect := tab.box.Rect(); rect.Width > 0 && rect.Height > 0 {
+				return rect
+			}
+		}
+	}
+	t.Fatal("workspace tab was not in the window bar")
+	return gfx.Rect{}
+}
 
 func databaseTestMenuNames(state *State) []string {
 	windows := state.databaseWindowList()
@@ -19,6 +64,53 @@ func databaseTestMenuNames(state *State) []string {
 		names[index] = window.profile.Name
 	}
 	return names
+}
+
+func databaseTestTabs(t *testing.T, state *State) []*databaseWindow {
+	t.Helper()
+	openEmptyTab(state)
+	var windows []*databaseWindow
+	for index, name := range []string{"A", "B", "C"} {
+		windows = append(windows, databaseTabFixture(t, state, uint32(4001+index), name, "app"))
+	}
+	return windows
+}
+
+func databaseTestSettle(t *testing.T, driver *app.Driver) {
+	t.Helper()
+	if err := driver.Advance(tabGlideMotion.Duration + time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func databaseTestDrag(
+	t *testing.T,
+	driver *app.Driver,
+	state *State,
+	from uint32,
+	to func(*State) (float32, float32),
+) {
+	t.Helper()
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := databaseTestPoint(t, state, from)
+	if err := driver.Press(x, y, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(x+10, y); err != nil {
+		t.Fatal(err)
+	}
+	toX, toY := to(state)
+	if err := driver.Move(toX, toY); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(toX, toY, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDatabaseTabHitMapsToWindowTab(t *testing.T) {
@@ -276,5 +368,201 @@ func TestMoveDatabaseTabOrderSurvivesRestart(t *testing.T) {
 	}
 	if restarted.database.activeTab != restored[2].id || restarted.activeSection != sectionDatabaseView {
 		t.Fatalf("restored active = %d in section %d, want %d in database view", restarted.database.activeTab, restarted.activeSection, restored[2].id)
+	}
+}
+
+func TestDatabaseTabDragReordersWithinSegment(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	a, b, c := windows[0], windows[1], windows[2]
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	startX, startY := databaseTestPoint(t, state, a.id)
+	if err := driver.Press(startX, startY, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(startX+10, startY); err != nil {
+		t.Fatal(err)
+	}
+	if !state.database.tabDrag.active || state.database.tabDrag.windowID != a.id {
+		t.Fatalf("drag did not become active: %+v", state.database.tabDrag)
+	}
+	cRect := databaseTestBarRect(t, state, c.id)
+	targetX, targetY := cRect.X+cRect.Width-2, cRect.Y+cRect.Height/2
+	if err := driver.Move(targetX, targetY); err != nil {
+		t.Fatal(err)
+	}
+	if !state.database.tabDrag.drop.valid || state.database.tabDrag.drop.index != 2 {
+		t.Fatalf("drop over C = %+v, want valid index 2", state.database.tabDrag.drop)
+	}
+	if state.database.tabDrag.drop.zone.Width <= 0 || state.database.tabDrag.drop.zone.Height <= 0 {
+		t.Fatalf("drop has no insertion zone: %+v", state.database.tabDrag.drop.zone)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(targetX, targetY, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := databaseTestMenuNames(state), []string{"B", "C", "A"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after dragging A past C = %v, want %v", got, want)
+	}
+	if state.activeDatabaseWindow() != a || state.activeSection != sectionDatabaseView {
+		t.Fatalf("drop did not activate the moved tab: window=%+v section=%d", state.activeDatabaseWindow(), state.activeSection)
+	}
+	databaseTestSettle(t, driver)
+	databaseTestDrag(t, driver, state, a.id, func(state *State) (float32, float32) {
+		bRect := databaseTestBarRect(t, state, b.id)
+		return bRect.X + 2, bRect.Y + bRect.Height/2
+	})
+	databaseTestSettle(t, driver)
+	if got, want := databaseTestMenuNames(state), []string{"A", "B", "C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after dragging A back to the start = %v, want %v", got, want)
+	}
+}
+
+func TestDatabaseTabDragCancelsOutsideSegment(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	a := windows[0]
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := databaseTestPoint(t, state, a.id)
+	if err := driver.Press(x, y, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(x+10, y); err != nil {
+		t.Fatal(err)
+	}
+	workspace := databaseTestWorkspaceRect(t, state)
+	outsideX, outsideY := workspace.X+2, workspace.Y+workspace.Height/2
+	if err := driver.Move(outsideX, outsideY); err != nil {
+		t.Fatal(err)
+	}
+	if state.database.tabDrag.drop.valid {
+		t.Fatalf("drop over the workspace prefix was valid: %+v", state.database.tabDrag.drop)
+	}
+	if err := driver.Release(outsideX, outsideY, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if state.activeSection == sectionDatabaseView {
+		t.Fatal("a cancelled drop activated a database tab")
+	}
+	if got, want := databaseTestMenuNames(state), []string{"A", "B", "C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cancelled drop changed order: %v, want %v", got, want)
+	}
+}
+
+func TestDatabaseTabDragEscapeAndDialogCancel(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	a, b, c := windows[0], windows[1], windows[2]
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	startDrag := func() {
+		x, y := databaseTestPoint(t, state, a.id)
+		if err := driver.Press(x, y, gfx.PointerButtonPrimary); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Move(x+10, y); err != nil {
+			t.Fatal(err)
+		}
+		cRect := databaseTestBarRect(t, state, c.id)
+		if err := driver.Move(cRect.X+cRect.Width-2, cRect.Y+cRect.Height/2); err != nil {
+			t.Fatal(err)
+		}
+		if !state.database.tabDrag.active {
+			t.Fatalf("drag did not start: %+v", state.database.tabDrag)
+		}
+	}
+	startDrag()
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if state.database.tabDrag.active || state.database.tabDrag.pressed {
+		t.Fatalf("Escape left the drag in place: %+v", state.database.tabDrag)
+	}
+	if err := driver.Release(databaseTestBarRect(t, state, c.id).X+2, 20, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := databaseTestMenuNames(state), []string{"A", "B", "C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Escape still moved the tab: %v, want %v", got, want)
+	}
+	startDrag()
+	state.openDatabaseProfileDialog("")
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if state.database.tabDrag.active || state.database.tabDrag.pressed {
+		t.Fatalf("opening a dialog left the drag in place: %+v", state.database.tabDrag)
+	}
+	state.closeModal()
+	if err := driver.Release(20, 20, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	startDrag()
+	state.database.tabMenu = databaseTabMenu{open: true, windowID: b.id, at: gfx.Point{X: 50, Y: 50}}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if state.database.tabDrag.active || state.database.tabDrag.pressed {
+		t.Fatalf("opening a menu left the drag in place: %+v", state.database.tabDrag)
+	}
+	state.database.tabMenu = databaseTabMenu{}
+	if err := driver.Release(20, 20, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := databaseTestMenuNames(state), []string{"A", "B", "C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cancelled drags changed order: %v, want %v", got, want)
+	}
+}
+
+func TestDatabaseTabDragDisabledInVerticalTabs(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	window := databaseTabFixture(t, state, 4501, "Local", "app")
+	state.setTabOrientation(tabsVertical)
+	state.Pointer(gfx.PointerEvent{
+		Kind: gfx.PointerDown, Button: gfx.PointerButtonPrimary, Target: databaseTabID(window.id), X: 100, Y: 20,
+	})
+	state.Pointer(gfx.PointerEvent{
+		Kind: gfx.PointerMove, Button: gfx.PointerButtonPrimary, Target: databaseTabID(window.id), X: 220, Y: 20,
+	})
+	if state.database.tabDrag.pressed || state.database.tabDrag.active {
+		t.Fatalf("vertical tabs armed a database drag: %+v", state.database.tabDrag)
+	}
+}
+
+func TestWorkspaceDragStaysInWorkspacePrefix(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	openEmptyTab(state)
+	windows := []*databaseWindow{
+		databaseTabFixture(t, state, 4601, "A", "app"),
+		databaseTabFixture(t, state, 4602, "B", "app"),
+	}
+	var canvas gfx.Canvas
+	size := gfx.Size{Width: 1400, Height: 900}
+	state.Paint(&canvas, size)
+	databaseTab := windows[0]
+	rect := databaseTestBarRect(t, state, databaseTab.id)
+	drop := state.tabDropAt(gfx.Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}, 0, 1, nil)
+	if drop.kind != dropReorder {
+		t.Fatalf("workspace drop over database tabs = %+v, want reorder", drop)
+	}
+	if drop.boundary < 0 || drop.boundary > len(state.workspaceTabs) {
+		t.Fatalf("workspace drop boundary = %d, want within 0..%d", drop.boundary, len(state.workspaceTabs))
+	}
+	if drop.slot < 0 || drop.slot > len(state.workspaceTabs) {
+		t.Fatalf("workspace drop slot = %d, want within workspace prefix", drop.slot)
 	}
 }

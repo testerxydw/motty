@@ -254,6 +254,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	// grid's page drag and the drag overlays below menus are cancelled the same
 	// way.
 	state.reconcileDragHosts()
+	state.databaseTabDragReconcile()
 	state.devBeginPaint()
 	state.fileManagerRect = gfx.Rect{}
 	state.databaseBeginPaint()
@@ -1135,6 +1136,7 @@ func (state *State) declareShell() {
 	state.declareDashboardAddMenu()
 	// The drag overlay is hitless and paints over the page on the drag layer.
 	state.declareTabDragOverlays()
+	state.declareDatabaseTabDragOverlays()
 	state.declareWorkspaceFocusDragOverlay()
 	state.declareWorkspaceCardDragOverlay()
 	state.declareToolbarDockDragOverlay()

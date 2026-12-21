@@ -3916,6 +3916,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 	if result, handled := state.workspaceFocusTabsPointer(event); handled {
 		return result
 	}
+	if result, handled := state.databaseTabDragPointer(event); handled {
+		return result
+	}
 	if result, handled := state.tabDragPointer(event); handled {
 		return result
 	}
@@ -4287,6 +4290,9 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 	if state.tabDrag.active && event.Key == gfx.KeyEscape {
 		state.cancelTabDrag()
 		return gfx.EventResult{Handled: true, Repaint: true}
+	}
+	if result, handled := state.databaseTabDragKey(event); handled {
+		return result
 	}
 	if state.modal == modalNone {
 		if result, handled := state.sftpTabKey(event); handled {
