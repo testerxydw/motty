@@ -2,11 +2,24 @@ package workbench
 
 import (
 	"fmt"
+	"net"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
+	"motty/internal/dbclient"
+	"path/filepath"
 )
+
+func databaseTestMenuNames(state *State) []string {
+	windows := state.databaseWindowList()
+	names := make([]string, len(windows))
+	for index, window := range windows {
+		names[index] = window.profile.Name
+	}
+	return names
+}
 
 func TestDatabaseTabHitMapsToWindowTab(t *testing.T) {
 	tab, ok := databaseTabWindowTabFromHit(databaseTabID(42))
@@ -81,5 +94,187 @@ func TestDatabaseTabPickerShowsAndActivatesDatabaseTab(t *testing.T) {
 	clickSnapshotHit(t, view, dualLabelHit(t, view, title, gfx.RoleMenuItem).ID)
 	if state.activeDatabaseWindow() != window || state.activeSection != sectionDatabaseView {
 		t.Fatalf("picker did not activate the database tab: window=%+v section=%d", state.activeDatabaseWindow(), state.activeSection)
+	}
+}
+
+func TestMoveDatabaseTabReordersAndRejectsInvalid(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	var windows []*databaseWindow
+	for index, name := range []string{"A", "B", "C", "D"} {
+		windows = append(windows, databaseTabFixture(t, state, uint32(4301+index), name, "app"))
+	}
+	hidden := databaseTabFixture(t, state, 4390, "Hidden", "app")
+	hidden.embedded = false
+	closed := &databaseWindow{owner: state, id: 4391, embedded: true, closed: true}
+	state.database.windows = append(state.database.windows, closed)
+	t.Cleanup(func() {
+		for index, window := range state.database.windows {
+			if window == closed {
+				state.database.windows = append(state.database.windows[:index], state.database.windows[index+1:]...)
+				return
+			}
+		}
+	})
+	a, b, _, d := windows[0], windows[1], windows[2], windows[3]
+
+	if !state.moveDatabaseTab(a.id, 2) {
+		t.Fatal("moving A to index 2 failed")
+	}
+	if got, want := databaseTestMenuNames(state), []string{"B", "C", "A", "D"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after A -> 2 = %v, want %v", got, want)
+	}
+	if !state.moveDatabaseTab(d.id, 0) {
+		t.Fatal("moving D to index 0 failed")
+	}
+	if got, want := databaseTestMenuNames(state), []string{"D", "B", "C", "A"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after D -> 0 = %v, want %v", got, want)
+	}
+	if !state.moveDatabaseTab(d.id, 3) {
+		t.Fatal("moving D to the last index failed")
+	}
+	if got, want := databaseTestMenuNames(state), []string{"B", "C", "A", "D"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after D -> 3 = %v, want %v", got, want)
+	}
+	for _, tc := range []struct {
+		name  string
+		id    uint32
+		index int
+	}{
+		{"negative", d.id, -1},
+		{"past end", d.id, 4},
+		{"same place", b.id, 0},
+		{"unknown window", 499999, 0},
+	} {
+		if state.moveDatabaseTab(tc.id, tc.index) {
+			t.Fatalf("moveDatabaseTab(%s) succeeded", tc.name)
+		}
+	}
+	if got, want := databaseTestMenuNames(state), []string{"B", "C", "A", "D"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("invalid moves changed order: %v, want %v", got, want)
+	}
+	foundHidden, foundClosed := false, false
+	for _, window := range state.database.windows {
+		if window == hidden {
+			foundHidden = true
+		}
+		if window == closed {
+			foundClosed = true
+		}
+	}
+	if !foundHidden || !foundClosed {
+		t.Fatalf("hidden/closed windows were dropped: hidden=%v closed=%v", foundHidden, foundClosed)
+	}
+	if state.databaseTabCount() != 4 {
+		t.Fatalf("visible tab count = %d, want 4", state.databaseTabCount())
+	}
+}
+
+func TestMoveDatabaseTabCarriesSettingsAnchor(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	workspace := state.deck.ActiveWorkspace()
+	a := databaseTabFixture(t, state, 4401, "A", "app")
+	b := databaseTabFixture(t, state, 4402, "B", "app")
+	c := databaseTabFixture(t, state, 4403, "C", "app")
+	state.openSettings()
+	if !state.placeSettingsTab(3) {
+		t.Fatal("could not anchor settings after B")
+	}
+	want := []windowTab{
+		{kind: windowTabWorkspace, id: uint32(workspace)},
+		{kind: windowTabDatabase, id: a.id},
+		{kind: windowTabDatabase, id: b.id},
+		{kind: windowTabSettings},
+		{kind: windowTabDatabase, id: c.id},
+	}
+	if got := windowTabOrder(state); !reflect.DeepEqual(got, want) {
+		t.Fatalf("initial display order = %+v, want %+v", got, want)
+	}
+	if !state.moveDatabaseTab(c.id, 0) {
+		t.Fatal("moving C to the start failed")
+	}
+	want = []windowTab{
+		{kind: windowTabWorkspace, id: uint32(workspace)},
+		{kind: windowTabDatabase, id: c.id},
+		{kind: windowTabDatabase, id: a.id},
+		{kind: windowTabDatabase, id: b.id},
+		{kind: windowTabSettings},
+	}
+	if got := windowTabOrder(state); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after C -> 0 = %+v, want %+v", got, want)
+	}
+	if !state.moveDatabaseTab(b.id, 0) {
+		t.Fatal("moving B to the start failed")
+	}
+	want = []windowTab{
+		{kind: windowTabWorkspace, id: uint32(workspace)},
+		{kind: windowTabDatabase, id: b.id},
+		{kind: windowTabSettings},
+		{kind: windowTabDatabase, id: c.id},
+		{kind: windowTabDatabase, id: a.id},
+	}
+	if got := windowTabOrder(state); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after B -> 0 = %+v, want %+v", got, want)
+	}
+}
+
+func TestMoveDatabaseTabOrderSurvivesRestart(t *testing.T) {
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
+	state := newTestState(t, options)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	address := listener.Addr().String()
+	state.database.profiles = []databaseProfile{
+		{ID: "db_one", Name: "One", Kind: dbclient.MySQL, Address: address, Database: "app"},
+		{ID: "db_two", Name: "Two", Kind: dbclient.MySQL, Address: address, Database: "app"},
+		{ID: "db_three", Name: "Three", Kind: dbclient.MySQL, Address: address, Database: "app"},
+	}
+	first := state.newDatabaseWindow(state.database.profiles[0])
+	second := state.newDatabaseWindow(state.database.profiles[1])
+	third := state.newDatabaseWindow(state.database.profiles[2])
+	state.database.windows = []*databaseWindow{first, second, third}
+	state.database.activeTab = second.id
+	state.setActiveSection(sectionDatabaseView)
+	if !state.moveDatabaseTab(third.id, 0) {
+		t.Fatal("moving the third tab to the start failed")
+	}
+	snapshot := state.snapshot()
+	if want := []string{"db_three", "db_one", "db_two"}; !reflect.DeepEqual(snapshot.DatabaseOpenTabs, want) {
+		t.Fatalf("snapshot open tabs = %v, want %v", snapshot.DatabaseOpenTabs, want)
+	}
+	if snapshot.DatabaseActiveTab != "db_two" {
+		t.Fatalf("snapshot active tab = %q, want db_two", snapshot.DatabaseActiveTab)
+	}
+	if err := state.saveWithResult(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newTestState(t, options)
+	if got := restarted.databaseTabCount(); got != 3 {
+		t.Fatalf("restored %d database tabs, want 3", got)
+	}
+	restored := restarted.databaseWindowList()
+	for index, want := range []string{"db_three", "db_one", "db_two"} {
+		if restored[index].profile.ID != want {
+			t.Fatalf("restored tab %d = %q, want %q", index, restored[index].profile.ID, want)
+		}
+		if !restored[index].connecting {
+			t.Fatalf("restored tab %q did not dial on restore", restored[index].profile.ID)
+		}
+	}
+	if restarted.database.activeTab != restored[2].id || restarted.activeSection != sectionDatabaseView {
+		t.Fatalf("restored active = %d in section %d, want %d in database view", restarted.database.activeTab, restarted.activeSection, restored[2].id)
 	}
 }

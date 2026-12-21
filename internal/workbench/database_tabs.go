@@ -107,6 +107,71 @@ func databaseTabWindowTabFromHit(id gfx.ID) (windowTab, bool) {
 	return windowTab{kind: windowTabDatabase, id: uint32(item(id))}, true
 }
 
+// databaseWindowList returns the open embedded tabs in bar order.
+func (state *State) databaseWindowList() []*databaseWindow {
+	windows := make([]*databaseWindow, 0, state.databaseTabCount())
+	for index := 0; index < state.databaseTabCount(); index++ {
+		if window := state.databaseWindowAt(index); window != nil {
+			windows = append(windows, window)
+		}
+	}
+	return windows
+}
+
+// moveDatabaseTab puts the database tab id at index among the visible database
+// tabs, counted without it. The window slice order is the bar order and what
+// the next save records, so moving the element is all persistence needs.
+func (state *State) moveDatabaseTab(id uint32, index int) bool {
+	count := state.databaseTabCount()
+	from := state.databaseTabIndex(id)
+	if from < 0 || index < 0 || index >= count || index == from {
+		return false
+	}
+	sliceAt := -1
+	for at, window := range state.database.windows {
+		if window != nil && window.id == id {
+			sliceAt = at
+			break
+		}
+	}
+	if sliceAt < 0 {
+		return false
+	}
+	moved := state.database.windows[sliceAt]
+	rest := append(state.database.windows[:sliceAt], state.database.windows[sliceAt+1:]...)
+	insertAt := len(rest)
+	if index < count-1 {
+		seen := 0
+		for at, window := range rest {
+			if window == nil || !window.embedded || window.closed {
+				continue
+			}
+			if seen == index {
+				insertAt = at
+				break
+			}
+			seen++
+		}
+	} else {
+		last := -1
+		for at, window := range rest {
+			if window != nil && window.embedded && !window.closed {
+				last = at
+			}
+		}
+		if last >= 0 {
+			insertAt = last + 1
+		}
+	}
+	rest = append(rest, nil)
+	copy(rest[insertAt+1:], rest[insertAt:])
+	rest[insertAt] = moved
+	state.database.windows = rest
+	state.rebuildTabOptions()
+	state.save()
+	return true
+}
+
 // databaseWindowIDAt names the embedded, open database tab at index among the
 // tabs that follow the workspace tabs.
 func (state *State) databaseWindowIDAt(index int) (id uint32, ok bool) {
