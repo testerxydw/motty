@@ -38,6 +38,9 @@ func windowTabFromHit(id gfx.ID) windowTab {
 	case docTabList:
 		return windowTab{kind: windowTabDocument, id: uint32(item(id))}
 	}
+	if tab, ok := databaseTabWindowTabFromHit(id); ok {
+		return tab
+	}
 	if id == hitSettingsTab {
 		return windowTab{kind: windowTabSettings}
 	}

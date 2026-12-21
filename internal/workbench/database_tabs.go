@@ -98,6 +98,15 @@ func (state *State) databaseActiveTabID() uint32 {
 	return state.database.activeTab
 }
 
+// databaseTabWindowTabFromHit maps a database tab hit to its window bar tab,
+// so shared hover and picker logic treat database tabs like the others.
+func databaseTabWindowTabFromHit(id gfx.ID) (windowTab, bool) {
+	if id.Scope() != databaseTabList {
+		return windowTab{}, false
+	}
+	return windowTab{kind: windowTabDatabase, id: uint32(item(id))}, true
+}
+
 // databaseWindowIDAt names the embedded, open database tab at index among the
 // tabs that follow the workspace tabs.
 func (state *State) databaseWindowIDAt(index int) (id uint32, ok bool) {
