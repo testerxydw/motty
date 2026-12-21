@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"motty/internal/dbclient"
-	"path/filepath"
 )
 
 func databaseTestPoint(t *testing.T, state *State, id uint32) (float32, float32) {
@@ -899,5 +899,106 @@ func TestDatabaseTabMenuBlocksMiddleClickClose(t *testing.T) {
 	}
 	if state.databaseWindowByID(b.id) != nil {
 		t.Fatal("middle click did not close the database tab without a menu")
+	}
+}
+
+func TestDatabaseTabDoubleClickFollowsSetting(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	a, b := windows[0], windows[1]
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	doubleClick := func(id uint32) {
+		t.Helper()
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		x, y := databaseTestPoint(t, state, id)
+		if err := driver.DoubleClick(x, y); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, action := range []tabDoubleClickAction{tabDoubleClickTerminal, tabDoubleClickRename, tabDoubleClickDuplicate, tabDoubleClickNone} {
+		state.tabDoubleClick = action
+		doubleClick(a.id)
+		if state.databaseTabCount() != 3 {
+			t.Fatalf("double click with %v closed a database tab", action)
+		}
+		if state.database.tabDrag.pressed || state.database.tabDrag.active {
+			t.Fatalf("double click with %v armed a drag", action)
+		}
+		if state.tabInlineActive() {
+			t.Fatalf("double click with %v opened inline editing", action)
+		}
+	}
+	state.tabDoubleClick = tabDoubleClickClose
+	doubleClick(b.id)
+	if state.databaseWindowByID(b.id) != nil {
+		t.Fatal("double click with Close left the database tab open")
+	}
+	if state.databaseTabCount() != 2 {
+		t.Fatalf("double click with Close left %d tabs, want 2", state.databaseTabCount())
+	}
+}
+
+func TestDatabaseTabHintGuardUsesTooltipGap(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	window := databaseTabFixture(t, state, 5201, "Local", "app")
+	state.activateDatabaseTab(window.id)
+	size := gfx.Size{Width: 1400, Height: 900}
+	var canvas gfx.Canvas
+	state.Paint(&canvas, size)
+	id := databaseTabID(window.id)
+	var target barTab
+	found := false
+	for _, tab := range state.chrome.bar.tabs {
+		if tab.id == id {
+			target, found = tab, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("database tab was not in the window bar")
+	}
+	closeHit, ok := hitByID(&canvas, target.closeID)
+	if !ok {
+		t.Fatal("active database tab has no close hit")
+	}
+	title := target.title.Rect()
+	gapX := closeHit.Bounds.X - 1
+	if gapX <= title.X+title.Width {
+		t.Fatalf("no gap before close: title=%v close=%v", title, closeHit.Bounds)
+	}
+	state.Pointer(gfx.PointerEvent{Kind: gfx.PointerMove, Device: gfx.PointerMouse, Target: id, X: gapX, Y: title.Y + title.Height/2})
+	if state.chrome.bar.tooltipGapTab != id {
+		t.Fatalf("tooltip gap = %v, want %v", state.chrome.bar.tooltipGapTab, id)
+	}
+	var gapCanvas gfx.Canvas
+	state.Paint(&gapCanvas, size)
+	hit, ok := hitByID(&gapCanvas, id)
+	if !ok {
+		t.Fatal("database tab hit missing in gap paint")
+	}
+	if hit.Hint != "" {
+		t.Fatalf("Hint = %q in the tooltip gap, want empty", hit.Hint)
+	}
+	state.Pointer(gfx.PointerEvent{Kind: gfx.PointerMove, Device: gfx.PointerMouse, Target: id, X: title.X, Y: title.Y + title.Height/2})
+	if state.chrome.bar.tooltipGapTab == id {
+		t.Fatal("leaving the tooltip gap kept it set")
+	}
+	var contentCanvas gfx.Canvas
+	state.Paint(&contentCanvas, size)
+	hit, ok = hitByID(&contentCanvas, id)
+	if !ok {
+		t.Fatal("database tab hit missing in content paint")
+	}
+	if hit.Hint != state.databaseTabTitle(window) {
+		t.Fatalf("Hint on content = %q, want %q", hit.Hint, state.databaseTabTitle(window))
 	}
 }
