@@ -91,6 +91,7 @@ type DatabaseMessages struct {
 	HostDeleteBlockedDatabaseFmt  string
 
 	WindowTitle, Reconnect, Close                             string
+	TabMenuClose, TabMenuCloseOthers, TabMenuCloseRight       string
 	ConnectionInfoFmt                                         string
 	Query, QueryPlaceholder                                   string
 	Run, CancelRun, Running                                   string
@@ -394,6 +395,7 @@ var englishDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "Remove the database profiles using %s before deleting this host.",
 
 	WindowTitle: "%s — %s", Reconnect: "Reconnect", Close: "Close",
+	TabMenuClose: "Close tab", TabMenuCloseOthers: "Close Other Database Tabs", TabMenuCloseRight: "Close Database Tabs to the Right",
 	ConnectionInfoFmt: "%s · %s",
 	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "Tab icon", TabColor: "Tab color", TabIconAuto: "Auto",
@@ -676,6 +678,7 @@ var chineseDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "请先删除使用“%s”的数据库配置，再删除此主机。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新连接", Close: "关闭",
+	TabMenuClose: "关闭标签页", TabMenuCloseOthers: "关闭其他数据库标签页", TabMenuCloseRight: "关闭右侧数据库标签页",
 	ConnectionInfoFmt: "%s · %s",
 	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "标签图标", TabColor: "标签颜色", TabIconAuto: "自动",
@@ -958,6 +961,7 @@ var traditionalDatabase = DatabaseMessages{
 	HostDeleteBlockedDatabaseFmt:  "請先刪除使用「%s」的資料庫設定，再刪除此主機。",
 
 	WindowTitle: "%s — %s", Reconnect: "重新連線", Close: "關閉",
+	TabMenuClose: "關閉分頁", TabMenuCloseOthers: "關閉其他資料庫分頁", TabMenuCloseRight: "關閉右側資料庫分頁",
 	ConnectionInfoFmt: "%s · %s",
 	KindMySQL:         "MySQL", KindRedis: "Redis",
 	TabIcon: "標籤圖示", TabColor: "標籤顏色", TabIconAuto: "自動",

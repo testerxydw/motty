@@ -116,3 +116,14 @@ func databaseTabID(id uint32) gfx.ID {
 func databaseTabCloseID(id uint32) gfx.ID {
 	return databaseCloseList.At(int(id))
 }
+
+// 数据库标签右键菜单：独立 feature，不进入上游标签菜单的命中集合。
+var databaseTabMenuHits = tree.Feature("database-tab-menu")
+
+var (
+	hitDatabaseTabMenuDismiss     = tree.ID(databaseTabMenuHits, "dismiss")
+	hitDatabaseTabMenuReconnect   = tree.ID(databaseTabMenuHits, "reconnect")
+	hitDatabaseTabMenuClose       = tree.ID(databaseTabMenuHits, "close")
+	hitDatabaseTabMenuCloseOthers = tree.ID(databaseTabMenuHits, "close-others")
+	hitDatabaseTabMenuCloseRight  = tree.ID(databaseTabMenuHits, "close-right")
+)

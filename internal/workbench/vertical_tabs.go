@@ -767,6 +767,7 @@ func (state *State) paintWorkspaceTabParts(canvas *gfx.Canvas, strip gfx.Rect, t
 		if tab.workspace.ID != 0 {
 			state.openTabMenuOn(canvas, tab.workspace.ID, tab.id, tab.closeID)
 		}
+		state.openDatabaseTabMenuOn(canvas, tab.id, tab.closeID)
 		if tab.glided {
 			canvas.EndPose()
 		}

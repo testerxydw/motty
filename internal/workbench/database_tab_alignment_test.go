@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"reflect"
@@ -55,6 +56,31 @@ func databaseTestWorkspaceRect(t *testing.T, state *State) gfx.Rect {
 	}
 	t.Fatal("workspace tab was not in the window bar")
 	return gfx.Rect{}
+}
+
+func databaseTestMenuHit(t *testing.T, driver *app.Driver, label string) gfx.Hit {
+	t.Helper()
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Role == gfx.RoleMenuItem && hit.Label == label && !hit.Block {
+			return hit
+		}
+	}
+	t.Fatalf("context menu has no %q item", label)
+	return gfx.Hit{}
+}
+
+func databaseTestClickMenu(t *testing.T, driver *app.Driver, label string) {
+	t.Helper()
+	hit := databaseTestMenuHit(t, driver, label)
+	if hit.Disabled {
+		t.Fatalf("context menu item %q is disabled", label)
+	}
+	if err := driver.Click(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func databaseTestMenuNames(state *State) []string {
@@ -564,5 +590,314 @@ func TestWorkspaceDragStaysInWorkspacePrefix(t *testing.T) {
 	}
 	if drop.slot < 0 || drop.slot > len(state.workspaceTabs) {
 		t.Fatalf("workspace drop slot = %d, want within workspace prefix", drop.slot)
+	}
+}
+
+func TestDatabaseTabContextMenuItemsAndDisabled(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	a := databaseTabFixture(t, state, 4701, "A", "app")
+	b := databaseTabFixture(t, state, 4702, "B", "app")
+	c := databaseTabFixture(t, state, 4703, "C", "app")
+	state.activateDatabaseTab(b.id)
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	m := state.messages.Database
+	x, y := databaseTestPoint(t, state, b.id)
+	if err := driver.ClickButton(x, y, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !state.databaseTabMenuOpen() {
+		t.Fatal("secondary click on a database tab did not open its menu")
+	}
+	if state.database.tabMenu.at != (gfx.Point{X: x, Y: y}) {
+		t.Fatalf("menu opened at %+v, want pointer %v,%v", state.database.tabMenu.at, x, y)
+	}
+	for _, label := range []string{m.Reconnect, m.TabMenuClose, m.TabMenuCloseOthers, m.TabMenuCloseRight} {
+		hit := databaseTestMenuHit(t, driver, label)
+		if hit.Disabled {
+			t.Errorf("menu item %q disabled on middle tab with three tabs", label)
+		}
+	}
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if state.databaseTabMenuOpen() {
+		t.Fatal("Escape left the database tab menu open")
+	}
+	if state.databaseWindowByID(b.id) == nil {
+		t.Fatal("Escape on the database tab menu closed its tab")
+	}
+	cx, cy := databaseTestPoint(t, state, c.id)
+	if err := driver.ClickButton(cx, cy, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !databaseTestMenuHit(t, driver, m.TabMenuCloseRight).Disabled {
+		t.Fatal("Close Database Tabs to the Right stayed enabled on the last tab")
+	}
+	if databaseTestMenuHit(t, driver, m.TabMenuCloseOthers).Disabled {
+		t.Fatal("Close Other Database Tabs disabled with three tabs open")
+	}
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	state.closeOtherDatabaseTabs(a.id)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	ax, ay := databaseTestPoint(t, state, a.id)
+	if err := driver.ClickButton(ax, ay, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !databaseTestMenuHit(t, driver, m.TabMenuCloseOthers).Disabled {
+		t.Fatal("Close Other Database Tabs stayed enabled with one tab open")
+	}
+	if !databaseTestMenuHit(t, driver, m.TabMenuCloseRight).Disabled {
+		t.Fatal("Close Database Tabs to the Right stayed enabled with one tab open")
+	}
+	if databaseTestMenuHit(t, driver, m.TabMenuClose).Disabled {
+		t.Fatal("Close tab disabled with one tab open")
+	}
+}
+
+func TestDatabaseTabContextMenuCloseOthersKeepsOtherKinds(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	b := windows[1]
+	doc := &fileDocument{owner: state, cacheKey: "notes", name: "notes.txt"}
+	state.openDocumentInMainTab(doc)
+	state.activateDatabaseTab(b.id)
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := databaseTestPoint(t, state, b.id)
+	if err := driver.ClickButton(x, y, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	databaseTestClickMenu(t, driver, state.messages.Database.TabMenuCloseOthers)
+	if got := state.databaseWindowList(); len(got) != 1 || got[0] != b {
+		t.Fatalf("after Close Other Database Tabs = %v, want only B", databaseTestMenuNames(state))
+	}
+	if len(state.workspaceTabs) != 1 {
+		t.Fatalf("workspace tab was closed: %d left", len(state.workspaceTabs))
+	}
+	if state.documentTabIndex(doc.tabID) < 0 {
+		t.Fatal("document tab was closed by Close Other Database Tabs")
+	}
+	if state.activeDatabaseWindow() != b {
+		t.Fatalf("active database window = %+v, want B", state.activeDatabaseWindow())
+	}
+}
+
+func TestDatabaseTabContextMenuCloseAndCloseRight(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	windows := databaseTestTabs(t, state)
+	a, b := windows[0], windows[1]
+	doc := &fileDocument{owner: state, cacheKey: "notes", name: "notes.txt"}
+	state.openDocumentInMainTab(doc)
+	state.activateDatabaseTab(b.id)
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	bx, by := databaseTestPoint(t, state, b.id)
+	if err := driver.ClickButton(bx, by, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	databaseTestClickMenu(t, driver, state.messages.Database.TabMenuClose)
+	if got, want := databaseTestMenuNames(state), []string{"A", "C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after Close tab = %v, want %v", got, want)
+	}
+	if state.databaseWindowByID(b.id) != nil {
+		t.Fatal("Close tab left B open")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	ax, ay := databaseTestPoint(t, state, a.id)
+	if err := driver.ClickButton(ax, ay, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	databaseTestClickMenu(t, driver, state.messages.Database.TabMenuCloseRight)
+	if got, want := databaseTestMenuNames(state), []string{"A"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after Close Database Tabs to the Right = %v, want %v", got, want)
+	}
+	if len(state.workspaceTabs) != 1 {
+		t.Fatalf("workspace tab was closed: %d left", len(state.workspaceTabs))
+	}
+	if state.documentTabIndex(doc.tabID) < 0 {
+		t.Fatal("document tab was closed by Close Database Tabs to the Right")
+	}
+	if state.activeDatabaseWindow() != a {
+		t.Fatalf("active database window = %+v, want A", state.activeDatabaseWindow())
+	}
+}
+
+func TestDatabaseTabContextMenuReconnectAndDisablesWhileConnecting(t *testing.T) {
+	originalConnect := connectDatabaseClient
+	done := make(chan struct{})
+	connectDatabaseClient = func(ctx context.Context, _ dbclient.Config) (databaseClient, error) {
+		defer close(done)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	t.Cleanup(func() { connectDatabaseClient = originalConnect })
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	window := databaseTabFixture(t, state, 4901, "Local", "app")
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := databaseTestPoint(t, state, window.id)
+	if err := driver.ClickButton(x, y, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if databaseTestMenuHit(t, driver, state.messages.Database.Reconnect).Disabled {
+		t.Fatal("Reconnect disabled on an idle tab")
+	}
+	databaseTestClickMenu(t, driver, state.messages.Database.Reconnect)
+	if !window.connecting {
+		t.Fatal("Reconnect did not start a connection attempt")
+	}
+	if state.databaseTabMenuOpen() {
+		t.Fatal("choosing Reconnect left the menu open")
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.ClickButton(x, y, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !databaseTestMenuHit(t, driver, state.messages.Database.Reconnect).Disabled {
+		t.Fatal("Reconnect stayed enabled while connecting")
+	}
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	window.close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked connection attempt did not end after closing the tab")
+	}
+}
+
+func TestDatabaseTabMenuClosesWhenItsTabDisappears(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	a := databaseTabFixture(t, state, 5001, "A", "app")
+	databaseTabFixture(t, state, 5002, "B", "app")
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := databaseTestPoint(t, state, a.id)
+	if err := driver.ClickButton(x, y, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !state.databaseTabMenuOpen() {
+		t.Fatal("menu did not open")
+	}
+	a.close()
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if state.databaseTabMenuOpen() {
+		t.Fatal("menu stayed open after its tab closed")
+	}
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Role == gfx.RoleMenuItem && hit.Label == state.messages.Database.TabMenuClose {
+			t.Fatal("menu rows were still painted after its tab closed")
+		}
+	}
+}
+
+func TestDatabaseTabMenuBlocksMiddleClickClose(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	openEmptyTab(state)
+	a := databaseTabFixture(t, state, 5101, "A", "app")
+	b := databaseTabFixture(t, state, 5102, "B", "app")
+	driver := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	ax, ay := databaseTestPoint(t, state, a.id)
+	if err := driver.ClickButton(ax, ay, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !state.databaseTabMenuOpen() {
+		t.Fatal("menu did not open")
+	}
+	bx, by := databaseTestPoint(t, state, b.id)
+	if err := driver.ClickButton(bx, by, gfx.PointerButtonMiddle); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if state.databaseWindowByID(b.id) == nil {
+		t.Fatal("middle click closed a tab while the database menu was open")
+	}
+	if state.databaseTabMenuOpen() {
+		if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	driver2 := paneDriver(t, state, gfx.Size{Width: 1400, Height: 900})
+	if err := driver2.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	bx, by = databaseTestPoint(t, state, b.id)
+	if err := driver2.ClickButton(bx, by, gfx.PointerButtonMiddle); err != nil {
+		t.Fatal(err)
+	}
+	if state.databaseWindowByID(b.id) != nil {
+		t.Fatal("middle click did not close the database tab without a menu")
 	}
 }

@@ -118,6 +118,20 @@ func (state *State) databaseWindowList() []*databaseWindow {
 	return windows
 }
 
+// databaseTabsAfter lists the database tabs standing after id on the bar.
+func (state *State) databaseTabsAfter(id uint32) []*databaseWindow {
+	var after []*databaseWindow
+	found := false
+	for _, window := range state.databaseWindowList() {
+		if found {
+			after = append(after, window)
+		} else if window.id == id {
+			found = true
+		}
+	}
+	return after
+}
+
 // moveDatabaseTab puts the database tab id at index among the visible database
 // tabs, counted without it. The window slice order is the bar order and what
 // the next save records, so moving the element is all persistence needs.
@@ -170,6 +184,40 @@ func (state *State) moveDatabaseTab(id uint32, index int) bool {
 	state.rebuildTabOptions()
 	state.save()
 	return true
+}
+
+// closeDatabaseTabs closes the given database tabs, keeping keep in front.
+func (state *State) closeDatabaseTabs(keep uint32, closing []*databaseWindow) {
+	if len(closing) == 0 {
+		return
+	}
+	if keep != 0 {
+		state.activateDatabaseTab(keep)
+	}
+	for _, window := range closing {
+		if window.id == keep || window.closed {
+			continue
+		}
+		window.close()
+	}
+	if keep != 0 && state.databaseWindowByID(keep) != nil {
+		state.activateDatabaseTab(keep)
+	}
+	state.save()
+}
+
+func (state *State) closeOtherDatabaseTabs(keep uint32) {
+	var closing []*databaseWindow
+	for _, window := range state.databaseWindowList() {
+		if window.id != keep {
+			closing = append(closing, window)
+		}
+	}
+	state.closeDatabaseTabs(keep, closing)
+}
+
+func (state *State) closeDatabaseTabsToRight(keep uint32) {
+	state.closeDatabaseTabs(keep, state.databaseTabsAfter(keep))
 }
 
 // databaseWindowIDAt names the embedded, open database tab at index among the
@@ -334,7 +382,7 @@ func (state *State) databaseTabPointer(event gfx.PointerEvent) (gfx.EventResult,
 
 func (state *State) databaseTabKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	window := state.activeDatabaseWindow()
-	if window == nil || !window.embedded {
+	if window == nil || !window.embedded || state.databaseTabMenuOpen() {
 		return gfx.EventResult{}, false
 	}
 	scope := tree.Sub(tree.Feature(shellPageRoot), tree.Name(databaseTabPart))

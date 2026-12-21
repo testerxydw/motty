@@ -1126,6 +1126,7 @@ func (state *State) declareShell() {
 	state.declareKnownHostsDialog()
 	state.declareNoteExit()
 	state.declareMenus()
+	state.declareDatabaseTabMenu()
 	// The command drawer's filter and order dropdowns are page menus too; the
 	// bar under them is the window's.
 	state.declareCommandsMenus()

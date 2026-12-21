@@ -22,6 +22,7 @@ type databaseState struct {
 	pendingDelete string
 	deleteAck     bool
 	tabDrag       databaseTabDrag
+	tabMenu       databaseTabMenu
 	// 目录行开关去保护的待确认意图：弹窗期间保留要关哪个连接的哪个门禁。
 	pendingCatalogToggle databaseCatalogToggle
 	catalogSecurityAck   bool
