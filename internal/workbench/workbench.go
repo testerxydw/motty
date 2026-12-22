@@ -20,6 +20,7 @@ import (
 	"motty/internal/localshell"
 	"motty/internal/sessionlog"
 	"motty/internal/sftpclient"
+	"motty/internal/sshagent"
 	"motty/internal/sshbrowser"
 	"motty/internal/sshconn"
 	"motty/internal/systemproxy"
@@ -228,6 +229,7 @@ var (
 	hitForwardListenerLinks         = tree.Sub(forwardsHits, tree.Name("forward-listener-link"))
 	hitForwardRowToggleList         = tree.Sub(forwardsHits, tree.Name("forward-row-start-stop"))
 	hitForwardRowRemoveList         = tree.Sub(forwardsHits, tree.Name("forward-row-remove"))
+	hitForwardBrowserStopList       = tree.Sub(forwardsHits, tree.Name("forward-browser-stop"))
 	hitForwardDialogClose           = tree.ID(forwardsHits, "forward-dialog-close")
 	hitForwardDialogCancel          = tree.ID(forwardsHits, "forward-dialog-cancel")
 	hitForwardDialogSubmit          = tree.ID(forwardsHits, "forward-dialog-submit")
@@ -266,6 +268,7 @@ var (
 	hitSettingsScrollbackValue          = tree.ID(settingsHits, "settings-scrollback-value")
 	hitSettingsSSHDefaultPort           = tree.ID(settingsHits, "ssh-default-port")
 	hitSettingsX11Display               = tree.ID(settingsHits, "x11-display")
+	hitSettingsConnectionTimeout        = tree.ID(settingsHits, "connection-timeout")
 	hitSettingsX11ForgetAccess          = tree.ID(settingsHits, "x11-forget-devices")
 	hitSettingsScrollbackPlus           = tree.ID(settingsHits, "settings-scrollback-plus")
 	hitSettingsOutputSaveTime           = tree.ID(settingsHits, "settings-output-save-time")
@@ -707,6 +710,7 @@ type State struct {
 	selectedProxyID    uint32
 	forwardList        ui.ListState
 	forwardRowDecl     func(ui.ListRow)
+	forwardBrowsers    []forwardBrowserRow
 	keysTable          ui.TableState
 	credentialsTable   ui.TableState
 	credentialRows     credentialTableSource
@@ -1055,15 +1059,18 @@ type State struct {
 	// sshDebugLogProcess is shared by every window of the process, so a
 	// connection's runtime check always reads the same switch even when the
 	// window that opened it reloaded or closed.
-	sshDebugLogProcess *atomic.Bool
-	defaultSSHPort     int
-	sshPortEdit        numberStepperEdit
-	defaultSSHUsername string
-	sshUsernameField   ui.Field
-	sshPromptUsername  bool
-	sshHostDefaults    newSSHHostDefaults
-	closeOnEnd         closeOnEndPolicy
-	restoreConnect     restoreConnectPolicy
+	sshDebugLogProcess    *atomic.Bool
+	defaultSSHPort        int
+	sshPortEdit           numberStepperEdit
+	connectionTimeoutEdit numberStepperEdit
+	defaultSSHUsername    string
+	sshUsernameField      ui.Field
+	sshPromptUsername     bool
+	sshHostDefaults       newSSHHostDefaults
+	closeOnEnd            closeOnEndPolicy
+	restoreConnect        restoreConnectPolicy
+	// The password dialog's initial save choice belongs to this device.
+	sshSavePasswordByDefault bool
 	// What a launch opens once, from the first Wake (see openStartupSessions):
 	// a local terminal, and the saved hosts to connect, by catalog id.
 	// startupLocal opens the machine's default local terminal at a launch;
@@ -1186,6 +1193,11 @@ type State struct {
 	sftpBookmarks           []sftpBookmark
 	sftpLocalBookmarks      []string
 	secrets                 secretsUI
+	vaultSSHAgent           *sshagent.Service
+	vaultSSHAgentBroker     *sshagent.Broker
+	vaultSSHAgentEnabled    bool
+	vaultSSHAgentRequests   chan sshAgentSignRequest
+	vaultSSHAgentPending    *sshAgentSignRequest
 	shareConnections        shareConnectionsPolicy
 	tooltip                 components.HoverTooltip
 	selectTypeahead         selectTypeahead
@@ -1401,14 +1413,24 @@ type State struct {
 	// jmsHandlerQueried records that the system's jms:// handler was read;
 	// jmsHandlerFailed that the platform could not answer, so no switch is shown;
 	// jmsHandlerThisApp and jmsHandlerTarget are what it answered.
-	jmsHandlerQueried bool
-	jmsHandlerFailed  bool
-	jmsHandlerThisApp bool
-	jmsHandlerTarget  string
+	jmsHandlerQueried     bool
+	jmsHandlerFailed      bool
+	jmsHandlerThisApp     bool
+	jmsHandlerTarget      string
+	jmsHandlerAssociation string
+	jmsHandlerRouteErr    error
+	jmsHandlerFeedback    jmsHandlerFeedback
 	// jmsHandlerPrevious is the handler jms:// used before Motty claimed it, so
 	// turning the General setting off can put it back. It is this computer's own.
 	jmsHandlerPrevious string
-	sync               syncState
+	// jmsHandlerPendingPrevious is the association jms:// had before a claim the
+	// system has not finished (it waits for the user in the system settings), and
+	// jmsHandlerPendingHandler the handler it named. They are saved so a restart
+	// in between still hands jms:// back; they become jmsHandlerPrevious once the
+	// system routes jms:// to Motty. They are this computer's own.
+	jmsHandlerPendingPrevious string
+	jmsHandlerPendingHandler  string
+	sync                      syncState
 	// syncScope is what this installation lets cloud sync exchange. It is an
 	// installation setting, so two computers may sync different sets of content.
 	syncScope syncScope
@@ -1633,6 +1655,8 @@ func (state *State) Close() {
 		state.closeNoteSidebar(id)
 	}
 	state.callbacksClosed.Store(true)
+	state.stopVaultSSHAgent()
+	state.vaultSSHAgentEnabled = false
 	state.closeTabPreview()
 	state.remote.auto.enabled = false
 	state.closeRemoteProcessDetails()
@@ -1784,6 +1808,7 @@ func New(options Options) *State {
 		update:                updateState{firstDelay: updateFirstDelayDefault, every: updateIntervalDefault},
 		winChrome:             windowChrome{remember: options.RememberWindowFrame},
 	}
+	state.hostCatalog.syncedHostKeys = state.syncedHostKeysNow
 	state.restoreGlobalToggleShortcut(nil)
 	if options.Group != nil {
 		state.sshDebugLogProcess = &options.Group.sshDebugLog
@@ -2144,6 +2169,9 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		if hit == hitDialogSharedFolder && state.editor.protocol == protocolRDP {
 			return &state.editor.sharedFolder
 		}
+		if hit == hitDialogAlternateShell && state.editor.protocol == protocolRDP {
+			return &state.editor.alternateShell
+		}
 		if hit == hitDialogAlgorithms && state.editor.protocol == protocolSSH && state.editor.algoMode == algoCustom {
 			return &state.editor.algorithms
 		}
@@ -2440,6 +2468,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	}
 	if state.sshPortEdit.editing && id != hitSettingsSSHDefaultPort {
 		state.commitSSHPortEdit()
+	}
+	if state.connectionTimeoutEdit.editing && id != hitSettingsConnectionTimeout {
+		state.commitConnectionTimeoutEdit()
 	}
 	if state.x11DisplayEdit.editing && id != hitSettingsX11Display {
 		state.commitX11DisplayEdit()
@@ -3602,6 +3633,9 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		}
 		chosen := host
 		state.setLinkPassword(&chosen, parsed.password)
+		if parsed.alternateShell != "" {
+			chosen.AlternateShell = parsed.alternateShell
+		}
 		if parsed.interactiveOnly {
 			chosen.InteractiveOnly = true
 		}
@@ -3644,6 +3678,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 	adhoc := Host{
 		Label: parsed.host, Address: parsed.host, User: user, Port: port,
 		Protocol: parsed.protocol, Terminal: parsed.terminal, ViaSSH: parsed.viaSSH,
+		AlternateShell:  parsed.alternateShell,
 		InteractiveOnly: parsed.interactiveOnly, quickConnect: parsed.quickConnect,
 	}
 	state.setLinkPassword(&adhoc, parsed.password)
@@ -3970,6 +4005,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 		return result
 	}
 	if result, handled := state.stepperPointer(event, settingsConnection, hitSettingsSSHDefaultPort, state.beginSSHPortEdit); handled {
+		return result
+	}
+	if result, handled := state.stepperPointer(event, settingsConnection, hitSettingsConnectionTimeout, state.beginConnectionTimeoutEdit); handled {
 		return result
 	}
 	if result, handled := state.stepperPointer(event, settingsConnection, hitSettingsX11Display, state.beginX11DisplayEdit); handled {
@@ -4464,7 +4502,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 	}
 	// A tooltip is the topmost transient thing when no popup menu is open:
 	// Escape hides it before it can reach a dialog or the page.
-	if event.Key == gfx.KeyEscape && state.openMenuScroll() == nil && state.tooltip.Dismiss() {
+	if event.Key == gfx.KeyEscape && state.openMenuScroll() == nil && !state.aiMenuShown() && state.tooltip.Dismiss() {
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if result, handled := state.workspaceTemplateDeleteKey(event); handled {

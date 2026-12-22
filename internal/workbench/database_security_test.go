@@ -359,8 +359,8 @@ func TestDatabaseSecurityProfileDialogFitsMinimumWindow(t *testing.T) {
 	var scroll gfx.Rect
 	for _, node := range state.windowPage().View.Frame.Nodes {
 		if node.Flags&ui.FlagScroll != 0 {
+			// The navigation sidebar scrolls too; the dialog body comes last.
 			scroll = node.Rect
-			break
 		}
 	}
 	if scroll.Width <= 0 || scroll.Height <= 0 {

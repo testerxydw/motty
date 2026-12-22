@@ -196,12 +196,16 @@ func (state *State) selectSettingsCategory(category settingsCategory) bool {
 	if category == settingsFiles {
 		state.refreshEditors()
 	}
+	if category == settingsGeneral {
+		state.jmsHandlerQueried = false
+	}
 	if state.settingsCategory == category {
 		return false
 	}
 	state.settingsCategory = category
 	state.schemeBrowserOpen = false
 	state.settingsScroll = 0
+	state.settings.locateFollow = false // a search's row is followed on its own page only
 	state.settings.pageMotion = gfx.Motion{}
 	state.settings.aboutCopied = false
 	state.closeSettingsDemo()

@@ -98,7 +98,7 @@ func init() {
 	register(&codeLanguage{
 		keywords: words("if else for while do switch case break continue return struct class enum static const void int char long short unsigned signed float double bool true false null nullptr new delete public private protected fn let mut pub impl use mod match loop trait self Self async await final abstract extends implements import package namespace using template typename include define"),
 		comment:  "//", block: true, quotes: "\"'", calls: true,
-	}, "c", "h", "cpp", "c++", "cc", "hpp", "java", "rust", "rs", "cs", "csharp", "kotlin", "swift")
+	}, "c", "h", "cpp", "c++", "cc", "hpp", "java", "rust", "rs", "cs", "csharp", "kt", "kts", "kotlin", "swift")
 	register(&codeLanguage{
 		keywords: words(sqlKeywords),
 		comment:  "--", block: true, quotes: "'\"", calls: true, foldCase: true,

@@ -110,6 +110,8 @@ type savedState struct {
 	DefaultSSHPort             int                     `json:"default_ssh_port,omitempty"`
 	DefaultSSHUsername         string                  `json:"default_ssh_username,omitempty"`
 	DefaultSSHPromptUsername   bool                    `json:"default_ssh_prompt_username,omitempty"`
+	SSHSavePasswordByDefault   bool                    `json:"ssh_save_password_by_default,omitempty"`
+	SSHAcceptNewHostKeys       bool                    `json:"ssh_accept_new_host_keys,omitempty"`
 	DefaultSSHForwardX11       bool                    `json:"default_ssh_forward_x11,omitempty"`
 	DefaultSSHAgentForward     bool                    `json:"default_ssh_agent_forward,omitempty"`
 	DefaultSSHShareTabs        bool                    `json:"default_ssh_share_tabs,omitempty"`
@@ -262,11 +264,15 @@ type savedState struct {
 	TrayHintShown         bool                `json:"tray_hint_shown,omitempty"`
 	TrayIconOff           bool                `json:"tray_icon_off,omitempty"`
 	JMSHandlerPrevious    string              `json:"jms_handler_previous,omitempty"` // the handler jms:// had before Motty claimed it
-	UpdateSkipped         string              `json:"update_skipped,omitempty"`
-	SFTPBookmarks         []savedBookmark     `json:"sftp_bookmarks,omitempty"`
-	SFTPLocalBookmarks    []string            `json:"sftp_local_bookmarks,omitempty"`
-	OutboundProxy         *savedOutboundProxy `json:"outbound_proxy,omitempty"`
-	SSHBrowser            string              `json:"ssh_browser,omitempty"` // which Chromium-family browser the SSH tab opens
+	// The association jms:// had before a claim the system has not finished, and
+	// the handler it named; see State.jmsHandlerPendingPrevious.
+	JMSHandlerPending        string              `json:"jms_handler_pending,omitempty"`
+	JMSHandlerPendingHandler string              `json:"jms_handler_pending_handler,omitempty"`
+	UpdateSkipped            string              `json:"update_skipped,omitempty"`
+	SFTPBookmarks            []savedBookmark     `json:"sftp_bookmarks,omitempty"`
+	SFTPLocalBookmarks       []string            `json:"sftp_local_bookmarks,omitempty"`
+	OutboundProxy            *savedOutboundProxy `json:"outbound_proxy,omitempty"`
+	SSHBrowser               string              `json:"ssh_browser,omitempty"` // which Chromium-family browser the SSH tab opens
 	// HighlightBuiltin is read from a file of before the presets were listed,
 	// whose "off" turned all of them off at once; it is no longer written.
 	HighlightBuiltin     string              `json:"highlight_builtin,omitempty"`
@@ -804,6 +810,8 @@ func (state *State) snapshot() savedState {
 		DefaultSSHPort:             state.defaultSSHPort,
 		DefaultSSHUsername:         state.defaultSSHUsername,
 		DefaultSSHPromptUsername:   state.sshPromptUsername,
+		SSHSavePasswordByDefault:   state.sshSavePasswordByDefault,
+		SSHAcceptNewHostKeys:       state.acceptNewHostKeys,
 		DefaultSSHForwardX11:       state.sshHostDefaults.forwardX11,
 		DefaultSSHAgentForward:     state.sshHostDefaults.agentForward,
 		DefaultSSHShareTabs:        state.sshHostDefaults.shareTabs,
@@ -921,6 +929,8 @@ func (state *State) snapshot() savedState {
 		TrayHintShown:              state.trayHintShown,
 		TrayIconOff:                state.trayIconOff,
 		JMSHandlerPrevious:         state.jmsHandlerPrevious,
+		JMSHandlerPending:          state.jmsHandlerPendingPrevious,
+		JMSHandlerPendingHandler:   state.jmsHandlerPendingHandler,
 		UpdateSkipped:              state.update.skipped,
 		ShortcutVersion:            shortcutSchemaVersion,
 		ShortcutDefaultsGeneration: shortcutDefaultsGeneration,
@@ -1640,6 +1650,8 @@ func (state *State) restoreShared(saved savedState) {
 		state.sshUsernameField.SetText(username)
 	}
 	state.sshPromptUsername = saved.DefaultSSHPromptUsername
+	state.sshSavePasswordByDefault = saved.SSHSavePasswordByDefault
+	state.acceptNewHostKeys = saved.SSHAcceptNewHostKeys
 	state.sshHostDefaults = newSSHHostDefaults{
 		forwardX11: saved.DefaultSSHForwardX11, agentForward: saved.DefaultSSHAgentForward, shareTabs: saved.DefaultSSHShareTabs,
 		noHistory: saved.DefaultSSHNoHistory, autoRecord: saved.DefaultSSHAutoRecord, idleKeepAlive: sshDefaultIdleKeepAlive(saved.DefaultSSHIdleSeconds),

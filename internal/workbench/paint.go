@@ -201,6 +201,15 @@ func (state *State) beginInterfacePaint(canvas *gfx.Canvas) bool {
 	return systemReduced
 }
 
+// tooltipSide is the edge a hovered hint opens on: an inline help icon shows
+// its note to the right, every other hint below its control.
+func tooltipSide(id gfx.ID) components.TooltipSide {
+	if id == hitFormCheckHelp {
+		return components.TooltipRight
+	}
+	return components.TooltipBottom
+}
+
 // Paint renders the application from state using stable hit identities.
 func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	defer state.syncShortcutCapture()
@@ -325,7 +334,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 		// The transfer tooltip is replaced by its hover preview. Keep the hit's
 		// Hint for assistive technology, but never paint a second label over it.
 		if canvas.Hovered() != hitTransferCenter && !state.hostDetail.suppressesTooltip() {
-			state.tooltip.Paint(canvas, state.Theme(), state.windowRect(), components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
+			state.tooltip.Paint(canvas, state.Theme(), state.windowRect(), components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap, SideOf: tooltipSide}, components.HoverTooltipDelay)
 		}
 		state.fileNotices.paintAt(canvas, state.Theme(), state.windowRect(), state.toastPlacement.position())
 		return
@@ -455,7 +464,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	sftpTooltipActive := state.activeSection == sectionSFTP && state.sftpWorkspace != nil &&
 		state.sftpTooltipHitInside(canvas, state.fileManagerPixelBounds(size))
 	if _, formatting := canvas.Hovered().In(hitNoteFormats); !formatting && canvas.Hovered() != hitTransferCenter && !sftpTooltipActive && !state.hostDetail.suppressesTooltip() {
-		state.tooltip.Paint(canvas, state.Theme(), viewport, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap}, components.HoverTooltipDelay)
+		state.tooltip.Paint(canvas, state.Theme(), viewport, components.TooltipOptions{Layer: tooltipLayer, SideOffset: tooltipGap, SideOf: tooltipSide}, components.HoverTooltipDelay)
 	}
 	state.fileNotices.paintAt(canvas, state.Theme(), gfx.Rect{Y: windowBarHeight, Width: size.Width, Height: max(size.Height-windowBarHeight, 0)}, state.toastPlacement.position())
 	if !state.workspaceTemplateFocusPending.IsZero() {
@@ -824,6 +833,7 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 			base.OnActivate()
 		}
 		state.windowInactive = false
+		state.activateFileClipboard()
 		state.syncTerminalFocus()
 		if w := state.activeSFTPWindow(); w != nil && state.modal == modalNone {
 			w.activate()
@@ -920,8 +930,8 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 		// The move picker and its backdrop own the wheel over the host list.
 		return state.Scroll(event)
 	}
-	if state.tabPickerOpen || state.aiMenuShown() {
-		// An open tab or chip menu is the page's popup and owns the wheel; its own
+	if state.tabPickerOpen || state.aiMenuShown() || state.ai.panel.contextMenu.open {
+		// An open tab or assistant menu is the page's popup and owns the wheel; its own
 		// scroll route (and its backdrop) decide where the event goes.
 		return state.windowPage().RouteWheel(event)
 	}
@@ -946,6 +956,12 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 	if state.sftpFileDialogOpen() || state.monitorProcessDetailsOpen() {
 		result := state.windowPage().RouteWheel(event)
 		result.Handled = true
+		return result
+	}
+	// A page overlay owns the wheel over its own panel before the hand-painted
+	// panels below run: they overlap the transfer center and page popovers, and
+	// the page knows which panel is on top and what it can scroll.
+	if result, handled := state.windowPage().RouteOverlayWheel(event); handled {
 		return result
 	}
 	panel := &state.ai.panel
@@ -2280,13 +2296,13 @@ func (state *State) declareNavigation() {
 			width, height := state.lockupDimensions()
 			state.chrome.lockup = ui.Slot().Size(width, height).MarginSides(15, 0, 20, 0).Self(ui.Center)
 		}
-		if !state.verticalTabsInRail() {
-			state.declareNavigationPages()
-		}
 		if state.verticalTabsInRail() {
 			state.declareVerticalTabsNav()
 		} else {
-			ui.Spacer()
+			// A window shorter than every page row shows the rows it has room
+			// for and scrolls to the rest, leaving the logo above and Settings
+			// below in place.
+			ui.Scroll().Grow(1).Basis(0).MinHeight(0).FillWidth().Scrollbars().Children(state.declareNavigationPages)
 		}
 		// Above the Settings, at the bottom of the sidebar, the lock when the
 		// application has one. A dev build also puts the component gallery there
@@ -4772,23 +4788,30 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemAmazonLinux, "Amazon Linux"},
 	{sshconn.SystemAnolis, "Anolis OS"},
 	{sshconn.SystemArch, "Arch Linux"},
+	{sshconn.SystemArtix, "Artix Linux"},
 	{sshconn.SystemAzureLinux, "Azure Linux"},
 	{sshconn.SystemCentOS, "CentOS"},
 	{sshconn.SystemDebian, "Debian"},
 	{sshconn.SystemDevuan, "Devuan"},
 	{sshconn.SystemDeepin, "deepin"},
 	{sshconn.SystemElementary, "elementary OS"},
+	{sshconn.SystemEndeavourOS, "EndeavourOS"},
 	{sshconn.SystemFedora, "Fedora"},
 	{sshconn.SystemFnOS, "fnOS"},
 	{sshconn.SystemFreeBSD, "FreeBSD"},
 	{sshconn.SystemGentoo, "Gentoo"},
 	{sshconn.SystemKali, "Kali Linux"},
+	{sshconn.SystemKDENeon, "KDE neon"},
+	{sshconn.SystemKubuntu, "Kubuntu"},
 	{sshconn.SystemKylin, "Kylin"},
 	{sshconn.SystemLinux, "Linux"},
 	{sshconn.SystemMint, "Linux Mint"},
 	{sshconn.SystemDarwin, "macOS"},
 	{sshconn.SystemManjaro, "Manjaro"},
+	{sshconn.SystemNetBSD, "NetBSD"},
 	{sshconn.SystemNixOS, "NixOS"},
+	{sshconn.SystemNobara, "Nobara Linux"},
+	{sshconn.SystemOpenBSD, "OpenBSD"},
 	{sshconn.SystemOpenEuler, "openEuler"},
 	{sshconn.SystemOpenMediaVault, "OpenMediaVault"},
 	{sshconn.SystemOpenSUSE, "openSUSE"},
@@ -4797,11 +4820,14 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemPopOS, "Pop!_OS"},
 	{sshconn.SystemProxmox, "Proxmox VE"},
 	{sshconn.SystemQNAP, "QNAP QTS"},
+	{sshconn.SystemQubes, "Qubes OS"},
 	{sshconn.SystemRaspberryPi, "Raspberry Pi OS"},
 	{sshconn.SystemRedHat, "Red Hat"},
 	{sshconn.SystemRocky, "Rocky Linux"},
 	{sshconn.SystemSlackware, "Slackware"},
+	{sshconn.SystemSolus, "Solus"},
 	{sshconn.SystemSynology, "Synology DSM"},
+	{sshconn.SystemTails, "Tails"},
 	{sshconn.SystemTencentOS, "TencentOS"},
 	{sshconn.SystemTrueNAS, "TrueNAS"},
 	{sshconn.SystemUbuntu, "Ubuntu"},

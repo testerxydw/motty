@@ -225,13 +225,23 @@ func normalizeTerminalScrollback(value int) int {
 	return value
 }
 
+// The connection timeout is typed in seconds, within these bounds.
+const (
+	minConnectionTimeoutSeconds = 1
+	maxConnectionTimeoutSeconds = 120
+)
+
+func validConnectionTimeoutSeconds(value int) bool {
+	return value >= minConnectionTimeoutSeconds && value <= maxConnectionTimeoutSeconds
+}
+
+// normalizeConnectionTimeoutSeconds keeps a saved timeout inside the bounds;
+// anything else (never set, or a damaged file) is the default.
 func normalizeConnectionTimeoutSeconds(value int) int {
-	switch value {
-	case 5, 10, 30:
-		return value
-	default:
+	if !validConnectionTimeoutSeconds(value) {
 		return 10
 	}
+	return value
 }
 
 func normalizeConnectionKeepAliveSeconds(value int) int {
@@ -508,12 +518,19 @@ func (state *State) openSettings() {
 	// the page (scroll offsets, drawer, and visit state). Only opening settings
 	// anew starts back at the top.
 	reopen := !state.settingsTab
+	if reopen || state.settingsCategory == settingsGeneral {
+		state.jmsHandlerQueried = false
+	}
 	state.settingsTab = true
 	state.setActiveSection(sectionSettings)
 	state.settings.pageMotion, state.settings.navMotion = gfx.Motion{}, gfx.Motion{}
 	if reopen {
 		state.settingsScroll = 0
 		state.settings.navScroll = 0
+		// The search the tab was closed on goes with it: its words, the
+		// result chosen and the row it opened. The page opens at its top.
+		state.clearSettingsSearch()
+		state.settings.locateFollow = false
 		state.settings.aboutCopied = false
 		state.schemeBrowserOpen = false
 		state.closeSettingsDemo()
@@ -572,6 +589,7 @@ func (state *State) scrollSettings(event gfx.ScrollEvent) gfx.EventResult {
 	state.settingsScroll = min(max(before+step, 0), max(state.settingsContent-view.pageView, 0))
 	if state.settingsScroll != before {
 		view.pageMotion = motion
+		view.locateFollow = false // the reader moved the page off the preview
 	}
 	return gfx.EventResult{Handled: true, Repaint: state.settingsScroll != before}
 }
@@ -646,6 +664,7 @@ func (state *State) settingsScrollKey(event gfx.KeyEvent) (gfx.EventResult, bool
 		return gfx.EventResult{Handled: true}, true
 	}
 	view.pageMotion = gfx.Motion{}
+	view.locateFollow = false // the reader moved the page off the preview
 	return gfx.EventResult{Handled: true, Repaint: true}, true
 }
 
@@ -781,6 +800,9 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = true
 	case hitSettingsJMSHandlerToggle:
 		changed = state.toggleJMSHandler()
+	case hitSettingsJMSHandlerOpenSettings:
+		state.openJMSHandlerSystemSettings()
+		return true
 	case hitSettingsVerticalTabsAutoHide:
 		changed = state.setVerticalTabsAutoHide(!state.verticalTabs.autoHide)
 	case hitSettingsVerticalTabsGrouping:
@@ -843,6 +865,8 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		state.beginWorkspacePanesEdit()
 	case hitSettingsSSHDefaultPort:
 		state.beginSSHPortEdit()
+	case hitSettingsConnectionTimeout:
+		state.beginConnectionTimeoutEdit()
 	case hitSettingsX11Display:
 		state.beginX11DisplayEdit()
 	case hitSettingsX11ForgetAccess:
@@ -864,12 +888,21 @@ func (state *State) clickSettings(id gfx.ID) bool {
 	case hitSettingsSSHPromptUsername:
 		state.sshPromptUsername = !state.sshPromptUsername
 		changed = true
+	case hitSettingsSSHSavePasswordByDefault:
+		state.sshSavePasswordByDefault = !state.sshSavePasswordByDefault
+		changed = true
+	case hitSettingsSSHAcceptNewHostKeys:
+		state.acceptNewHostKeys = !state.acceptNewHostKeys
+		changed = true
 	case hitSettingsStartupHosts:
 		state.clickStartupHosts(id)
 	case hitSettingsSSHSyncToggle, hitSettingsSSHSyncFile, hitSettingsSSHSyncReset, hitSettingsSSHSyncNow:
 		state.clickSSHSync(id)
 	case hitSessionLogsSettingsToggle:
 		changed = state.toggleSessionLogs()
+	case hitVaultSSHAgentToggle:
+		state.toggleVaultSSHAgent()
+		return true
 	case hitSessionLogsSettingsClear:
 		state.askClearSessionLogs(false)
 	case hitSessionLogsSettingsClearAll:
@@ -1066,7 +1099,6 @@ var (
 	settingsClipboardChoices       = [...]terminalClipboardPolicy{terminalClipboardBlock, terminalClipboardAsk, terminalClipboardAllow}
 	settingsCursorStyleChoices     = [...]terminalCursorStyle{cursorBlock, cursorBar, cursorUnderline}
 	settingsTabTitleChoices        = [...]tabTitleMode{tabTitleConnection, tabTitleTerminal, tabTitleDirectory}
-	settingsTimeoutChoices         = [...]time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second}
 	settingsKeepAliveChoices       = [...]time.Duration{0, 30 * time.Second, 60 * time.Second}
 	settingsReconnectChoices       = [...]reconnectPolicy{reconnectOff, reconnectThree, reconnectForever}
 	settingsRestoreChoices         = [...]restoreConnectPolicy{restoreConnectOff, restoreConnectActive, restoreConnectAll}
@@ -1251,6 +1283,9 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 		if result, handled := state.stepperKey(event, &state.sshPortEdit, hitSettingsSSHDefaultPort, state.commitSSHPortEdit); handled {
 			return result, true
 		}
+		if result, handled := state.stepperKey(event, &state.connectionTimeoutEdit, hitSettingsConnectionTimeout, state.commitConnectionTimeoutEdit); handled {
+			return result, true
+		}
 		if result, handled := state.stepperKey(event, &state.x11DisplayEdit, hitSettingsX11Display, state.commitX11DisplayEdit); handled {
 			return result, true
 		}
@@ -1285,6 +1320,22 @@ func (state *State) commitSSHPortEdit() {
 	}
 	if port != state.defaultSSHPort {
 		state.defaultSSHPort = port
+		state.save()
+	}
+}
+
+func (state *State) beginConnectionTimeoutEdit() {
+	state.connectionTimeoutEdit.begin(int(state.connectionTimeout/time.Second), 3)
+}
+
+func (state *State) commitConnectionTimeoutEdit() {
+	seconds, ok := state.connectionTimeoutEdit.commit()
+	if !ok || !validConnectionTimeoutSeconds(seconds) {
+		state.showActionWarning(state.messages.SettingsConnectionTimeout, state.messages.ErrConnectionTimeoutInvalid)
+		return
+	}
+	if timeout := time.Duration(seconds) * time.Second; timeout != state.connectionTimeout {
+		state.connectionTimeout = timeout
 		state.save()
 	}
 }
