@@ -27,13 +27,25 @@ func StatementMayWrite(kind Kind, statement string) bool {
 	return !MySQLStatementReturnsRows(statement) || mysqlKeywordsNeedConfirmation(statement)
 }
 
+func RedisSessionCommand(statement string) string {
+	tokens, err := tokenize(statement)
+	if err != nil || len(tokens) == 0 {
+		return ""
+	}
+	switch command := strings.ToUpper(tokens[0]); command {
+	case "AUTH", "HELLO", "QUIT", "SELECT":
+		return command
+	}
+	return ""
+}
+
 func redisCommandNeedsConfirmation(statement string) bool {
 	tokens, err := tokenize(statement)
 	if err != nil || len(tokens) == 0 {
 		return true
 	}
 	switch strings.ToUpper(tokens[0]) {
-	case "AUTH", "HELLO", "ECHO", "PING", "QUIT", "SELECT",
+	case "ECHO", "PING",
 		"GET", "MGET", "STRLEN", "EXISTS", "TYPE", "TTL", "PTTL", "EXPIRETIME", "PEXPIRETIME",
 		"KEYS", "SCAN", "RANDOMKEY", "DUMP",
 		"HGET", "HMGET", "HGETALL", "HEXISTS", "HLEN", "HKEYS", "HVALS", "HRANDFIELD", "HSCAN",
@@ -83,14 +95,6 @@ func mysqlSQLKeywords(statement string) string {
 			}
 			result.WriteByte(' ')
 			pos = next
-		case statement[pos] == '$' && mysqlDollarDelimiter(statement, pos) != "":
-			delimiter := mysqlDollarDelimiter(statement, pos)
-			end := strings.Index(statement[pos+len(delimiter):], delimiter)
-			if end < 0 {
-				return " UNTERMINATED_SQL "
-			}
-			result.WriteByte(' ')
-			pos += len(delimiter) + end + len(delimiter)
 		case strings.HasPrefix(statement[pos:], "/*"):
 			end := strings.Index(statement[pos+2:], "*/")
 			if end < 0 {
@@ -136,5 +140,5 @@ func mysqlSQLKeywords(statement string) string {
 }
 
 func isMySQLWordByte(ch byte) bool {
-	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_'
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '$'
 }

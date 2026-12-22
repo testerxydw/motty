@@ -25,6 +25,14 @@ const (
 	databaseRedisTreeLimit   = 2000
 )
 
+type redisDatabaseProvider interface {
+	RedisDatabase() int
+}
+
+type redisDatabaseSelector interface {
+	SelectRedisDatabase(context.Context, int) error
+}
+
 type databaseRedisBrowser struct {
 	pattern      string
 	draftPattern text.Editor
@@ -63,7 +71,6 @@ type databaseRedisBrowser struct {
 	detailSplit        ui.SplitterState
 	detailTextView     *textview.View // JSON 高亮视图状态（懒建，回退路径下不使用）
 	detailJSONRevision uint64         // 值或视图切换时递增，让 textview 重排
-	pendingEdit        bool
 	// 键表复选框的多选集合：keySelection 是 viva 的行号语义（渲染时同步），
 	// selectedKeys 按键名持有真实选择，行序随扫描或排序变化时保留。
 	keySelection ui.Selection
@@ -85,6 +92,32 @@ func (w *databaseWindow) resetRedisBrowser() {
 		sortColumn:   -1, detailSplit: ui.SplitterState{Ratio: 0.62},
 	}
 	w.redisBrowser.source.rows = &w.redisBrowser.rows
+}
+
+func (browser *databaseRedisBrowser) resetForDatabase(number int) {
+	browser.database = number
+	browser.selected, browser.selectedSet = "", false
+	browser.detailKey, browser.detailSet = "", false
+	browser.rows = nil
+	// types/ttls 归零为空 map：合并路径只做键写入，nil map 会 panic。
+	browser.types, browser.ttls = make(map[string]string), make(map[string]int64)
+	browser.detailResult = dbclient.Result{}
+	browser.detailCount, browser.detailCountValid = 0, false
+	browser.detailView, browser.detailJSONRevision = 0, 0
+	browser.table = ui.TableState{}
+	browser.sortColumn = -1
+	browser.selectedKeys = make(map[string]bool)
+	browser.keySelection.Clear()
+}
+
+func (w *databaseWindow) redisDatabaseNumber() int {
+	if client, ok := w.client.(redisDatabaseProvider); ok {
+		return client.RedisDatabase()
+	}
+	if w.redisBrowser != nil {
+		return w.redisBrowser.database
+	}
+	return 0
 }
 
 // redisTTLLabel formats a Redis PTTL reply: -1 means the key has no expiry.
@@ -248,6 +281,14 @@ func runRedisKeyspacePage(ctx context.Context, client databaseClient, cursor, pa
 }
 
 func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
+	w.loadRedisKeyspaceOn(cursor, reset, true)
+}
+
+func (w *databaseWindow) refreshRedisKeyspaceAfterWrite() {
+	w.loadRedisKeyspaceOn("0", true, w.browserTab == databaseBrowserData)
+}
+
+func (w *databaseWindow) loadRedisKeyspaceOn(cursor string, reset bool, activate bool) {
 	browser := w.redisBrowser
 	if browser == nil {
 		w.resetRedisBrowser()
@@ -256,11 +297,12 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 	if w.closed || w.client == nil || w.profile.Kind != dbclient.Redis {
 		return
 	}
-	if w.running {
-		if !w.browseRunning {
-			return
-		}
-		w.cancelCommand()
+	if w.dataPageRunning() {
+		w.cancelDataPageTask()
+	}
+	if actual := w.redisDatabaseNumber(); actual != browser.database {
+		browser.resetForDatabase(actual)
+		reset = true
 	}
 	if reset {
 		browser.pattern = strings.TrimSpace(browser.draftPattern.String())
@@ -268,6 +310,8 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 		browser.cursors, browser.page = []string{"0"}, 0
 		browser.truncated, browser.error = false, ""
 		browser.selected, browser.selectedSet = "", false
+		// 重扫后的键集合是新的：旧键摘要一并清掉，防止残留已删除键的 TYPE/TTL。
+		browser.types, browser.ttls = make(map[string]string), make(map[string]int64)
 		for key := range browser.selectedKeys {
 			delete(browser.selectedKeys, key)
 		}
@@ -275,16 +319,28 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 	}
 	cursor = redisCursorValue(cursor)
 	pattern := browser.pattern
-	w.browserTab = databaseBrowserData
-	w.schemaMode, w.schemaKind = true, "redis-keys"
+	if activate {
+		w.setBrowserTab(databaseBrowserData)
+	}
+	dataPage := &w.dataPage
+	if w.browserTab == databaseBrowserData {
+		w.storePageResult(dataPage)
+	}
+	dataPage.schemaMode, dataPage.schemaKind = true, "redis-keys"
+	if w.browserTab == databaseBrowserData {
+		w.schemaMode, w.schemaKind = true, "redis-keys"
+	}
 	statement := redisKeyspaceStatement(cursor, pattern)
-	w.setQuery(statement)
+	if message := w.redisSessionMessage(statement); message != "" {
+		w.setPageActionError(databaseBrowserData, message)
+		return
+	}
 	var summaryTypes map[string]string
 	var summaryTTLs map[string]int64
 	var summaryFailed bool
 	var infoKeys map[int]int
 	var infoErr error
-	w.executeWith(statement, true, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+	w.executeDatabaseCommand(databaseBrowserData, statement, true, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
 		page, err := runRedisKeyspacePage(ctx, client, cursor, pattern)
 		if err != nil {
 			return page, err
@@ -297,7 +353,9 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 		}
 		summaryTypes, summaryTTLs, err = runRedisKeySummaries(ctx, client, keys)
 		if err != nil {
-			summaryFailed = true
+			// 摘要失败保持 maps 为 nil：完成回调按 key 合并时跳过空 maps，
+			// 旧页已知的摘要不被覆盖。
+			summaryTypes, summaryTTLs, summaryFailed = nil, nil, true
 		}
 		if info, execErr := client.Exec(ctx, "INFO keyspace"); execErr == nil {
 			infoKeys = parseRedisInfoKeyspace(databaseResultCell(info, 0, 0))
@@ -305,7 +363,10 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 			infoErr = execErr
 		}
 		return page, nil
-	}, true, func() {
+	}, true, false, func(err error) {
+		if err != nil {
+			return
+		}
 		if !reset && cursor != browser.cursors[browser.page] {
 			if browser.page+1 < len(browser.cursors) && browser.cursors[browser.page+1] == cursor {
 				browser.page++
@@ -315,25 +376,27 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 			}
 		}
 		browser.error = ""
-		for _, row := range w.result.Rows {
+		keyspace := w.pageResult(databaseBrowserData).result
+		for _, row := range keyspace.Rows {
 			if len(row) < 2 || row[1] == "" || browser.seen[row[1]] {
 				continue
 			}
 			browser.seen[row[1]] = true
 			browser.keys = append(browser.keys, row[1])
 		}
-		browser.truncated = browser.truncated || w.result.Truncated || len(browser.keys) >= databaseRedisTreeLimit
+		browser.truncated = browser.truncated || keyspace.Truncated || len(browser.keys) >= databaseRedisTreeLimit
 		if len(browser.keys) > databaseRedisTreeLimit {
 			browser.keys = browser.keys[:databaseRedisTreeLimit]
 			browser.truncated = true
 		}
 		sort.Strings(browser.keys)
 		browser.summaryFail = summaryFailed
-		if summaryTypes != nil {
-			browser.types = summaryTypes
+		// 摘要按 key 合并：keys 跨页累积，整页替换会把旧页键的类型与 TTL 抹掉。
+		for key, kind := range summaryTypes {
+			browser.types[key] = kind
 		}
-		if summaryTTLs != nil {
-			browser.ttls = summaryTTLs
+		for key, ttl := range summaryTTLs {
+			browser.ttls[key] = ttl
 		}
 		if infoErr == nil && infoKeys != nil {
 			browser.dbKeys = infoKeys
@@ -341,7 +404,7 @@ func (w *databaseWindow) loadRedisKeyspace(cursor string, reset bool) {
 		w.rebuildRedisKeyRows()
 		w.rebuildBrowserSchemaRows()
 	})
-	w.browseRunning = w.running
+	w.browseRunning = w.dataRunning
 }
 
 // rebuildRedisKeyRows projects the scanned keys into the key/type/TTL table.
@@ -353,6 +416,8 @@ func (w *databaseWindow) rebuildRedisKeyRows() {
 	for _, key := range browser.keys {
 		kind := browser.types[key]
 		if kind == "" {
+			// 无条目是「尚未汇总」（摘要失败或新追加的键），与 Redis 的
+			// none 类型区分开。
 			kind = "—"
 		}
 		ttl := "—"
@@ -415,29 +480,33 @@ func (w *databaseWindow) sortRedisKeyRows() {
 // switchRedisDatabase issues SELECT and reloads the key space on success.
 func (w *databaseWindow) switchRedisDatabase(number int) {
 	browser := w.redisBrowser
-	if browser == nil || w.client == nil || w.running || number < 0 || number > 15 || number == browser.database {
+	if browser == nil || w.client == nil || w.dataPageRunning() || number < 0 || number > 15 {
+		return
+	}
+	if current := w.redisDatabaseNumber(); number == current && number == browser.database {
 		return
 	}
 	statement := "SELECT " + strconv.Itoa(number)
-	w.setQuery(statement)
-	w.executeWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+	w.executeDatabaseCommand(w.resultTab(), statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+		if selector, ok := client.(redisDatabaseSelector); ok {
+			if err := selector.SelectRedisDatabase(ctx, number); err != nil {
+				return dbclient.Result{}, err
+			}
+			return dbclient.Result{}, nil
+		}
 		return client.Exec(ctx, statement)
-	}, true, func(err error) {
+	}, true, false, func(err error) {
 		if err != nil {
-			w.redisBrowser.error = w.databaseErrorText(err)
+			if w.redisBrowser != nil {
+				w.redisBrowser.error = w.databaseErrorText(err)
+			}
 			w.invalidate()
 			return
 		}
-		switched := w.redisBrowser
-		switched.database = number
-		switched.selected, switched.selectedSet = "", false
-		switched.detailKey, switched.detailSet = "", false
-		switched.rows, switched.types, switched.ttls = nil, nil, nil
-		switched.detailResult = dbclient.Result{}
-		switched.table = ui.TableState{}
-		switched.sortColumn = -1
-		switched.selectedKeys = make(map[string]bool)
-		switched.keySelection.Clear()
+		if w.redisBrowser == nil {
+			return
+		}
+		w.redisBrowser.resetForDatabase(number)
 		w.loadRedisKeyspace("0", true)
 	})
 }
@@ -453,7 +522,7 @@ func slicesContains(values []string, value string) bool {
 
 func (w *databaseWindow) previousRedisKeyspacePage() {
 	browser := w.redisBrowser
-	if browser == nil || browser.page == 0 || w.running {
+	if browser == nil || browser.page == 0 || w.dataPageRunning() {
 		return
 	}
 	browser.page--
@@ -462,7 +531,7 @@ func (w *databaseWindow) previousRedisKeyspacePage() {
 
 func (w *databaseWindow) jumpRedisKeyspacePage() {
 	browser := w.redisBrowser
-	if browser == nil || w.running {
+	if browser == nil || w.dataPageRunning() {
 		return
 	}
 	value := strings.TrimSpace(browser.jump.String())
@@ -490,14 +559,23 @@ func (w *databaseWindow) rebuildRedisTreeRows() {
 		return
 	}
 	// 左侧只列出 db0–db15（带键数）；键统一在主区键表查看。
+	current := w.redisDatabaseNumber()
 	for number := 0; number < 16; number++ {
 		w.schemaRows = append(w.schemaRows, databaseSchemaRow{
-			database: fmt.Sprintf("db%d", number), count: browser.dbKeys[number], selected: number == browser.database,
+			database: fmt.Sprintf("db%d", number), count: browser.dbKeys[number], selected: number == current,
 		})
 	}
 }
 
+// inspectRedisKey inspects a key and commits the detail snapshot atomically:
+// selected/detail stay on the previously committed key until the inspection
+// succeeds, so a failed or busy check never pairs a new key name with an old
+// value.
 func (w *databaseWindow) inspectRedisKey(key string) {
+	w.inspectRedisKeyWithEdit(key, false)
+}
+
+func (w *databaseWindow) inspectRedisKeyWithEdit(key string, edit bool) {
 	if w.client == nil {
 		return
 	}
@@ -506,14 +584,17 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 		w.resetRedisBrowser()
 		browser = w.redisBrowser
 	}
-	w.browserTab = databaseBrowserData
-	browser.selected, browser.selectedSet = key, true
-	browser.detailKey, browser.detailSet = key, true
+	w.setBrowserTab(databaseBrowserData)
+	// 忙碌时命令入口直接拒绝且不回调：旧详情原样保留，只提示忙碌。
+	if w.dataPageRunning() {
+		browser.error = w.owner.messages.Database.BrowseBusy
+		w.invalidate()
+		return
+	}
 	statement := "TYPE " + quoteRedisArgument(key)
-	w.setQuery(statement)
 	var detailCount int64
 	var detailCountValid bool
-	w.executeWith(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+	w.executeWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 		result, err := runRedisKeyInspection(ctx, client, key, limit)
 		if err != nil {
 			return dbclient.Result{}, err
@@ -523,11 +604,15 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 			detailCount, detailCountValid = count, true
 		}
 		return result, nil
-	}, true, func() {
+	}, true, func(err error) {
+		if err != nil {
+			// 检查失败保留上一个键的完整详情，错误已在数据页结果槽展示。
+			return
+		}
+		// 检查成功一次性提交选中与详情快照，避免新键名配旧值。
+		browser.selected, browser.selectedSet = key, true
 		// 检查结果复制到值面板的独立来源，避免后续扫描覆盖主结果。
-		browser.detailResult = w.result
-		// Redis 键检查结果也落进查询页的槽，与 executeDatabaseCommand 对齐。
-		w.storePageResult(&w.sqlPage)
+		browser.detailResult = w.pageResult(databaseBrowserData).result
 		browser.detailCount, browser.detailCountValid = detailCount, detailCountValid
 		browser.detailView = redisViewJSON
 		browser.detailJSONRevision++
@@ -541,8 +626,7 @@ func (w *databaseWindow) inspectRedisKey(key string) {
 		}
 		w.rebuildBrowserSchemaRows()
 		w.invalidate()
-		if browser.pendingEdit {
-			browser.pendingEdit = false
+		if edit {
 			w.openResultEditor()
 		}
 	})
@@ -586,7 +670,7 @@ func runRedisKeyElementCount(ctx context.Context, client databaseClient, key, ki
 }
 
 func (w *databaseWindow) openRedisKeyForm(form string) {
-	if w.running || w.client == nil {
+	if w.dataPageRunning() || w.client == nil {
 		return
 	}
 	if form == "add" {
@@ -668,7 +752,8 @@ func (w *databaseWindow) submitRedisKeyForm() {
 }
 
 func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) bool {
-	return w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+	tab := pending.tab
+	return w.executeWriteOnTab(tab, pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
 		result, err := client.Exec(ctx, pending.statement)
 		if err != nil {
 			return dbclient.Result{}, err
@@ -679,8 +764,8 @@ func (w *databaseWindow) executeRedisBrowserWrite(pending databasePendingWrite) 
 		}
 		return result, nil
 	}, false, func(err error) {
-		if err == nil {
-			w.loadRedisKeyspace("0", true)
+		if err == nil && tab == databaseBrowserData {
+			w.refreshRedisKeyspaceAfterWrite()
 		}
 	})
 }
@@ -720,21 +805,21 @@ func (w *databaseWindow) declareRedisActions() {
 	}
 	m := w.owner.messages.Database
 	// 视图组：键空间级入口。
-	databaseActionButton(m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.running, func() {
+	databaseActionButton(m.Refresh, lucideIcons[iconRefresh], hitDatabaseWindowBrowserRefresh, w.dataPageRunning(), func() {
 		w.loadRedisKeyspace("0", true)
 	})
-	databaseActionButton(m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.running, func() {
-		w.browserTab = databaseBrowserMonitor
+	databaseActionButton(m.Monitor, gfx.Icon{}, hitDatabaseWindowRedisMonitorOpen, w.dataPageRunning(), func() {
+		w.setBrowserTab(databaseBrowserMonitor)
 		w.invalidate()
 	})
 	databaseActionGroupSeparator()
 	// 键组：作用在选中键上的入口；复制键名/TTL/重命名 已迁到详情头部，对齐 ARDM。
-	databaseActionButton(m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.running, func() { w.openRedisKeyForm("add") })
+	databaseActionButton(m.RedisAdd, lucideIcons[iconPlus], hitDatabaseWindowRedisAdd, w.dataPageRunning(), func() { w.openRedisKeyForm("add") })
 	_, selected := w.selectedObjectName()
-	databaseActionButton(m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.running, func() { w.act(hitDatabaseWindowInspect) })
+	databaseActionButton(m.InspectKey, gfx.Icon{}, hitDatabaseWindowInspect, !selected || w.dataPageRunning(), func() { w.act(hitDatabaseWindowInspect) })
 	// 删除单入口：多选显示批量并走批量路径，否则走单键删除，避免相邻按钮语义分叉。
 	batch := w.redisDeleteActionBatch()
-	deleteDisabled := w.running || (!batch && !w.canDeleteResult())
+	deleteDisabled := w.dataPageRunning() || (!batch && !w.canDeleteResult())
 	databaseActionButton(w.redisDeleteActionLabel(), lucideIcons[iconTrash], hitDatabaseWindowDelete, deleteDisabled, func() {
 		if w.redisDeleteActionBatch() {
 			w.deleteSelectedRedisKeys()
@@ -751,11 +836,11 @@ func (w *databaseWindow) declareRedisSearchBar() {
 	m := w.owner.messages.Database
 	ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 		ui.TextField(&w.redisMatchField, m.RedisMatch, m.RedisMatchPlaceholder, ui.WithID(hitDatabaseWindowRedisMatchApply)).Width(280).Height(28)
-		if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.running).Clicked() {
+		if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisMatchApply, m.Apply).Disabled(w.dataPageRunning()).Clicked() {
 			ui.After(func() { w.loadRedisKeyspace("0", true) })
 		}
 		if browser.pattern != "" {
-			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.running).Clicked() {
+			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowRedisMatchReset, m.Reset).Disabled(w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.resetRedisKeyspaceMatch() })
 			}
 		}
@@ -780,7 +865,7 @@ func (w *databaseWindow) declareRedisDataPage() {
 	m, pal := w.owner.messages.Database, w.owner.pal
 	ui.Column().Grow(1).Shrink(1).Children(func() {
 		ui.Row().Height(34).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(fmt.Sprintf("db%d", browser.database)).FontSize(ui.PageTheme().Metrics.FontSizeM).
+			ui.Text(fmt.Sprintf("db%d", w.redisDatabaseNumber())).FontSize(ui.PageTheme().Metrics.FontSizeM).
 				Weight(gfx.WeightMedium).Color(ui.PageTheme().Foreground).Shrink(0)
 			ui.Text(fmt.Sprintf(m.RowsFmt, len(browser.rows))).FontSize(ui.PageTheme().Metrics.FontSizeS).
 				Color(ui.PageTheme().MutedForeground).Shrink(0)
@@ -790,17 +875,17 @@ func (w *databaseWindow) declareRedisDataPage() {
 			// IconOnly 与 Small 写同一 ButtonSize 字段，后者会覆盖前者；只留 IconOnly。
 			if ui.Button(m.RedisPreviousPage).Icon(lucideIcons[iconChevronLeft]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPagePrevious, m.RedisPreviousPage).Tooltip(m.RedisPreviousPage).
-				Disabled(w.running || browser.page == 0).Clicked() {
+				Disabled(w.dataPageRunning() || browser.page == 0).Clicked() {
 				ui.After(func() { w.previousRedisKeyspacePage() })
 			}
 			// 游标是 SCAN 协议内部值，常驻输入框挤占 Row A；收敛进面板，日常翻页用上/下页。
 			if jump := ui.Button(m.RedisCursor).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
-				Hit(hitDatabaseWindowRedisJump, m.RedisCursor).Disabled(w.running).Clicked(); jump {
+				Hit(hitDatabaseWindowRedisJump, m.RedisCursor).Disabled(w.dataPageRunning()).Clicked(); jump {
 				w.redisJumpPanel = !w.redisJumpPanel
 			}
 			if ui.Button(m.NextPage).Icon(lucideIcons[iconChevronRight]).IconOnly().Ghost().Size(28, 28).
 				Hit(hitDatabaseWindowRedisPageNext, m.NextPage).Tooltip(m.NextPage).
-				Disabled(w.running || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
+				Disabled(w.dataPageRunning() || w.redisCursor == "0" || browser.truncated && len(browser.keys) >= databaseRedisTreeLimit).Clicked() {
 				ui.After(func() { w.nextRedisPage() })
 			}
 		})
@@ -812,7 +897,7 @@ func (w *databaseWindow) declareRedisDataPage() {
 					if field.Submitted() {
 						ui.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
 					}
-					if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.running).Clicked() {
+					if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowRedisJumpApply, m.Apply).Disabled(w.dataPageRunning()).Clicked() {
 						ui.After(func() { w.jumpRedisKeyspacePage(); w.redisJumpPanel = false })
 					}
 					if ui.Button(m.Close).Small().Ghost().Clicked() {
@@ -830,7 +915,7 @@ func (w *databaseWindow) declareRedisDataPage() {
 			ui.Text(m.RedisSummaryUnavailable).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.warning).Shrink(0).Ellipsis()
 		} else if browser.truncated {
 			ui.Text(m.RedisScanTruncated).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
-		} else if w.running {
+		} else if w.dataPageRunning() {
 			ui.Text(m.RedisScanHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(0).Ellipsis()
 		}
 		// 复选框列挂在 TableState 的 Selection 上，与行点击查看值互不影响。
@@ -850,10 +935,9 @@ func (w *databaseWindow) declareRedisDataPage() {
 		if row, ok := area.RowClicked(); ok && row >= 0 && row < len(browser.rows) {
 			key := browser.rows[row][0]
 			info, _ := ui.Canvas().ClickInfo()
-			if info.Clicks >= 2 {
-				browser.pendingEdit = true
-			}
-			ui.After(func() { w.inspectRedisKey(key) })
+			// 双击意图随本次检查请求传递，不落在声明期状态上；失败或忙碌时随请求一起作废。
+			edit := info.Clicks >= 2
+			ui.After(func() { w.inspectRedisKeyWithEdit(key, edit) })
 		}
 		// 勾选变化按行号同步回按键名的选择集合，供重建/排序后重灌。
 		if browser.keySelection.Len() != len(browser.selectedKeys) || func() bool {

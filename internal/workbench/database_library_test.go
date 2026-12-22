@@ -403,7 +403,7 @@ func TestDatabaseResultExportFormatsAndPrivateFile(t *testing.T) {
 		}
 	}
 	csvNullData, err := databaseResultCSV(dbclient.Result{Columns: []string{"id", "note"}, Rows: [][]string{{"1", "placeholder"}}, Nulls: [][]bool{{false, true}}})
-	if err != nil || string(csvNullData) != "id,note\n1,\n" {
+	if err != nil || string(csvNullData) != "id,note\n1,\\N\n" {
 		t.Fatalf("CSV NULL export = %q, %v", csvNullData, err)
 	}
 	jsonData, err := databaseResultJSON(result)
@@ -462,9 +462,21 @@ func TestDatabaseResultTSVAndMarkdownEscapeCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantTSV := "id\tnote\ttag\n1\t\ta\\tb\n2\tx\\ny\ta|b\n"
+	// TSV 现在与 CSV 共用 encoding/csv 引号转义：制表符/换行进引号字段，NULL 写 \N。
+	wantTSV := "id\tnote\ttag\n1\t\\N\t\"a\tb\"\n2\t\"x\ny\"\ta|b\n"
 	if string(tsvData) != wantTSV {
 		t.Fatalf("TSV export = %q, want %q", tsvData, wantTSV)
+	}
+	formulaTSV, err := databaseResultTSVExport(dbclient.Result{
+		Columns: []string{"v"},
+		Rows:    [][]string{{"=1+1"}, {" =1+1"}, {"@SUM(A1)"}, {"+cmd"}, {"-2+3"}, {"normal"}, {"-1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFormulaTSV := "v\n'=1+1\n' =1+1\n'@SUM(A1)\n'+cmd\n'-2+3\nnormal\n'-1\n"
+	if string(formulaTSV) != wantFormulaTSV {
+		t.Fatalf("formula TSV export = %q, want %q", formulaTSV, wantFormulaTSV)
 	}
 	markdownData, err := databaseResultMarkdownExport(result)
 	if err != nil {
@@ -537,6 +549,30 @@ func TestDatabaseExportRequiresExportableRows(t *testing.T) {
 	window.browseTable, window.client = "users", &fakeDatabaseClient{kind: dbclient.MySQL}
 	if !window.exportScopeAvailable() {
 		t.Fatal("scoped export was hidden for a browsed table")
+	}
+}
+
+// TestDatabaseExportFormatsMatchAcrossEntries checks the toolbar picker and the
+// export menu read one format list: JSONL is always offered, SQL only for
+// MySQL, and every listed format is a case the exporter implements.
+func TestDatabaseExportFormatsMatchAcrossEntries(t *testing.T) {
+	mysql := &databaseWindow{profile: databaseProfile{Kind: dbclient.MySQL}, browseTable: "users"}
+	if got := strings.Join(mysql.databaseExportFormats(), ","); got != "csv,json,jsonl,tsv,markdown,sql" {
+		t.Fatalf("MySQL export formats = %q", got)
+	}
+	redis := &databaseWindow{profile: databaseProfile{Kind: dbclient.Redis}}
+	if got := strings.Join(redis.databaseExportFormats(), ","); got != "csv,json,jsonl,tsv,markdown" {
+		t.Fatalf("Redis export formats = %q", got)
+	}
+	result := dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}
+	implemented := map[string]bool{"csv": true, "json": true, "jsonl": true, "tsv": true, "markdown": true, "sql": true}
+	for _, format := range mysql.databaseExportFormats() {
+		if !implemented[format] {
+			t.Fatalf("format %q is listed but not implemented by exportResultData", format)
+		}
+	}
+	if _, err := databaseResultSQL(databaseQualifiedMySQLTable("app", "users"), result); err != nil {
+		t.Fatalf("SQL export was rejected for a browsed table: %v", err)
 	}
 }
 
@@ -670,6 +706,344 @@ func TestDatabaseExportRejectsTruncationAndUnavailableSQLBeforePicker(t *testing
 	}
 }
 
+func newScopedExportTestWindow(t *testing.T, state *State, client databaseClient) (*databaseWindow, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &databaseWindow{
+		owner: state, profile: databaseProfile{ID: "database_scoped_export_test", Name: "Local", Kind: dbclient.MySQL},
+		client: client, ctx: ctx, cancel: cancel,
+		browserTab: databaseBrowserData, exportScope: "filtered", exportFormat: "sql",
+		browseDatabase: "app", browseTable: "users",
+		result:        dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}},
+		resultColumns: []string{"id", "name"},
+	}
+	w.dataPage = newDatabasePageResult()
+	w.dataPage.browseDatabase, w.dataPage.browseTable = "app", "users"
+	w.dataPage.result = cloneDatabaseResult(w.result)
+	w.dataPage.resultColumns = slices.Clone(w.resultColumns)
+	w.loadPageResult(&w.dataPage)
+	return w, cancel
+}
+
+func TestDatabaseScopedExportUsesOriginatingSnapshotAfterPageAndTableSwitch(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	posted := make(chan func(), 4)
+	state.options.Post = func(run func()) { posted <- run }
+	savePath := filepath.Join(t.TempDir(), "users.sql")
+	state.options.SaveFile = func(app.SaveFileOptions) (string, error) { return savePath, nil }
+	started := make(chan string, 1)
+	release := make(chan struct{})
+	client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		started <- statement
+		select {
+		case <-release:
+			return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}}, nil
+		case <-ctx.Done():
+			return dbclient.Result{}, ctx.Err()
+		}
+	}
+	w, cancel := newScopedExportTestWindow(t, state, client)
+	defer cancel()
+	w.filterApplied = "Ada"
+	w.exportResult("sql")
+	statement := <-started
+	if !strings.Contains(statement, "`app`.`users`") || !strings.Contains(statement, "LIKE") {
+		t.Fatalf("scoped export statement = %q", statement)
+	}
+	if !w.dataExport.running || !w.activeExportLoading() {
+		t.Fatal("scoped export did not mark the data page task running")
+	}
+
+	w.dataPage = newDatabasePageResult()
+	w.dataPage.browseDatabase, w.dataPage.browseTable = "app", "orders"
+	w.dataPage.result = dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"9"}}}
+	w.dataPage.resultColumns = []string{"id"}
+	w.loadPageResult(&w.dataPage)
+	w.sqlPage = newDatabasePageResult()
+	w.sqlPage.result = dbclient.Result{Columns: []string{"q"}, Rows: [][]string{{"keep"}}}
+	w.sqlPage.resultColumns = []string{"q"}
+	w.sqlPage.actionError = "query error kept"
+	w.setBrowserTab(databaseBrowserSQL)
+	if w.actionError != "query error kept" {
+		t.Fatalf("query page error changed before export completion: %q", w.actionError)
+	}
+
+	close(release)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("scoped export completion was not posted")
+	}
+	data, err := os.ReadFile(savePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "INSERT INTO `app`.`users`") || strings.Contains(string(data), "orders") {
+		t.Fatalf("SQL export used the wrong table snapshot:\n%s", data)
+	}
+	if w.browserTab != databaseBrowserSQL || w.sqlPage.actionError != "query error kept" || w.actionError != "query error kept" {
+		t.Fatalf("query page error was overwritten: tab=%v page=%q shared=%q", w.browserTab, w.sqlPage.actionError, w.actionError)
+	}
+	if len(w.result.Rows) != 1 || len(w.result.Rows[0]) != 1 || w.result.Rows[0][0] != "keep" {
+		t.Fatalf("visible query result was overwritten: %#v", w.result.Rows)
+	}
+	if w.dataExport.running || w.activeExportLoading() {
+		t.Fatal("scoped export task remained running after completion")
+	}
+}
+
+func TestDatabaseScopedExportDoesNotLockOrOverwriteQueryPage(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	posted := make(chan func(), 4)
+	state.options.Post = func(run func()) { posted <- run }
+	dir := t.TempDir()
+	saveCalls := 0
+	state.options.SaveFile = func(options app.SaveFileOptions) (string, error) {
+		saveCalls++
+		return filepath.Join(dir, "export."+options.DefaultExtension), nil
+	}
+	started := make(chan string, 1)
+	release := make(chan struct{})
+	client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		started <- statement
+		select {
+		case <-release:
+			return dbclient.Result{Columns: []string{"id", "name"}, Rows: [][]string{{"1", "Ada"}}}, nil
+		case <-ctx.Done():
+			return dbclient.Result{}, ctx.Err()
+		}
+	}
+	w, cancel := newScopedExportTestWindow(t, state, client)
+	defer cancel()
+	w.exportResult("json")
+	<-started
+	if !w.dataExport.running {
+		t.Fatal("data export task did not start")
+	}
+
+	w.sqlPage = newDatabasePageResult()
+	w.sqlPage.result = dbclient.Result{Columns: []string{"q"}, Rows: [][]string{{"query-row"}}}
+	w.sqlPage.resultColumns = []string{"q"}
+	w.setBrowserTab(databaseBrowserSQL)
+	if w.activeExportLoading() {
+		t.Fatal("data page export locked the query page export entry")
+	}
+	w.exportResult("jsonl")
+	if saveCalls != 1 || w.sqlPage.actionError != "" || !strings.Contains(state.status, "export.jsonl") {
+		t.Fatalf("query page export while data export ran: saves=%d error=%q status=%q", saveCalls, w.sqlPage.actionError, state.status)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "export.jsonl"))
+	if err != nil || !strings.Contains(string(data), "query-row") {
+		t.Fatalf("query page export file = %q, err=%v", data, err)
+	}
+	if !w.dataExport.running {
+		t.Fatal("query page export cleared the data page task")
+	}
+
+	w.result.ValueTruncated = true
+	w.sqlPage.result.ValueTruncated = true
+	w.exportResult("jsonl")
+	if saveCalls != 1 || w.sqlPage.actionError != state.messages.Database.ExportTruncated || w.actionError != state.messages.Database.ExportTruncated {
+		t.Fatalf("query page export failure: saves=%d page=%q shared=%q", saveCalls, w.sqlPage.actionError, w.actionError)
+	}
+	if w.dataPage.actionError != "" {
+		t.Fatalf("query page export failure touched data page error: %q", w.dataPage.actionError)
+	}
+
+	close(release)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("data export completion was not posted")
+	}
+	if saveCalls != 2 || w.dataExport.running || w.activeExportLoading() {
+		t.Fatalf("data export completion: saves=%d running=%v active=%v", saveCalls, w.dataExport.running, w.activeExportLoading())
+	}
+	if w.sqlPage.actionError != state.messages.Database.ExportTruncated || w.actionError != state.messages.Database.ExportTruncated {
+		t.Fatalf("data export completion overwrote query page error: page=%q shared=%q", w.sqlPage.actionError, w.actionError)
+	}
+}
+
+func TestDatabaseScopedExportStaleGenerationClearsLoadingAndSkipsSave(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	posted := make(chan func(), 4)
+	state.options.Post = func(run func()) { posted <- run }
+	saveCalls := 0
+	state.options.SaveFile = func(app.SaveFileOptions) (string, error) {
+		saveCalls++
+		return filepath.Join(t.TempDir(), "result.sql"), nil
+	}
+	started := make(chan string, 1)
+	release := make(chan struct{})
+	client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		started <- statement
+		<-release
+		return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+	}
+	w, cancel := newScopedExportTestWindow(t, state, client)
+	defer cancel()
+	w.exportResult("sql")
+	<-started
+	w.generation++
+	close(release)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("stale export completion was not posted")
+	}
+	if w.dataExport.running || w.activeExportLoading() {
+		t.Fatal("export loading stayed stuck after generation changed")
+	}
+	if saveCalls != 0 || w.dataPage.actionError != "" || w.actionError != "" {
+		t.Fatalf("stale export updated state: saves=%d page=%q shared=%q", saveCalls, w.dataPage.actionError, w.actionError)
+	}
+
+	w.exportResult("sql")
+	<-started
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("new export completion was not posted")
+	}
+	if saveCalls != 1 || w.dataExport.running {
+		t.Fatalf("new export after generation change: saves=%d running=%v", saveCalls, w.dataExport.running)
+	}
+}
+
+func TestDatabaseScopedExportCancelInterruptsAndIgnoresStaleCompletion(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	posted := make(chan func(), 4)
+	state.options.Post = func(run func()) { posted <- run }
+	saveCalls := 0
+	state.options.SaveFile = func(app.SaveFileOptions) (string, error) {
+		saveCalls++
+		return filepath.Join(t.TempDir(), "result.sql"), nil
+	}
+	startedFirst := make(chan string, 1)
+	firstDone := make(chan struct{}, 1)
+	first := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	first.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		startedFirst <- statement
+		<-ctx.Done()
+		firstDone <- struct{}{}
+		return dbclient.Result{}, ctx.Err()
+	}
+	w, cancel := newScopedExportTestWindow(t, state, first)
+	defer cancel()
+	w.exportResult("sql")
+	<-startedFirst
+	w.cancelCommand()
+	if w.dataExport.running || w.activeExportLoading() {
+		t.Fatal("cancel did not clear export loading")
+	}
+	if w.dataPage.actionError != state.messages.Database.ExportInterrupted || w.actionError != state.messages.Database.ExportInterrupted {
+		t.Fatalf("cancel interruption notice: page=%q shared=%q", w.dataPage.actionError, w.actionError)
+	}
+	select {
+	case <-firstDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled export query did not stop")
+	}
+	var staleRun func()
+	select {
+	case staleRun = <-posted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled export completion was not posted")
+	}
+
+	startedSecond := make(chan string, 1)
+	releaseSecond := make(chan struct{})
+	second := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	second.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		startedSecond <- statement
+		select {
+		case <-releaseSecond:
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"2"}}}, nil
+		case <-ctx.Done():
+			return dbclient.Result{}, ctx.Err()
+		}
+	}
+	w.client = second
+	w.exportResult("sql")
+	<-startedSecond
+	if !w.dataExport.running {
+		t.Fatal("new export did not start after cancel")
+	}
+	staleRun()
+	if !w.dataExport.running || saveCalls != 0 {
+		t.Fatalf("stale completion affected new export: running=%v saves=%d", w.dataExport.running, saveCalls)
+	}
+	close(releaseSecond)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("new export completion was not posted")
+	}
+	if w.dataExport.running || saveCalls != 1 || w.dataPage.actionError != "" || w.actionError != "" {
+		t.Fatalf("new export completion: running=%v saves=%d page=%q shared=%q", w.dataExport.running, saveCalls, w.dataPage.actionError, w.actionError)
+	}
+}
+
+func TestDatabaseScopedExportCloseCancelsWithoutNotice(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.status = "keep status"
+	posted := make(chan func(), 4)
+	state.options.Post = func(run func()) { posted <- run }
+	saveCalls := 0
+	state.options.SaveFile = func(app.SaveFileOptions) (string, error) {
+		saveCalls++
+		return filepath.Join(t.TempDir(), "result.sql"), nil
+	}
+	started := make(chan string, 1)
+	done := make(chan struct{}, 1)
+	client := &scriptedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string, limit int) (dbclient.Result, error) {
+		started <- statement
+		<-ctx.Done()
+		done <- struct{}{}
+		return dbclient.Result{}, ctx.Err()
+	}
+	w, cancel := newScopedExportTestWindow(t, state, client)
+	defer cancel()
+	w.exportResult("sql")
+	<-started
+	w.closed = true
+	w.cancelCommand()
+	if w.dataExport.running || w.activeExportLoading() {
+		t.Fatal("close did not clear export loading")
+	}
+	if w.dataPage.actionError != "" || w.actionError != "" || state.status != "keep status" {
+		t.Fatalf("close wrote export notice: page=%q shared=%q status=%q", w.dataPage.actionError, w.actionError, state.status)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closed export query did not stop")
+	}
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(2 * time.Second):
+		t.Fatal("closed export completion was not posted")
+	}
+	if saveCalls != 0 || w.dataExport.running {
+		t.Fatalf("closed export completion saved or revived task: saves=%d running=%v", saveCalls, w.dataExport.running)
+	}
+}
+
 func TestDatabaseNativeWindowExportsSelectedFormatsAtWorkingSize(t *testing.T) {
 	withRemoteWindowApplication(t, func(application *app.Application, host *remoteWindowHost) {
 		state := newTestState(t, testOptions(t))
@@ -790,6 +1164,9 @@ func (client *scriptedDatabaseClient) Exec(context.Context, string) (dbclient.Re
 }
 func (client *scriptedDatabaseClient) ExecParams(context.Context, string, ...any) (dbclient.Result, error) {
 	return dbclient.Result{}, errors.New("unexpected parameterized write")
+}
+func (client *scriptedDatabaseClient) ExecTransaction(context.Context, []dbclient.Statement, func(int, dbclient.Result) error) ([]dbclient.Result, error) {
+	return nil, errors.New("unexpected transaction")
 }
 func (client *scriptedDatabaseClient) Close() error        { return nil }
 func (client *scriptedDatabaseClient) Kind() dbclient.Kind { return client.kind }
@@ -1004,16 +1381,16 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 		w.rebuildResultColumns()
 		w.table.Select(0)
 		w.runSelectedObject()
-		host.until(t, func() bool { return !w.running && len(navigation.queries) == 1 })
+		host.until(t, func() bool { return !w.running && !w.structureRunning && len(navigation.queries) == 1 })
 		w.table.Select(0)
 		w.inspectSelectedMySQLTable()
-		host.until(t, func() bool { return !w.running && len(navigation.queries) == 4 })
+		host.until(t, func() bool { return !w.running && !w.structureRunning && len(navigation.queries) == 4 })
 		w.schemaMode, w.schemaKind, w.schemaDatabase = true, "mysql-tables", "odd`name"
 		w.result, w.resultColumns = dbclient.Result{Columns: []string{"Tables"}, Rows: [][]string{{"user`table"}}}, []string{"Tables"}
 		w.rebuildResultColumns()
 		w.table.Select(0)
 		w.runSelectedObject()
-		host.until(t, func() bool { return !w.running && len(navigation.queries) == 6 })
+		host.until(t, func() bool { return !w.running && !w.structureRunning && len(navigation.queries) == 7 })
 		wantQueries := []string{
 			"SHOW TABLES FROM `odd``name`",
 			"SHOW FULL COLUMNS FROM `odd``name`.`user``table`",
@@ -1021,6 +1398,7 @@ func TestDatabaseNativeWindowPaintsLibraryControlsAtMinimumSize(t *testing.T) {
 			"SHOW CREATE TABLE `odd``name`.`user``table`",
 			"SELECT COUNT(*) FROM `odd``name`.`user``table`",
 			"SELECT * FROM `odd``name`.`user``table` LIMIT 51 OFFSET 0",
+			"SHOW INDEX FROM `odd``name`.`user``table`",
 		}
 		if !reflect.DeepEqual(navigation.queries, wantQueries) || w.resultError != "" {
 			t.Fatalf("navigation queries=%#v error=%q", navigation.queries, w.resultError)

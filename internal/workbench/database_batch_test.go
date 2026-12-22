@@ -68,22 +68,25 @@ func TestDatabaseBatchReplaceHonorsCaseWholeCellAndNull(t *testing.T) {
 	}
 }
 
-func TestDatabaseBatchDeduplicatesRowsAndReportsConflicts(t *testing.T) {
+func TestDatabaseBatchRejectsDuplicateRowsAndAcceptsExplicitKeys(t *testing.T) {
 	result := databaseBatchTestResult()
 	result.Rows[3] = slices.Clone(result.Rows[0])
 	result.Nulls[3] = slices.Clone(result.Nulls[0])
 	plan, err := databaseBuildBatchPlan("`app`.`users`", result, []int{0, 0}, databaseBatchModeDelete, "", nil, "", "", false, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.selected != 1 || len(plan.operations) != 1 || plan.conflicts != 1 {
-		t.Fatalf("duplicate delete plan = %+v", plan)
-	}
-	if plan.operations[0].statement != "DELETE FROM `app`.`users` WHERE `id` <=> ? AND `name` <=> ?" {
-		t.Fatalf("delete SQL = %q", plan.operations[0].statement)
+	if !errors.Is(err, errDatabaseRowNotUnique) || plan.selected != 1 || plan.conflicts != 1 || len(plan.operations) != 0 {
+		t.Fatalf("duplicate delete plan = %+v, error=%v", plan, err)
 	}
 	result.Rows[3] = []string{"4", "Ada"}
 	result.Nulls[3] = []bool{false, false}
+	result.KeyColumns = []string{"id"}
+	plan, err = databaseBuildBatchPlan("`app`.`users`", result, []int{0, 1}, databaseBatchModeDelete, "", nil, "", "", false, false)
+	if err != nil || len(plan.operations) != 2 {
+		t.Fatalf("keyed delete plan = %+v, error=%v", plan, err)
+	}
+	if plan.operations[0].statement != "DELETE FROM `app`.`users` WHERE `id` <=> ?" || !reflect.DeepEqual(plan.operations[0].args, []any{"1"}) {
+		t.Fatalf("keyed delete SQL = %q args=%#v", plan.operations[0].statement, plan.operations[0].args)
+	}
+	result.KeyColumns = nil
 	plan, err = databaseBuildBatchPlan("`app`.`users`", result, []int{0}, databaseBatchModeSet, "name", nil, "", "", false, false)
 	if err != nil || len(plan.operations) != 1 {
 		t.Fatalf("NULL plan = %+v, error=%v", plan, err)
@@ -100,7 +103,7 @@ func TestDatabaseBatchDeduplicatesRowsAndReportsConflicts(t *testing.T) {
 	}
 }
 
-func TestDatabaseBatchPartialFailureRefreshesAndReportsFailures(t *testing.T) {
+func TestDatabaseBatchFailureRollsBackAndReportsRow(t *testing.T) {
 	options := testOptions(t)
 	posted := make(chan func(), 16)
 	options.Post = func(run func()) { posted <- run }
@@ -122,22 +125,19 @@ func TestDatabaseBatchPartialFailureRefreshesAndReportsFailures(t *testing.T) {
 		}
 		return dbclient.Result{Affected: 1}, nil
 	}
-	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
-		if strings.HasPrefix(statement, "SELECT COUNT(*)") {
-			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"2"}}}, nil
-		}
-		return dbclient.Result{Columns: result.Columns, Rows: result.Rows[2:]}, nil
+	client.query = func(context.Context, string) (dbclient.Result, error) {
+		t.Fatal("failed transaction refreshed the data page")
+		return dbclient.Result{}, nil
 	}
 	window.client = client
 	window.executeDatabaseBatch(databasePendingWrite{batch: &plan})
-	drainDatabasePosts(t, posted, func() bool {
-		return !window.running && len(client.statements()) == 2 && window.batchResultError != ""
-	})
-	if len(client.written()) != 3 || !strings.Contains(window.batchResultError, "2 statements succeeded, 1 failed") || !strings.Contains(window.batchResultError, "row 2") {
-		t.Fatalf("partial result: writes=%d error=%q", len(client.written()), window.batchResultError)
+	drainDatabasePosts(t, posted, func() bool { return !window.running && window.resultError != "" })
+	want := fmt.Sprintf(state.messages.Database.BatchRollbackFmt, fmt.Sprintf(state.messages.Database.BatchRowFmt, 2), "write denied")
+	if len(client.written()) != 2 || window.resultError != want {
+		t.Fatalf("rolled-back batch: writes=%d error=%q want %q", len(client.written()), window.resultError, want)
 	}
-	if window.resultError != "" || len(window.result.Rows) != 2 || len(state.database.history) != 0 {
-		t.Fatalf("partial refresh: rows=%v error=%q history=%v", window.result.Rows, window.resultError, state.database.history)
+	if window.batchResultError != "" || len(client.statements()) != 0 || len(state.database.history) != 0 {
+		t.Fatalf("rolled-back refresh: queries=%q batchError=%q history=%v", client.statements(), window.batchResultError, state.database.history)
 	}
 }
 
@@ -158,8 +158,9 @@ func TestDatabaseBatchAllFailuresDoNotRefresh(t *testing.T) {
 	window.client = client
 	window.executeDatabaseBatch(databasePendingWrite{batch: &plan})
 	drainDatabasePosts(t, posted, func() bool { return !window.running && window.resultError != "" })
-	if len(client.statements()) != 0 || !strings.Contains(window.resultError, "0 statements succeeded, 1 failed") {
-		t.Fatalf("all-failed batch refreshed: queries=%q error=%q", client.statements(), window.resultError)
+	want := fmt.Sprintf(state.messages.Database.BatchRollbackFmt, fmt.Sprintf(state.messages.Database.BatchRowFmt, 1), "write denied")
+	if len(client.written()) != 1 || len(client.statements()) != 0 || window.resultError != want {
+		t.Fatalf("all-failed batch: writes=%d queries=%q error=%q want %q", len(client.written()), client.statements(), window.resultError, want)
 	}
 }
 
@@ -326,7 +327,7 @@ func TestDatabaseBatchDialogUsesNativeSelectionAndFieldRouting(t *testing.T) {
 				t.Fatalf("confirmation did not preview %q", value)
 			}
 		}
-		if w.pendingWrite == nil || w.pendingWrite.batch == nil || len(w.pendingWrite.batch.operations) != 4 || !strings.Contains(w.pendingWrite.message, "Grace") {
+		if w.pendingWrite == nil || w.pendingWrite.batch == nil || len(w.pendingWrite.batch.operations) != 4 || !strings.Contains(w.pendingWrite.message, "Grace") || !strings.Contains(w.pendingWrite.message, m.BatchAtomicNote) {
 			t.Fatalf("batch confirmation = %+v", w.pendingWrite)
 		}
 		w.act(hitDatabaseWindowCancel)

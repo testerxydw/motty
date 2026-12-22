@@ -165,7 +165,7 @@ func (w *databaseWindow) toggleFavorite() {
 }
 
 func (w *databaseWindow) openFavoriteDialog(id string) {
-	if w.running && id == "" {
+	if w.queryPageRunning() && id == "" {
 		w.failAction(w.owner.messages.Database.LoadQueryRunning)
 		return
 	}
@@ -240,7 +240,7 @@ func (w *databaseWindow) closeFavoriteDialog() {
 
 func (w *databaseWindow) loadLibraryRow() {
 	row, ok := w.selectedLibraryRow()
-	if !ok || w.running {
+	if !ok || w.queryPageRunning() {
 		return
 	}
 	var statement string
@@ -606,7 +606,7 @@ func (w *databaseWindow) declareLibraryDialog() {
 			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		_, selected := w.selectedLibraryRow()
-		if dialogButton(m.LoadQuery, components.ButtonDefault, false).Hit(hitDatabaseWindowLibraryLoad, m.LoadQuery).Disabled(!selected || w.running).Clicked() {
+		if dialogButton(m.LoadQuery, components.ButtonDefault, false).Hit(hitDatabaseWindowLibraryLoad, m.LoadQuery).Disabled(!selected || w.queryPageRunning()).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowLibraryLoad) })
 		}
 	})

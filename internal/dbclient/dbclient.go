@@ -11,6 +11,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -53,6 +54,9 @@ type Result struct {
 	Rows      [][]string
 	Nulls     [][]bool
 	MatchRows [][]any
+	// KeyColumns lists a non-null primary or unique key that uniquely locates
+	// a row in the source table when all columns are present in Columns.
+	KeyColumns []string
 	// NestedCells marks cells encoded as nested values rather than scalar text.
 	// Keys are zero-based row and column indexes.
 	NestedCells map[[2]int]bool
@@ -73,6 +77,7 @@ type Client struct {
 	redis        *redis.Client
 	redisOptions *redis.Options
 	redisConns   *redisConnectionTracker
+	redisDB      atomic.Int32
 	tlsConfig    string
 	dialConfig   string
 	timeout      time.Duration

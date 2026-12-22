@@ -218,3 +218,29 @@ func TestHostPageDatabaseGroupFoldsItsProfiles(t *testing.T) {
 		t.Fatal("the database profile row survived the fold")
 	}
 }
+
+// TestHostPageDatabaseGroupCountStaysWhenFolded checks the group badge counts
+// the matched profiles, not the visible rows: folding must keep the same number
+// the sidebar shows for the same filter.
+func TestHostPageDatabaseGroupCountStaysWhenFolded(t *testing.T) {
+	state := hostPageState(t, 3)
+	state.database.hostPage.expanded = false
+	state.rebuildHostTreeRows()
+	if state.database.hostPage.count != 3 {
+		t.Fatalf("folded group count = %d, want 3", state.database.hostPage.count)
+	}
+	var canvas gfx.Canvas
+	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
+	if state.database.hostPage.count != 3 {
+		t.Fatalf("folded group count = %d, want 3", state.database.hostPage.count)
+	}
+	var found bool
+	for _, line := range canvasTexts(&canvas) {
+		if line == "3" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("folded group badge did not paint the count 3")
+	}
+}

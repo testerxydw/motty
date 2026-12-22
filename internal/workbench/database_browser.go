@@ -120,14 +120,14 @@ func (w *databaseWindow) rebuildBrowserSchemaRows() {
 }
 
 func (w *databaseWindow) refreshBrowserSchema() {
-	if w.client == nil || w.running && !w.browseRunning {
+	if w.client == nil {
 		return
 	}
+	w.setBrowserTab(databaseBrowserData)
 	if w.schemaLoading {
 		w.loadBrowserSchema("")
 		return
 	}
-	w.browserTab = databaseBrowserData
 	if w.profile.Kind == dbclient.Redis {
 		w.loadRedisKeyspace("0", true)
 		return
@@ -136,7 +136,9 @@ func (w *databaseWindow) refreshBrowserSchema() {
 		w.loadBrowserSchema("")
 		return
 	}
-	w.cancelCommand()
+	if w.dataPageRunning() && !w.browseRunning {
+		w.cancelDataPageTask()
+	}
 	w.schemaSerial++
 	w.loadBrowserSchema("")
 	w.browseMySQLData(true)
@@ -168,8 +170,8 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 	tableDatabase := database
 	if tableDatabase == "" {
 		tableDatabase = w.profile.Database
-		if w.browseDatabase != "" {
-			tableDatabase = w.browseDatabase
+		if browseDatabase, _ := w.dataBrowseTarget(); browseDatabase != "" {
+			tableDatabase = browseDatabase
 		}
 	}
 	w.invalidate()
@@ -214,13 +216,17 @@ func (w *databaseWindow) loadBrowserSchema(database string) {
 			}
 			w.rebuildBrowserSchemaRows()
 			if w.schemaError != "" {
-				w.failAction(w.schemaError)
+				if w.browserTab == databaseBrowserData {
+					w.failAction(w.schemaError)
+				} else {
+					w.dataPage.actionError = w.schemaError
+				}
 			} else if database != "" {
 				w.schemaTables[database] = databaseNamesFromResult(result)
 				w.schemaLoaded[database] = true
 				w.rebuildBrowserSchemaRows()
 			}
-			if w.profile.Database != "" && w.browseTable == "" && len(w.schemaTables[w.profile.Database]) > 0 {
+			if _, browseTable := w.dataBrowseTarget(); w.browserTab == databaseBrowserData && w.profile.Database != "" && browseTable == "" && len(w.schemaTables[w.profile.Database]) > 0 {
 				w.selectBrowserTable(w.profile.Database, w.schemaTables[w.profile.Database][0])
 			}
 			w.invalidate()
@@ -285,7 +291,12 @@ func (w *databaseWindow) selectBrowserTable(database, table string) {
 	if database == "" || table == "" || w.client == nil {
 		return
 	}
-	if w.browseDatabase != database || w.browseTable != table {
+	w.setBrowserTab(databaseBrowserData)
+	if w.browserTab == databaseBrowserData {
+		w.storePageResult(&w.dataPage)
+	}
+	changed := w.dataPage.browseDatabase != database || w.dataPage.browseTable != table
+	if changed {
 		w.filterApplied = ""
 		w.filterMode, w.filterAppliedMode = databaseFilterQuick, databaseFilterQuick
 		w.filterConditions, w.appliedConditions = nil, nil
@@ -297,26 +308,76 @@ func (w *databaseWindow) selectBrowserTable(database, table string) {
 		w.filterText.ReplaceRange(text.Range{Start: 0, End: w.filterText.RuneCount()}, "")
 		w.clearMySQLStructure()
 		w.table.ClearSort()
+		w.dataPage.table.ClearSort()
 		w.headerSort = databaseGridSort{}
+		w.dataPage.headerSort = databaseGridSort{}
 		w.clearResultProjection()
-		if w.running && !w.browseRunning {
-			w.cancelCommand()
+		if w.dataPageRunning() && !w.browseRunning {
+			w.cancelDataPageTask()
 		}
 	}
-	w.browseDatabase, w.browseTable = database, table
-	w.browserTab = databaseBrowserData
+	w.dataPage.browseDatabase, w.dataPage.browseTable = database, table
+	if w.browserTab == databaseBrowserData {
+		w.browseDatabase, w.browseTable = database, table
+	}
 	w.pagination.Page = 1
 	w.browseMySQLData(true)
 }
 
-func (w *databaseWindow) browseMySQLData(recordHistory bool) {
-	w.closeDatabaseImport()
-	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL || w.browseDatabase == "" || w.browseTable == "" {
+func (w *databaseWindow) scheduleBrowserPagination(previousPage, previousPageSize int) {
+	database, table := w.dataBrowseTarget()
+	if database == "" || table == "" {
 		return
 	}
-	database, table := w.browseDatabase, w.browseTable
 	page, pageSize := w.pagination.Page, w.pagination.PageSize
-	columns := slices.Clone(w.resultColumns)
+	browseSerial, generation := w.browseSerial, w.generation
+	w.paginationRequest++
+	request := w.paginationRequest
+	run := func() {
+		if w.closed || w.owner.callbacksClosed.Load() || generation != w.generation || request != w.paginationRequest {
+			return
+		}
+		currentDatabase, currentTable := w.dataBrowseTarget()
+		target := currentDatabase == database && currentTable == table && browseSerial == w.browseSerial
+		busy := w.dataPageRunning() && !w.browseRunning
+		if target && w.browserTab == databaseBrowserData && !busy {
+			w.pagination.Page, w.pagination.PageSize = page, pageSize
+			w.browseMySQLData(true)
+			return
+		}
+		if target && w.pagination.Page == page && w.pagination.PageSize == pageSize {
+			w.pagination.Page, w.pagination.PageSize = previousPage, previousPageSize
+		}
+		if target && w.browserTab == databaseBrowserData && busy {
+			w.setPageActionError(databaseBrowserData, w.owner.messages.Database.BrowseBusy)
+		}
+	}
+	if !w.post(generation, run, nil) {
+		w.owner.aiPost(func(*State) { run() })
+	}
+}
+
+func (w *databaseWindow) browseMySQLData(recordHistory bool) {
+	w.closeDatabaseImport()
+	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	dataPage := &w.dataPage
+	if w.browserTab == databaseBrowserData {
+		w.storePageResult(dataPage)
+	}
+	if dataPage.actionError == w.owner.messages.Database.BrowseBusy {
+		dataPage.actionError = ""
+		if w.browserTab == databaseBrowserData {
+			w.actionError = ""
+		}
+	}
+	database, table := w.dataPage.browseDatabase, w.dataPage.browseTable
+	if database == "" || table == "" {
+		return
+	}
+	page, pageSize := w.pagination.Page, w.pagination.PageSize
+	columns := slices.Clone(w.dataPage.resultColumns)
 	conditions := slices.Clone(w.appliedConditions)
 	sorts := slices.Clone(w.appliedSorts)
 	filterMode, filter := w.filterAppliedMode, w.filterApplied
@@ -340,25 +401,25 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 		return
 	}
 	w.filterError, w.sortError = "", ""
-	if w.running {
-		if !w.browseRunning {
-			return
-		}
-		w.cancelCommand()
+	if w.dataPageRunning() {
+		w.cancelDataPageTask()
 	}
 	w.browseSerial++
 	serial := w.browseSerial
 	client, generation := w.client, w.generation
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running, w.browseRunning = cancel, true, true
-	// 浏览结果写进数据页自己的槽；SQL 页的数据不受影响。共享投影由
-	// rebuildResultColumns 从活跃页重建。
-	w.dataPage = newDatabasePageResult()
-	w.dataPage.previewRow, w.dataPage.previewFormatted = -1, true
-	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
-	w.batchResultError = ""
-	w.clearResultProjection()
-	w.schemaMode, w.schemaKind, w.redisCursor = false, "", ""
+	taskSerial := w.startDataTask(cancel)
+	w.browseRunning = true
+	pageResult := newDatabasePageResult()
+	// 刷新是同一份数据的重新加载：滚动位置与排序指示保留，行选择清空。
+	pageResult.table, pageResult.headerSort = dataPage.table, dataPage.headerSort
+	pageResult.table.Selection = nil
+	pageResult.table.Select(-1)
+	pageResult.browseDatabase, pageResult.browseTable = database, table
+	w.dataPage = pageResult
+	if w.browserTab == databaseBrowserData {
+		w.loadPageResult(&w.dataPage)
+	}
 	started := time.Now()
 	w.invalidate()
 	go func() {
@@ -385,20 +446,34 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 			statement = "SELECT * FROM " + qualified + where + order + " LIMIT " + strconv.Itoa(pageSize+1) + " OFFSET " + strconv.Itoa(offset)
 			result, queryErr = client.Query(ctx, statement, pageSize+1)
 		}
+		if queryErr == nil {
+			indexes, indexErr := client.Query(ctx, "SHOW INDEX FROM "+qualified, 10000)
+			if indexErr == nil {
+				result.KeyColumns = databaseMySQLKeyColumns(result.Columns, indexes)
+			}
+		}
 		discard := func() {
-			if !w.closed && serial == w.browseSerial {
-				w.running, w.commandCancel, w.browseRunning = false, nil, false
+			if w.owner.callbacksClosed.Load() {
+				return
+			}
+			if !w.closed && serial == w.browseSerial && taskSerial == w.dataSerial {
+				w.finishDataTask(taskSerial)
+				w.browseRunning = false
 			}
 		}
 		w.post(generation, func() {
 			defer w.drainWriteQueue()
-			if w.closed || generation != w.generation || serial != w.browseSerial {
+			if w.closed || generation != w.generation || serial != w.browseSerial || taskSerial != w.dataSerial {
 				return
 			}
-			w.running, w.commandCancel, w.browseRunning = false, nil, false
-			w.elapsed = time.Since(started)
+			w.finishDataTask(taskSerial)
+			w.browseRunning = false
+			w.dataPage.elapsed = time.Since(started)
 			if queryErr != nil {
-				w.resultError = w.databaseErrorText(queryErr)
+				w.dataPage.error = w.databaseErrorText(queryErr)
+				if w.browserTab == databaseBrowserData {
+					w.loadPageResult(&w.dataPage)
+				}
 				w.invalidate()
 				return
 			}
@@ -413,23 +488,24 @@ func (w *databaseWindow) browseMySQLData(recordHistory bool) {
 				result.Truncated = false
 				result.Notice = ""
 			}
-			w.result, w.resultColumns = result, slices.Clone(result.Columns)
+			w.dataPage.result = result
+			w.dataPage.resultColumns = slices.Clone(result.Columns)
+			w.dataPage.resultTotal = total
+			w.dataPage.resultView = databaseNormalizeColumnView(result.Columns, view)
+			w.dataPage.fromBrowser = true
 			w.rememberMySQLColumns(database, table, result.Columns)
-			w.resultTotal = total
 			w.pagination.Page = page
-			w.appliedSorts = databaseNormalizeSorts(w.resultColumns, sorts)
-			w.sorts = databaseNormalizeSorts(w.resultColumns, w.sorts)
-			w.resultView = databaseNormalizeColumnView(w.resultColumns, view)
-			w.resultFromBrowser = true
-			w.syncColumnWidthSliders(true)
-			// 落盘到数据页的槽：切页与查询都不会丢这份表格。
-			w.storePageResult(&w.dataPage)
+			w.appliedSorts = databaseNormalizeSorts(result.Columns, sorts)
+			w.sorts = databaseNormalizeSorts(result.Columns, w.sorts)
+			if w.browserTab == databaseBrowserData {
+				w.loadPageResult(&w.dataPage)
+				w.syncColumnWidthSliders(true)
+			}
 			if recordHistory {
 				w.owner.recordDatabaseHistory(w.profile.ID, dbclient.MySQL, statement, true, time.Now())
 				w.syncDatabaseLibraryChoices()
 			}
-			w.rebuildResultColumns()
-			w.owner.saveDatabaseColumnView(viewKey.profileID, viewKey.database, viewKey.table, w.resultView, time.Now().Unix())
+			w.owner.saveDatabaseColumnView(viewKey.profileID, viewKey.database, viewKey.table, w.dataPage.resultView, time.Now().Unix())
 			w.invalidate()
 		}, discard)
 	}()
@@ -610,34 +686,102 @@ func (w *databaseWindow) syncHeaderSortState() {
 	}
 	column, descending, active := w.table.Sort()
 	w.headerSort = databaseGridSort{active: active, column: column, descending: descending}
+	w.dataPage.headerSort = w.headerSort
 }
 
-func (w *databaseWindow) showBrowserStructure() {
-	if w.profile.Kind != dbclient.MySQL {
-		return
-	}
-	if w.browserTab == databaseBrowserStructure && w.structureTable != "" {
-		w.showMySQLStructure(w.structureDatabase, w.structureTable)
-		return
-	}
-	database, table := w.browseDatabase, w.browseTable
-	if table == "" {
-		name, ok := w.selectedObjectName()
-		if !ok {
-			return
-		}
-		table = name
-		database = w.schemaDatabase
+func (w *databaseWindow) structureTargetCurrent() bool {
+	return w.client != nil && w.structureDatabase != "" && w.structureTable != "" &&
+		w.structureGeneration == w.generation && sameDatabaseClient(w.structureClient, w.client)
+}
+
+func (w *databaseWindow) structureTarget() (string, string) {
+	if database, table := w.dataBrowseTarget(); table != "" {
 		if database == "" {
 			database = w.profile.Database
 		}
+		return database, table
+	}
+	if w.structureTargetCurrent() {
+		return w.structureDatabase, w.structureTable
+	}
+	return w.profile.Database, ""
+}
+
+func (w *databaseWindow) structureTitleSource() string {
+	if w.structureTargetCurrent() {
+		return databaseQualifiedMySQLTable(w.structureDatabase, w.structureTable)
+	}
+	if database, table := w.dataBrowseTarget(); table != "" {
+		if database == "" {
+			database = w.profile.Database
+		}
+		return databaseQualifiedMySQLTable(database, table)
+	}
+	return ""
+}
+
+func (w *databaseWindow) showBrowserStructure() {
+	if w.profile.Kind != dbclient.MySQL || w.closed || w.client == nil {
+		return
+	}
+	if w.browserTab == databaseBrowserStructure && w.structureTargetCurrent() {
+		w.showMySQLStructure(w.structureDatabase, w.structureTable)
+		return
+	}
+	database, table := w.structureTarget()
+	if table == "" {
+		w.clearMySQLStructure()
+		w.invalidate()
+		return
 	}
 	w.showMySQLStructure(database, table)
 }
 
+func (w *databaseWindow) ensureBrowserStructure() {
+	if w.closed || w.client == nil || w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	database, table := w.structureTarget()
+	if table == "" {
+		if w.structureDatabase != "" || w.structureTable != "" || w.structureRunning || w.structureCompleted {
+			w.clearMySQLStructure()
+			w.invalidate()
+		}
+		return
+	}
+	if w.structureTargetCurrent() && w.structureDatabase == database && w.structureTable == table && (w.structureRunning || w.structureCompleted) {
+		return
+	}
+	w.showMySQLStructure(database, table)
+}
+
+func (w *databaseWindow) resetStructureDialogs() {
+	w.compareSerial++
+	if w.compareCancel != nil {
+		w.compareCancel()
+		w.compareCancel = nil
+	}
+	w.compare = databaseCompareDialog{}
+	w.relationsSerial++
+	if w.relationsCancel != nil {
+		w.relationsCancel()
+		w.relationsCancel = nil
+	}
+	w.relations = databaseRelationsDialog{}
+	w.designer = databaseTableDesigner{}
+}
+
 func (w *databaseWindow) clearMySQLStructure() {
+	w.resetStructureDialogs()
+	w.structureSerial++
+	if w.structureCancel != nil {
+		w.structureCancel()
+		w.structureCancel = nil
+	}
+	w.structureRunning = false
 	w.structureView = databaseStructureFields
 	w.structureDatabase, w.structureTable = "", ""
+	w.structureGeneration, w.structureClient = 0, nil
 	w.structureCompleted = false
 	w.structureElapsed = 0
 	w.structureFieldRows, w.structureIndexRows = nil, nil
@@ -656,21 +800,28 @@ func (w *databaseWindow) syncStructureRows() {
 }
 
 func (w *databaseWindow) showMySQLStructure(database, table string) {
-	if w.closed || w.running || w.client == nil || database == "" || table == "" {
+	if w.closed || w.client == nil || database == "" || table == "" {
 		return
 	}
 	if w.structureDatabase != database || w.structureTable != table {
 		w.clearMySQLStructure()
 	}
-	w.browserTab = databaseBrowserStructure
+	w.resetStructureDialogs()
+	if w.structureCancel != nil {
+		w.structureCancel()
+		w.structureCancel = nil
+	}
 	w.structureDatabase, w.structureTable = database, table
+	w.structureGeneration, w.structureClient = w.generation, w.client
+	w.structureRunning = true
 	w.structureCompleted = false
 	w.structureElapsed = 0
 	client, generation := w.client, w.generation
-	w.commandSerial++
-	serial := w.commandSerial
+	w.structureSerial++
+	serial := w.structureSerial
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running = cancel, true
+	w.structureCancel = cancel
+	w.setBrowserTab(databaseBrowserStructure)
 	qualified := databaseQualifiedMySQLTable(database, table)
 	columnsStatement := "SHOW FULL COLUMNS FROM " + qualified
 	indexesStatement := "SHOW INDEX FROM " + qualified
@@ -692,10 +843,15 @@ func (w *databaseWindow) showMySQLStructure(database, table string) {
 			ddlErr = ctx.Err()
 		}
 		w.post(generation, func() {
-			if w.closed || generation != w.generation || serial != w.commandSerial {
+			if w.closed || generation != w.generation || serial != w.structureSerial {
 				return
 			}
-			w.running, w.commandCancel = false, nil
+			if w.structureCancel != nil {
+				w.structureCancel()
+				w.structureCancel = nil
+			}
+			cancel()
+			w.structureRunning = false
 			w.structureElapsed = time.Since(started)
 			w.structureCompleted = true
 			if columnErr == nil {
@@ -779,6 +935,119 @@ func databaseStructureFieldRows(result dbclient.Result, nullValue string) ([][]s
 		rows = append(rows, values)
 	}
 	return rows, nil
+}
+
+func databaseMySQLKeyColumns(columns []string, indexes dbclient.Result) []string {
+	if len(columns) == 0 || len(indexes.Rows) == 0 || indexes.Truncated || indexes.ValueTruncated {
+		return nil
+	}
+	keyNameCol, err := databaseStructureColumn(indexes, "Key_name")
+	if err != nil {
+		return nil
+	}
+	nonUniqueCol, err := databaseStructureColumn(indexes, "Non_unique")
+	if err != nil {
+		return nil
+	}
+	sequenceCol, err := databaseStructureColumn(indexes, "Seq_in_index")
+	if err != nil {
+		return nil
+	}
+	columnCol, err := databaseStructureColumn(indexes, "Column_name")
+	if err != nil {
+		return nil
+	}
+	nullCol, nullErr := databaseStructureColumn(indexes, "Null")
+	type keyRow struct {
+		sequence int
+		order    int
+		column   string
+	}
+	type keyGroup struct {
+		name    string
+		unique  bool
+		safe    bool
+		invalid bool
+		rows    []keyRow
+	}
+	groups := make(map[string]*keyGroup)
+	order := make([]string, 0)
+	for row := range indexes.Rows {
+		if len(indexes.Rows[row]) != len(indexes.Columns) {
+			return nil
+		}
+		name := databaseResultCell(indexes, row, keyNameCol)
+		if name == "" {
+			return nil
+		}
+		group, ok := groups[name]
+		if !ok {
+			group = &keyGroup{name: name, unique: databaseResultCell(indexes, row, nonUniqueCol) == "0", safe: true}
+			groups[name] = group
+			order = append(order, name)
+		}
+		sequence, seqErr := strconv.Atoi(databaseResultCell(indexes, row, sequenceCol))
+		if seqErr != nil {
+			group.invalid = true
+			continue
+		}
+		column := databaseResultCell(indexes, row, columnCol)
+		if column == "" {
+			group.invalid = true
+			continue
+		}
+		if nullErr == nil && strings.EqualFold(strings.TrimSpace(databaseResultCell(indexes, row, nullCol)), "YES") {
+			group.safe = false
+		}
+		group.rows = append(group.rows, keyRow{sequence: sequence, order: row, column: column})
+	}
+	var best []string
+	bestPrimary, bestName := false, ""
+	for _, name := range order {
+		group := groups[name]
+		if !group.unique || !group.safe || group.invalid || len(group.rows) == 0 {
+			continue
+		}
+		slices.SortStableFunc(group.rows, func(left, right keyRow) int {
+			if left.sequence != right.sequence {
+				return left.sequence - right.sequence
+			}
+			return left.order - right.order
+		})
+		keyColumns := make([]string, 0, len(group.rows))
+		valid := true
+		for _, row := range group.rows {
+			actual := ""
+			for _, column := range columns {
+				if column == row.column || strings.EqualFold(column, row.column) {
+					actual = column
+					break
+				}
+			}
+			if actual == "" || slices.Contains(keyColumns, actual) {
+				valid = false
+				break
+			}
+			keyColumns = append(keyColumns, actual)
+		}
+		if !valid {
+			continue
+		}
+		primary := strings.EqualFold(name, "PRIMARY")
+		if primary {
+			if !bestPrimary || len(keyColumns) < len(best) {
+				best, bestPrimary, bestName = keyColumns, true, name
+			}
+			continue
+		}
+		if bestPrimary {
+			continue
+		}
+		if best == nil || len(keyColumns) < len(best) || len(keyColumns) == len(best) && name < bestName {
+			best, bestName = keyColumns, name
+		}
+	}
+	return best
 }
 
 func databaseStructureIndexRows(result dbclient.Result, yes, no string) ([][]string, error) {

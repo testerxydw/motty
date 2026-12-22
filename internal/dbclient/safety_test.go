@@ -34,6 +34,12 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		{"literal into word", MySQL, "SELECT ' INTO '", false},
 		{"unknown mysql", MySQL, "MYSTERY users", true},
 		{"redis read", Redis, "GET user:1", false},
+		{"redis ping", Redis, "PING", false},
+		{"redis echo", Redis, "ECHO hello", false},
+		{"redis select", Redis, "SELECT 2", true},
+		{"redis auth", Redis, "AUTH user pass", true},
+		{"redis hello", Redis, "HELLO 3", true},
+		{"redis quit", Redis, "QUIT", true},
 		{"redis empty key", Redis, `GET ""`, false},
 		{"redis multi read", Redis, "MGET a b", false},
 		{"redis scan", Redis, "SCAN 0 MATCH user:* COUNT 20", false},
@@ -56,9 +62,11 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 		{"mysql ambiguous quote outfile", MySQL, `SELECT 'x\', 'y\', 'z' INTO OUTFILE '/tmp/x'`, true},
 		{"mysql unambiguous backslash", MySQL, `SELECT 'C:\tmp'`, false},
 		{"mysql executable comment", MySQL, "SELECT 1 /*! INTO OUTFILE '/tmp/users' */", true},
-		{"mysql dollar literal", MySQL, "SELECT $$DELETE FROM users$$", false},
-		{"mysql write after dollar literal", MySQL, "SELECT $$/* comment */$$; DELETE FROM users", true},
-		{"mysql unterminated dollar literal", MySQL, "SELECT $$DELETE FROM users", true},
+		{"mysql dollar identifier outfile", MySQL, "SELECT $$ INTO OUTFILE '/tmp/x' FROM t AS $$", true},
+		{"mysql dollar identifier containing delete letters", MySQL, "SELECT $$DELETE FROM users$$", false},
+		{"mysql dollar identifier split write", MySQL, "SELECT $a$ FROM t; DELETE FROM u WHERE id = $a$", true},
+		{"mysql dollar identifiers read", MySQL, "SELECT $a$, $$ FROM t", false},
+		{"mysql write after dollar identifiers", MySQL, "SELECT $$/* comment */$$; DELETE FROM users", true},
 		{"mysql unterminated comment", MySQL, "SELECT 1 /* DROP TABLE users", true},
 		{"mysql hash comment eof", MySQL, "# DROP TABLE users", true},
 		{"mysql dash comment eof", MySQL, "-- DROP TABLE users", true},
@@ -73,6 +81,26 @@ func TestStatementNeedsConfirmation(t *testing.T) {
 				t.Fatalf("StatementMayWrite(%q) = %v, want %v", test.statement, got, test.want)
 			}
 		})
+	}
+}
+
+func TestRedisSessionCommand(t *testing.T) {
+	tests := map[string]string{
+		"SELECT 2":          "SELECT",
+		"  select 2  ":      "SELECT",
+		`"SELECT" 2`:        "SELECT",
+		"AUTH user pass":    "AUTH",
+		"hello 3":           "HELLO",
+		"QUIT":              "QUIT",
+		"GET key":           "",
+		"":                  "",
+		`SELECT "unclosed`:  "",
+		`GET "unterminated`: "",
+	}
+	for statement, want := range tests {
+		if got := RedisSessionCommand(statement); got != want {
+			t.Errorf("RedisSessionCommand(%q) = %q, want %q", statement, got, want)
+		}
 	}
 }
 

@@ -473,18 +473,27 @@ func quoteRedisArgument(value string) string {
 	return quoted.String()
 }
 
+// databaseCSVCell applies the spreadsheet formula guard and also guards values
+// starting with a quote or backslash. Import only strips a leading quote when
+// the next character forms a guarded sequence, so every string value roundtrips
+// and a literal \N stays distinct from the unguarded NULL marker.
 func databaseCSVCell(value string) string {
 	trimmed := strings.TrimLeft(value, " \t\r\n")
 	if trimmed == "" {
 		return value
 	}
 	switch trimmed[0] {
-	case '=', '+', '-', '@', '\t', '\r', '\n':
+	case '=', '+', '-', '@', '\t', '\r', '\n', '\\', '\'':
 		return "'" + value
 	default:
 		return value
 	}
 }
+
+// databaseNullMarker follows the MySQL LOAD DATA convention: \N means NULL and
+// cannot appear as a literal value from the server, keeping the roundtrip
+// reversible.
+const databaseNullMarker = `\N`
 
 func databaseResultCSV(result dbclient.Result) ([]byte, error) {
 	var data bytes.Buffer
@@ -500,7 +509,8 @@ func databaseResultCSV(result dbclient.Result) ([]byte, error) {
 		values := make([]string, len(row))
 		for index, value := range row {
 			if databaseResultIsNull(result, rowIndex, index) {
-				value = ""
+				values[index] = databaseNullMarker
+				continue
 			}
 			values[index] = databaseCSVCell(value)
 		}
@@ -546,33 +556,35 @@ func databaseResultJSONL(result dbclient.Result) ([]byte, error) {
 
 func databaseResultTSVExport(result dbclient.Result) ([]byte, error) {
 	var data bytes.Buffer
-	writeRow := func(cells []string) {
-		for index, cell := range cells {
-			if index > 0 {
-				data.WriteByte('\t')
-			}
-			data.WriteString(databaseTSVCell(cell))
-		}
-		data.WriteByte('\n')
+	// TSV uses the same encoding/csv quoting as CSV with a tab delimiter, so
+	// exported files re-import through one parser without ad-hoc escaping.
+	writer := csv.NewWriter(&data)
+	writer.Comma = '\t'
+	columns := make([]string, len(result.Columns))
+	for index, column := range result.Columns {
+		columns[index] = databaseCSVCell(column)
 	}
-	writeRow(result.Columns)
+	if err := writer.Write(columns); err != nil {
+		return nil, err
+	}
 	for rowIndex, row := range result.Rows {
-		cells := make([]string, len(row))
+		values := make([]string, len(row))
 		for index, value := range row {
 			if databaseResultIsNull(result, rowIndex, index) {
-				value = ""
+				values[index] = databaseNullMarker
+				continue
 			}
-			cells[index] = value
+			values[index] = databaseCSVCell(value)
 		}
-		writeRow(cells)
+		if err := writer.Write(values); err != nil {
+			return nil, err
+		}
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return nil, err
 	}
 	return data.Bytes(), nil
-}
-
-// databaseTSVCell keeps one value on one TSV line: tabs and line breaks become
-// their escaped forms, and NULL is written as an empty cell by the caller.
-func databaseTSVCell(value string) string {
-	return strings.NewReplacer("\t", `\t`, "\r", `\r`, "\n", `\n`).Replace(value)
 }
 
 func databaseResultMarkdownExport(result dbclient.Result) ([]byte, error) {
@@ -635,90 +647,257 @@ func validateDatabaseResultExport(result dbclient.Result) error {
 	return nil
 }
 
+type databaseExportRequest struct {
+	tab           databaseBrowserTab
+	kind          dbclient.Kind
+	database      string
+	table         string
+	profileName   string
+	scope         string
+	format        string
+	result        dbclient.Result
+	resultColumns []string
+	filterMode    databaseFilterMode
+	filter        string
+	conditions    []databaseFilterCondition
+	sorts         []databaseSortSpec
+}
+
+func (w *databaseWindow) exportTask(tab databaseBrowserTab) *databaseExportTask {
+	if tab == databaseBrowserSQL {
+		return &w.sqlExport
+	}
+	return &w.dataExport
+}
+
+func (w *databaseWindow) activeExportLoading() bool {
+	return w.exportTask(w.resultTab()).running
+}
+
+func (w *databaseWindow) anyExportRunning() bool {
+	return w.dataExport.running || w.sqlExport.running
+}
+
+func (w *databaseWindow) cancelExports() []databaseBrowserTab {
+	w.exportSerial++
+	var interrupted []databaseBrowserTab
+	for _, tab := range []databaseBrowserTab{databaseBrowserData, databaseBrowserSQL} {
+		task := w.exportTask(tab)
+		if task.cancel != nil {
+			task.cancel()
+		}
+		if task.running {
+			interrupted = append(interrupted, tab)
+		}
+		*task = databaseExportTask{}
+	}
+	return interrupted
+}
+
+func (w *databaseWindow) cancelPageExport(tab databaseBrowserTab) {
+	task := w.exportTask(tab)
+	if task.cancel != nil {
+		task.cancel()
+	}
+	*task = databaseExportTask{}
+}
+
+func (w *databaseWindow) notifyExportInterrupted(tabs []databaseBrowserTab) {
+	if len(tabs) == 0 || w.closed {
+		return
+	}
+	message := w.owner.messages.Database.ExportInterrupted
+	for _, tab := range tabs {
+		w.setPageActionError(tab, message)
+	}
+}
+
+func (w *databaseWindow) setPageActionError(tab databaseBrowserTab, message string) {
+	w.pageResult(tab).actionError = message
+	if w.browserTab == tab {
+		w.actionError = message
+	}
+	w.owner.status = message
+	w.invalidate()
+}
+
+func (w *databaseWindow) clearPageActionError(tab databaseBrowserTab) {
+	w.pageResult(tab).actionError = ""
+	if w.browserTab == tab {
+		w.actionError = ""
+	}
+	w.invalidate()
+}
+
+func cloneDatabaseResult(result dbclient.Result) dbclient.Result {
+	result.Columns = slices.Clone(result.Columns)
+	result.KeyColumns = slices.Clone(result.KeyColumns)
+	if len(result.Rows) > 0 {
+		rows := make([][]string, len(result.Rows))
+		for index := range result.Rows {
+			rows[index] = slices.Clone(result.Rows[index])
+		}
+		result.Rows = rows
+	}
+	if len(result.Nulls) > 0 {
+		nulls := make([][]bool, len(result.Nulls))
+		for index := range result.Nulls {
+			nulls[index] = slices.Clone(result.Nulls[index])
+		}
+		result.Nulls = nulls
+	}
+	if len(result.MatchRows) > 0 {
+		rows := make([][]any, len(result.MatchRows))
+		for index := range result.MatchRows {
+			rows[index] = slices.Clone(result.MatchRows[index])
+		}
+		result.MatchRows = rows
+	}
+	if result.NestedCells != nil {
+		cells := make(map[[2]int]bool, len(result.NestedCells))
+		for cell, nested := range result.NestedCells {
+			cells[cell] = nested
+		}
+		result.NestedCells = cells
+	}
+	return result
+}
+
+func (w *databaseWindow) captureExportRequest(tab databaseBrowserTab, format string) databaseExportRequest {
+	return databaseExportRequest{
+		tab: tab, format: format, kind: w.profile.Kind, profileName: w.profile.Name,
+		database: w.browseDatabase, table: w.browseTable, scope: w.exportScope,
+		result: cloneDatabaseResult(w.result), resultColumns: slices.Clone(w.resultColumns),
+		filterMode: w.filterAppliedMode, filter: w.filterApplied,
+		conditions: slices.Clone(w.appliedConditions), sorts: slices.Clone(w.appliedSorts),
+	}
+}
+
 func (w *databaseWindow) canScopeExport() bool {
-	return w.profile.Kind == dbclient.MySQL && w.browseTable != "" && w.client != nil && !w.running && !w.exportLoading
+	return w.profile.Kind == dbclient.MySQL && w.browseTable != "" && w.client != nil && !w.activePageRunning() && !w.activeExportLoading()
 }
 
 func (w *databaseWindow) exportResult(format string) {
 	if format == "" {
 		format = "csv"
 	}
+	tab := w.resultTab()
+	if w.exportTask(tab).running {
+		return
+	}
 	if w.canScopeExport() && w.exportScope != "" && w.exportScope != "current" {
 		w.exportScopedResult(format)
 		return
 	}
-	w.exportResultData(format, w.result)
+	w.exportResultData(w.captureExportRequest(tab, format))
 }
 
-// exportResultData writes the given result; scoped exports reuse it after
-// loading their own rows.
 // exportScopedResult loads filtered or whole-table rows with a read-only SELECT
 // and then reuses the normal export path.
 func (w *databaseWindow) exportScopedResult(format string) {
-	if w.exportLoading {
+	if w.closed || w.client == nil {
 		return
 	}
-	statement, err := w.exportScopeStatement()
+	tab := w.resultTab()
+	task := w.exportTask(tab)
+	if task.running {
+		return
+	}
+	request := w.captureExportRequest(tab, format)
+	statement, err := request.scopeStatement()
 	if err != nil {
-		w.failAction(fmt.Sprintf(w.owner.messages.Database.ExportFailedFmt, err))
+		w.setPageActionError(tab, fmt.Sprintf(w.owner.messages.Database.ExportFailedFmt, err))
 		return
 	}
 	client, generation := w.client, w.generation
-	w.exportLoading = true
+	w.exportSerial++
+	serial := w.exportSerial
+	ctx, cancel := context.WithCancel(w.ctx)
+	task.running, task.serial, task.cancel = true, serial, cancel
 	w.invalidate()
 	go func() {
-		result, err := runDatabaseCommand(w.ctx, client, dbclient.MySQL, statement, databaseExportRowLimit)
-		w.post(generation, func() {
-			w.exportLoading = false
+		defer cancel()
+		result, err := runDatabaseCommand(ctx, client, dbclient.MySQL, statement, databaseExportRowLimit)
+		finish := func() bool {
+			if w.owner.callbacksClosed.Load() {
+				return false
+			}
+			task := w.exportTask(tab)
+			if task.serial != serial {
+				return false
+			}
+			cancel := task.cancel
+			*task = databaseExportTask{}
+			if cancel != nil {
+				cancel()
+			}
+			return true
+		}
+		update := func() {
+			if w.closed || generation != w.generation || !finish() {
+				return
+			}
+			request.result = result
 			m := w.owner.messages.Database
 			if err != nil {
-				w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+				if errors.Is(err, context.Canceled) {
+					w.setPageActionError(tab, m.ExportInterrupted)
+				} else {
+					w.setPageActionError(tab, fmt.Sprintf(m.ExportFailedFmt, err))
+				}
 			} else if result.Truncated {
-				w.failAction(m.ExportScopeTruncated)
+				w.setPageActionError(tab, m.ExportScopeTruncated)
 			} else {
-				w.exportResultData(format, result)
+				w.exportResultData(request)
 			}
 			w.invalidate()
-		}, nil)
+		}
+		w.post(generation, update, func() { finish() })
 	}()
 }
 
-func (w *databaseWindow) exportScopeStatement() (string, error) {
-	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
+func (request databaseExportRequest) scopeStatement() (string, error) {
+	table := databaseQualifiedMySQLTable(request.database, request.table)
 	limit := " LIMIT " + strconv.Itoa(databaseExportRowLimit+1)
-	if w.exportScope == "table" {
+	if request.scope == "table" {
 		return "SELECT * FROM " + table + limit, nil
 	}
-	columns := slices.Clone(w.resultColumns)
-	where := databaseBrowserFilterWhere(columns, w.filterApplied)
-	if w.filterAppliedMode == databaseFilterColumns {
-		conditions, err := databaseConditionsWhere(columns, w.appliedConditions)
+	columns := slices.Clone(request.resultColumns)
+	where := databaseBrowserFilterWhere(columns, request.filter)
+	if request.filterMode == databaseFilterColumns {
+		conditions, err := databaseConditionsWhere(columns, request.conditions)
 		if err != nil {
 			return "", err
 		}
 		where = conditions
 	}
-	order, err := databaseSortsOrder(columns, w.appliedSorts)
+	order, err := databaseSortsOrder(columns, request.sorts)
 	if err != nil {
 		return "", err
 	}
 	return "SELECT * FROM " + table + where + order + limit, nil
 }
 
-func (w *databaseWindow) exportResultData(format string, result dbclient.Result) {
+func (w *databaseWindow) exportScopeStatement() (string, error) {
+	return w.captureExportRequest(w.resultTab(), "").scopeStatement()
+}
+
+// exportResultData writes the snapshot captured when the export was started.
+func (w *databaseWindow) exportResultData(request databaseExportRequest) {
+	result := request.result
 	if len(result.Columns) == 0 || len(result.Rows) == 0 {
 		return
 	}
 	m := w.owner.messages.Database
 	if result.ValueTruncated {
-		w.failAction(m.ExportTruncated)
+		w.setPageActionError(request.tab, m.ExportTruncated)
 		return
 	}
 	if err := validateDatabaseResultExport(result); err != nil {
-		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+		w.setPageActionError(request.tab, fmt.Sprintf(m.ExportFailedFmt, err))
 		return
 	}
-	format = strings.ToLower(strings.TrimSpace(format))
+	format := strings.ToLower(strings.TrimSpace(request.format))
 	var data []byte
 	var err error
 	switch format {
@@ -733,34 +912,34 @@ func (w *databaseWindow) exportResultData(format string, result dbclient.Result)
 	case "markdown":
 		data, err = databaseResultMarkdownExport(result)
 	case "sql":
-		if w.profile.Kind != dbclient.MySQL || w.browseTable == "" {
-			w.failAction(m.ExportSQLUnavailable)
+		if request.kind != dbclient.MySQL || request.table == "" {
+			w.setPageActionError(request.tab, m.ExportSQLUnavailable)
 			return
 		}
-		data, err = databaseResultSQL(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), result)
+		data, err = databaseResultSQL(databaseQualifiedMySQLTable(request.database, request.table), result)
 	default:
 		err = fmt.Errorf("unsupported export format %q", format)
 	}
 	if err != nil {
-		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+		w.setPageActionError(request.tab, fmt.Sprintf(m.ExportFailedFmt, err))
 		return
 	}
 	path, err := w.owner.options.SaveFile(app.SaveFileOptions{
-		Title: m.Export, SuggestedName: exportFileName(w.profile.Name, "query-result", format, time.Now()),
+		Title: m.Export, SuggestedName: exportFileName(request.profileName, "query-result", format, time.Now()),
 		DefaultExtension: format, Filters: []app.FileFilter{{Name: strings.ToUpper(format), Pattern: "*." + format}},
 	})
 	if errors.Is(err, app.ErrCanceled) || err == nil && path == "" {
 		return
 	}
 	if err != nil {
-		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+		w.setPageActionError(request.tab, fmt.Sprintf(m.ExportFailedFmt, err))
 		return
 	}
 	if err := writePrivateAtomic(path, data); err != nil {
-		w.failAction(fmt.Sprintf(m.ExportFailedFmt, err))
+		w.setPageActionError(request.tab, fmt.Sprintf(m.ExportFailedFmt, err))
 		return
 	}
-	w.actionError = ""
+	w.clearPageActionError(request.tab)
 	w.owner.status = fmt.Sprintf(m.ExportedFmt, path)
 	if format == "csv" {
 		w.owner.status += " " + m.ExportCSVNullHint

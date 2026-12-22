@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -151,6 +152,90 @@ func TestDatabaseRedisEditorRequiresFreshBaseline(t *testing.T) {
 	w.submitRedisEditor(databaseRedisHashSave)
 	if !w.confirmQuery || w.pendingWrite == nil {
 		t.Fatal("Redis write was rejected with a valid baseline")
+	}
+}
+
+// 写失败后旧基线仍有效：错误展示后编辑器恢复可编辑，允许直接重试；
+// 写成功但详情加载失败时基线失效，重载入口能重建基线恢复输入。
+func TestDatabaseRedisEditorRecoversFromWriteAndDetailFailures(t *testing.T) {
+	var failWrites atomic.Bool
+	failDetail := atomic.Bool{}
+	client := &sessionDatabaseClient{kind: dbclient.Redis}
+	client.exec = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "EVAL ") {
+			if failWrites.Load() {
+				return dbclient.Result{}, errors.New("write denied")
+			}
+			return dbclient.Result{}, nil
+		}
+		if statement == "INFO keyspace" {
+			return dbclient.Result{}, errors.New("no info")
+		}
+		return dbclient.Result{}, errors.New("unexpected exec " + statement)
+	}
+	client.query = func(_ context.Context, statement string, _ int) (dbclient.Result, error) {
+		switch {
+		case failDetail.Load() && strings.HasPrefix(statement, "HSCAN "):
+			return dbclient.Result{}, errors.New("detail failed")
+		case strings.HasPrefix(statement, "HSCAN "):
+			return dbclient.Result{Columns: []string{"Value"}, Rows: [][]string{{"7"}, {`["field","old"]`}}, NestedCells: map[[2]int]bool{{1, 0}: true}}, nil
+		case strings.HasPrefix(statement, "TYPE "), strings.HasPrefix(statement, "TTL "):
+			// 写成功后的巡检会读回类型与 TTL，保证详情重载是唯一失败点。
+			return dbclient.Result{Columns: []string{"Value"}, Rows: [][]string{{"hash"}}}, nil
+		default:
+			return dbclient.Result{}, errors.New("unexpected query " + statement)
+		}
+	}
+	w, posted := sessionFixture(t, dbclient.Redis, client)
+	editor := newDatabaseRedisEditor("key", "hash")
+	w.redisEditor = editor
+	w.editDialog = true
+	w.loadRedisEditor(editor, "0", 0, nil)
+	drainDatabasePosts(t, posted, func() bool { return !editor.loading && editor.baselineValid })
+	w.invalidate()
+	editor.table.Select(0)
+	w.selectRedisEditorRow()
+
+	w.submitRedisEditor(databaseRedisHashSave)
+	if !w.confirmQuery || w.pendingWrite == nil {
+		t.Fatal("write confirmation was not staged")
+	}
+	statement := w.pendingWrite.statement
+	w.clearPendingConfirmation()
+	w.pendingWrite = &databasePendingWrite{statement: statement, tab: w.resultTab(), redisEditor: true}
+
+	// 写失败：基线恢复，输入不再禁用。
+	failWrites.Store(true)
+	if !w.executeRedisEditorWrite(*w.pendingWrite) {
+		t.Fatal("redis editor write did not start")
+	}
+	drainDatabasePosts(t, posted, func() bool { return !w.writeRunning && !editor.loading })
+	if editor.error == "" || !editor.baselineValid {
+		t.Fatalf("write failure state: error=%q baselineValid=%v", editor.error, editor.baselineValid)
+	}
+
+	// 写成功但详情加载失败：基线失效后通过重载入口恢复。
+	failWrites.Store(false)
+	failDetail.Store(true)
+	w.submitRedisEditor(databaseRedisHashSave)
+	if !w.confirmQuery || w.pendingWrite == nil {
+		t.Fatal("second write confirmation was not staged")
+	}
+	statement = w.pendingWrite.statement
+	w.clearPendingConfirmation()
+	w.pendingWrite = &databasePendingWrite{statement: statement, tab: w.resultTab(), redisEditor: true}
+	if !w.executeRedisEditorWrite(*w.pendingWrite) {
+		t.Fatal("second redis editor write did not start")
+	}
+	drainDatabasePosts(t, posted, func() bool { return !w.writeRunning && !editor.loading })
+	if editor.error == "" || editor.baselineValid {
+		t.Fatalf("detail failure state: error=%q baselineValid=%v", editor.error, editor.baselineValid)
+	}
+	failDetail.Store(false)
+	w.loadRedisEditor(editor, editor.pageCursor, editor.offset, nil)
+	drainDatabasePosts(t, posted, func() bool { return !editor.loading && editor.baselineValid })
+	if editor.error != "" {
+		t.Fatalf("reload kept the error: %q", editor.error)
 	}
 }
 

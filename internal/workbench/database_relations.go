@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"strings"
 
 	"github.com/vivaui/viva/components"
@@ -14,13 +15,20 @@ import (
 // declares and the keys other tables declare against it.
 
 type databaseRelationsDialog struct {
-	open     bool
-	database string
-	table    string
-	loading  bool
-	error    string
-	outgoing [][]string
-	incoming [][]string
+	open            bool
+	database        string
+	table           string
+	structureSerial uint64
+	loading         bool
+	error           string
+	outgoing        [][]string
+	incoming        [][]string
+}
+
+func (w *databaseWindow) relationsTargetCurrent() bool {
+	return w.relations.open && w.structureTargetCurrent() &&
+		w.structureDatabase == w.relations.database && w.structureTable == w.relations.table &&
+		w.relations.structureSerial == w.structureSerial
 }
 
 // databaseRelationsStatement builds the information_schema lookup; outgoing
@@ -44,18 +52,24 @@ func databaseSQLString(value string) string {
 }
 
 func (w *databaseWindow) openRelations() {
-	database, table := w.structureDatabase, w.structureTable
-	if database == "" || table == "" || w.client == nil {
+	if !w.structureTargetCurrent() {
 		return
 	}
+	database, table := w.structureDatabase, w.structureTable
 	w.relationsSerial++
-	w.relations = databaseRelationsDialog{open: true, database: database, table: table}
+	w.relations = databaseRelationsDialog{
+		open: true, database: database, table: table, structureSerial: w.structureSerial,
+	}
 	w.loadRelations()
 	w.invalidate()
 }
 
 func (w *databaseWindow) closeRelations() {
 	w.relationsSerial++
+	if w.relationsCancel != nil {
+		w.relationsCancel()
+		w.relationsCancel = nil
+	}
 	w.relations = databaseRelationsDialog{}
 	w.invalidate()
 }
@@ -65,20 +79,31 @@ func (w *databaseWindow) loadRelations() {
 	if !relations.open || w.client == nil {
 		return
 	}
+	if !w.relationsTargetCurrent() {
+		w.closeRelations()
+		return
+	}
 	client, generation := w.client, w.generation
 	w.relationsSerial++
 	serial := w.relationsSerial
 	database, table := relations.database, relations.table
 	relations.loading, relations.error, relations.outgoing, relations.incoming = true, "", nil, nil
 	w.invalidate()
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.relationsCancel = cancel
 	go func() {
-		outgoing, err := runDatabaseCommand(w.ctx, client, dbclient.MySQL, databaseRelationsStatement(database, table, true), databaseResultLimit)
+		defer cancel()
+		outgoing, err := runDatabaseCommand(ctx, client, dbclient.MySQL, databaseRelationsStatement(database, table, true), databaseResultLimit)
 		var incoming dbclient.Result
 		if err == nil {
-			incoming, err = runDatabaseCommand(w.ctx, client, dbclient.MySQL, databaseRelationsStatement(database, table, false), databaseResultLimit)
+			incoming, err = runDatabaseCommand(ctx, client, dbclient.MySQL, databaseRelationsStatement(database, table, false), databaseResultLimit)
 		}
 		w.post(generation, func() {
 			if serial != w.relationsSerial {
+				return
+			}
+			if !w.relationsTargetCurrent() {
+				w.closeRelations()
 				return
 			}
 			w.relations.loading = false
@@ -89,7 +114,16 @@ func (w *databaseWindow) loadRelations() {
 				w.relations.incoming = databaseRelationRows(incoming, false)
 			}
 			w.invalidate()
-		}, nil)
+		}, func() {
+			if serial != w.relationsSerial || !w.relations.open {
+				return
+			}
+			w.relations.loading = false
+			if w.relations.error == "" {
+				w.relations.error = w.owner.messages.Database.AISQLInterrupted
+			}
+			w.invalidate()
+		})
 	}()
 }
 

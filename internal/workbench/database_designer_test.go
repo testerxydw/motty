@@ -4,12 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	"motty/internal/dbclient"
 	"motty/internal/i18n"
 )
 
 func newDesignerTestWindow() *databaseWindow {
-	w := &databaseWindow{owner: &State{messages: i18n.For(i18n.English)}}
+	client := &fakeDatabaseClient{kind: dbclient.MySQL}
+	w := &databaseWindow{owner: &State{messages: i18n.For(i18n.English)}, client: client, generation: 1}
 	w.structureDatabase, w.structureTable = "app", "users"
+	w.structureGeneration, w.structureClient = 1, client
 	w.structureFieldRows = [][]string{
 		{"id", "bigint unsigned", "NO", "PRI", "NULL", "auto_increment", "pk"},
 		{"name", "varchar(64)", "NO", "", "", "", "name"},
@@ -51,8 +54,98 @@ func TestDatabaseTableDesignerBuildsAlterStatements(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rename SQL: %v", err)
 	}
-	if !strings.Contains(statement, "CHANGE COLUMN `id` `user_id` bigint unsigned NOT NULL auto_increment COMMENT 'pk'") {
+	if !strings.Contains(statement, "CHANGE COLUMN `id` `user_id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT 'pk'") {
 		t.Fatalf("rename clause missing: %q", statement)
+	}
+}
+
+func TestDatabaseTableDesignerRebuildsExtraAttributes(t *testing.T) {
+	w := newDesignerTestWindow()
+	w.designer.fields[1].kind = "timestamp"
+	w.designer.fields[1].nullable = false
+	w.designer.fields[1].def = "CURRENT_TIMESTAMP"
+	w.designer.fields[1].extra = "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"
+	statement, err := w.tableDesignerSQL()
+	if err != nil {
+		t.Fatalf("on-update extra: %v", err)
+	}
+	if !strings.Contains(statement, "DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP") {
+		t.Fatalf("on-update clause missing: %q", statement)
+	}
+	if strings.Contains(statement, "DEFAULT_GENERATED") {
+		t.Fatalf("metadata leaked into the DDL: %q", statement)
+	}
+
+	w = newDesignerTestWindow()
+	w.designer.fields[1].extra = "VIRTUAL GENERATED"
+	if _, err := w.tableDesignerSQL(); err == nil {
+		t.Fatal("virtual generated column was rebuilt without its expression")
+	}
+
+	w = newDesignerTestWindow()
+	w.designer.fields[1].extra = "STORED GENERATED"
+	if _, err := w.tableDesignerSQL(); err == nil {
+		t.Fatal("stored generated column was rebuilt without its expression")
+	}
+}
+
+func TestDatabaseTableDesignerEscapesCommentLiterals(t *testing.T) {
+	w := newDesignerTestWindow()
+	w.designer.fields[1].comment = `it's a \test\`
+	statement, err := w.tableDesignerSQL()
+	if err != nil {
+		t.Fatalf("comment escape: %v", err)
+	}
+	if !strings.Contains(statement, `COMMENT 'it''s a \\test\\'`) {
+		t.Fatalf("comment literal = %q", statement)
+	}
+
+	w = newDesignerTestWindow()
+	w.designer.fields[1].def = `a'b\`
+	if _, err := w.tableDesignerSQL(); err == nil {
+		t.Fatal("default with a trailing backslash was accepted")
+	}
+	w = newDesignerTestWindow()
+	w.designer.fields[1].def = "1 # note"
+	if _, err := w.tableDesignerSQL(); err == nil {
+		t.Fatal("default with a # comment was accepted")
+	}
+}
+
+func TestDatabaseTableDesignerRejectsTopLevelCommas(t *testing.T) {
+	for name, kind := range map[string]string{
+		"injection":  "int, DROP COLUMN other, ADD COLUMN evil int",
+		"enum extra": "enum('a','b') , x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newDesignerTestWindow()
+			w.designer.fields[1].kind = kind
+			if _, err := w.tableDesignerSQL(); err == nil {
+				t.Fatalf("type %q was accepted", kind)
+			}
+		})
+	}
+	for name, def := range map[string]string{
+		"injection":     "1, DROP COLUMN other, ADD COLUMN evil int",
+		"function arg":  "0, 0",
+		"nested string": "'a', 'b'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newDesignerTestWindow()
+			w.designer.fields[1].def = def
+			if _, err := w.tableDesignerSQL(); err == nil {
+				t.Fatalf("default %q was accepted", def)
+			}
+		})
+	}
+
+	// 括号内的逗号是合法类型参数，如 decimal(10,2)、enum('a','b')。
+	for _, kind := range []string{"decimal(10,2)", "varchar(255)", "enum('a','b')"} {
+		w := newDesignerTestWindow()
+		w.designer.fields[1].kind = kind
+		if _, err := w.tableDesignerSQL(); err != nil {
+			t.Fatalf("valid type %q was rejected: %v", kind, err)
+		}
 	}
 }
 

@@ -22,7 +22,7 @@ func writeDatabaseImportFile(t *testing.T, name, content string) string {
 }
 
 func TestDatabaseImportParsesTSVWithCSVQuotingAndNulls(t *testing.T) {
-	path := writeDatabaseImportFile(t, "rows.tsv", "\ufeffid\tname\tnote\r\n1\tAda\t\"tab\there\"\r\n2\tGrace\t\"line one\nline two\"\r\n3\t\t\r\n")
+	path := writeDatabaseImportFile(t, "rows.tsv", "\ufeffid\tname\tnote\r\n1\tAda\t\"tab\there\"\r\n2\tGrace\t\"line one\nline two\"\r\n3\t\t\r\n4\tEmpty\t\\N\r\n")
 	data, err := parseDatabaseImport(path)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestDatabaseImportParsesTSVWithCSVQuotingAndNulls(t *testing.T) {
 	if !reflect.DeepEqual(data.columns, []string{"id", "name", "note"}) {
 		t.Fatalf("columns = %#v", data.columns)
 	}
-	wantRows := [][]any{{"1", "Ada", "tab\there"}, {"2", "Grace", "line one\nline two"}, {"3", nil, nil}}
+	wantRows := [][]any{{"1", "Ada", "tab\there"}, {"2", "Grace", "line one\nline two"}, {"3", "", ""}, {"4", "Empty", nil}}
 	if !reflect.DeepEqual(data.rows, wantRows) {
 		t.Fatalf("rows = %#v; want %#v", data.rows, wantRows)
 	}
@@ -188,14 +188,17 @@ func TestDatabaseImportRejectsStaleSnapshots(t *testing.T) {
 	for name, mutate := range map[string]func(*databaseWindow){
 		"generation":    func(w *databaseWindow) { w.generation++ },
 		"browse serial": func(w *databaseWindow) { w.browseSerial++ },
-		"command serial": func(w *databaseWindow) {
-			w.commandSerial++
+		"data serial": func(w *databaseWindow) {
+			w.dataSerial++
 		},
 		"database": func(w *databaseWindow) { w.browseDatabase = "other" },
 		"table":    func(w *databaseWindow) { w.browseTable = "other" },
 		"columns":  func(w *databaseWindow) { w.resultColumns = []string{"id", "email"} },
 		"closed":   func(w *databaseWindow) { w.closed = true },
-		"running":  func(w *databaseWindow) { w.running = true },
+		"data running": func(w *databaseWindow) {
+			w.dataRunning = true
+			w.running = true
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stale := databaseImportTestWindow()
@@ -215,6 +218,32 @@ func TestDatabaseImportRejectsStaleSnapshots(t *testing.T) {
 				t.Fatalf("stale submit state: dialog=%v confirm=%v error=%q", stale.importDialog, stale.confirmQuery, stale.actionError)
 			}
 		})
+	}
+}
+
+func TestDatabaseImportContextSurvivesQueryPageState(t *testing.T) {
+	window := databaseImportTestWindow()
+	window.openDatabaseImport("rows.csv", databaseImportData{columns: []string{"id"}, rows: [][]any{{"1"}}})
+	window.advanceDatabaseImport()
+	contextSnapshot := window.importDialog.context
+	window.setBrowserTab(databaseBrowserSQL)
+	window.commandSerial++
+	window.sqlRunning, window.running = true, true
+	window.commandCancel = func() {}
+	window.browseDatabase, window.browseTable, window.resultColumns = "", "", nil
+	if !window.databaseImportContextCurrent(contextSnapshot) {
+		t.Fatal("query page state invalidated the data import context")
+	}
+	window.submitDatabaseImport()
+	if window.importDialog != nil || !window.confirmQuery || window.pendingWrite == nil {
+		t.Fatalf("import submit state: dialog=%v confirm=%v pending=%v", window.importDialog, window.confirmQuery, window.pendingWrite)
+	}
+	if window.pendingWrite.tab != databaseBrowserData || window.pendingWrite.database != "app" || window.pendingWrite.table != "users" ||
+		!reflect.DeepEqual(window.pendingWrite.columns, []string{"id", "name"}) {
+		t.Fatalf("pending import target = %#v", window.pendingWrite)
+	}
+	if window.pendingWrite.statement != "INSERT INTO `app`.`users` (`id`) VALUES (?)" {
+		t.Fatalf("pending import statement = %q", window.pendingWrite.statement)
 	}
 }
 

@@ -69,6 +69,13 @@ type databasePendingWrite struct {
 	redisBrowser  bool
 	batch         *databaseBatchPlan
 	importContext *databaseImportContext
+	generation    uint64
+	client        databaseClient
+	serial        uint64
+	tab           databaseBrowserTab
+	database      string
+	table         string
+	columns       []string
 }
 
 type databaseImportData struct {
@@ -84,8 +91,123 @@ func databaseQualifiedMySQLTable(database, table string) string {
 	return quoted
 }
 
+var errDatabaseRowNotUnique = errors.New("selected row is not unique")
+
 func databaseResultIsNull(result dbclient.Result, row, column int) bool {
 	return row >= 0 && row < len(result.Nulls) && column >= 0 && column < len(result.Nulls[row]) && result.Nulls[row][column]
+}
+
+func databaseResultColumnsValid(result dbclient.Result) bool {
+	if len(result.Columns) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(result.Columns))
+	for _, name := range result.Columns {
+		if name == "" || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+func databaseRowKeyIndexes(result dbclient.Result) ([]int, bool) {
+	if len(result.KeyColumns) == 0 {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(result.KeyColumns))
+	indexes := make([]int, 0, len(result.KeyColumns))
+	for _, name := range result.KeyColumns {
+		if name == "" || seen[name] {
+			return nil, false
+		}
+		seen[name] = true
+		index := slices.Index(result.Columns, name)
+		if index < 0 {
+			return nil, false
+		}
+		indexes = append(indexes, index)
+	}
+	return indexes, true
+}
+
+func databaseRowLocator(result dbclient.Result, row int) ([]int, []any, error) {
+	original, err := databaseOriginalRowArgs(result, row)
+	if err != nil {
+		return nil, nil, err
+	}
+	if indexes, ok := databaseRowKeyIndexes(result); ok {
+		args := make([]any, len(indexes))
+		nonNull := true
+		for index, column := range indexes {
+			args[index] = original[column]
+			if args[index] == nil {
+				nonNull = false
+			}
+		}
+		if nonNull {
+			return indexes, args, nil
+		}
+	}
+	indexes := make([]int, len(result.Columns))
+	for index := range indexes {
+		indexes[index] = index
+	}
+	return indexes, original, nil
+}
+
+func databaseRowIdentity(result dbclient.Result, row int) (string, error) {
+	_, args, err := databaseRowLocator(result, row)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%#v", args), nil
+}
+
+func databaseRowDuplicated(result dbclient.Result, row int) (bool, error) {
+	identity, err := databaseRowIdentity(result, row)
+	if err != nil {
+		return false, err
+	}
+	for other := range result.Rows {
+		if other == row {
+			continue
+		}
+		otherIdentity, err := databaseRowIdentity(result, other)
+		if err != nil {
+			return false, err
+		}
+		if otherIdentity == identity {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func databaseRequireLocatableRow(result dbclient.Result, row int) error {
+	duplicated, err := databaseRowDuplicated(result, row)
+	if err != nil {
+		return err
+	}
+	if duplicated {
+		return errDatabaseRowNotUnique
+	}
+	return nil
+}
+
+func databaseRowWhere(result dbclient.Result, row int) (string, []any, error) {
+	if !databaseResultColumnsValid(result) {
+		return "", nil, errors.New("empty or ambiguous result column")
+	}
+	indexes, args, err := databaseRowLocator(result, row)
+	if err != nil {
+		return "", nil, err
+	}
+	where := make([]string, len(indexes))
+	for position, index := range indexes {
+		where[position] = quoteMySQLIdentifier(result.Columns[index]) + " <=> ?"
+	}
+	return strings.Join(where, " AND "), args, nil
 }
 
 func databaseOriginalRowArgs(result dbclient.Result, row int) ([]any, error) {
@@ -107,10 +229,10 @@ func databaseOriginalRowArgs(result dbclient.Result, row int) ([]any, error) {
 }
 
 // databaseUpdateStatement builds a parameterized UPDATE. column >= 0 selects
-// cell mode: only fields[column] may be SET, while the WHERE still matches all
-// original result columns with <=>. column < 0 keeps the whole-row mode.
+// cell mode: only fields[column] may be SET. The WHERE locates the row by its
+// key metadata, or by all original columns when no key is available.
 func databaseUpdateStatement(table string, result dbclient.Result, row int, fields []databaseEditField, column int) (string, []any, bool, error) {
-	if table == "" || row < 0 || row >= len(result.Rows) || len(result.Rows[row]) != len(result.Columns) {
+	if table == "" || row < 0 || row >= len(result.Rows) || len(result.Rows[row]) != len(result.Columns) || !databaseResultColumnsValid(result) {
 		return "", nil, false, errors.New("invalid row editor state")
 	}
 	cellMode := column >= 0
@@ -121,14 +243,12 @@ func databaseUpdateStatement(table string, result dbclient.Result, row int, fiel
 	} else if len(fields) != len(result.Columns) {
 		return "", nil, false, errors.New("invalid row editor state")
 	}
-	original, err := databaseOriginalRowArgs(result, row)
-	if err != nil {
+	if _, err := databaseOriginalRowArgs(result, row); err != nil {
 		return "", nil, false, err
 	}
 	changed := false
 	args := make([]any, 0, len(fields)*2)
 	set := make([]string, 0, 1)
-	where := make([]string, len(result.Columns))
 	seen := make(map[string]bool, len(fields))
 	for index, field := range fields {
 		if field.column == "" || seen[field.column] {
@@ -158,31 +278,29 @@ func databaseUpdateStatement(table string, result dbclient.Result, row int, fiel
 	if !changed {
 		return "", nil, false, nil
 	}
-	for index, name := range result.Columns {
-		if name == "" {
-			return "", nil, false, errors.New("result columns are empty or ambiguous")
-		}
-		where[index] = quoteMySQLIdentifier(name) + " <=> ?"
+	if err := databaseRequireLocatableRow(result, row); err != nil {
+		return "", nil, false, err
 	}
-	args = append(args, original...)
-	return "UPDATE " + table + " SET " + strings.Join(set, ", ") + " WHERE " + strings.Join(where, " AND "), args, true, nil
+	where, whereArgs, err := databaseRowWhere(result, row)
+	if err != nil {
+		return "", nil, false, err
+	}
+	args = append(args, whereArgs...)
+	return "UPDATE " + table + " SET " + strings.Join(set, ", ") + " WHERE " + where, args, true, nil
 }
 
 func databaseDeleteStatement(table string, result dbclient.Result, row int) (string, []any, error) {
-	args, err := databaseOriginalRowArgs(result, row)
-	if err != nil || table == "" || len(result.Columns) == 0 {
+	if table == "" || row < 0 || row >= len(result.Rows) || !databaseResultColumnsValid(result) {
 		return "", nil, errors.New("invalid row selection")
 	}
-	where := make([]string, len(result.Columns))
-	seen := make(map[string]bool, len(result.Columns))
-	for column, name := range result.Columns {
-		if name == "" || seen[name] {
-			return "", nil, errors.New("empty or ambiguous result column")
-		}
-		seen[name] = true
-		where[column] = quoteMySQLIdentifier(name) + " <=> ?"
+	if err := databaseRequireLocatableRow(result, row); err != nil {
+		return "", nil, err
 	}
-	return "DELETE FROM " + table + " WHERE " + strings.Join(where, " AND "), args, nil
+	where, args, err := databaseRowWhere(result, row)
+	if err != nil {
+		return "", nil, err
+	}
+	return "DELETE FROM " + table + " WHERE " + where, args, nil
 }
 
 func databaseRedisSetStatement(key, value, ttl string) (string, error) {
@@ -211,7 +329,7 @@ func (w *databaseWindow) selectedRedisInspection() (key, kind, ttl string, ok bo
 }
 
 func (w *databaseWindow) canEditResult() bool {
-	if w.running || w.client == nil || w.result.ValueTruncated {
+	if w.activePageRunning() || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
@@ -225,7 +343,7 @@ func (w *databaseWindow) canDeleteResult() bool {
 	if w.hasBatchSelection() {
 		return true
 	}
-	if w.running || w.client == nil || w.result.ValueTruncated {
+	if w.activePageRunning() || w.client == nil || w.result.ValueTruncated {
 		return false
 	}
 	if w.profile.Kind == dbclient.Redis {
@@ -236,7 +354,11 @@ func (w *databaseWindow) canDeleteResult() bool {
 }
 
 func (w *databaseWindow) canImportResult() bool {
-	return !w.running && w.client != nil && w.profile.Kind == dbclient.MySQL && w.browseTable != "" && len(w.resultColumns) > 0
+	if w.browserTab != databaseBrowserData || w.dataPageRunning() || w.client == nil || w.profile.Kind != dbclient.MySQL {
+		return false
+	}
+	_, table, columns := w.dataPageProjection()
+	return table != "" && len(columns) > 0
 }
 
 func (w *databaseWindow) canAddResult() bool {
@@ -343,8 +465,8 @@ func (w *databaseWindow) openAddRowEditor() {
 }
 
 func (w *databaseWindow) closeRowEditor() {
-	if w.redisEditor != nil && w.running {
-		w.cancelCommand()
+	if w.redisEditor != nil && w.dataPageRunning() {
+		w.cancelDataPageTask()
 	}
 	w.editDialog, w.editError, w.redisEditor, w.inserting, w.editingCell = false, "", nil, false, -1
 	w.editFields = nil
@@ -380,7 +502,11 @@ func (w *databaseWindow) submitRowEditor() {
 	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
 	statement, args, changed, err := databaseUpdateStatement(table, w.result, w.editRow, w.editFields, w.editingCell)
 	if err != nil {
-		w.editError = m.ErrorEditResult
+		if errors.Is(err, errDatabaseRowNotUnique) {
+			w.editError = m.RowNotUnique
+		} else {
+			w.editError = m.ErrorEditResult
+		}
 		w.invalidate()
 		return
 	}
@@ -393,6 +519,7 @@ func (w *databaseWindow) submitRowEditor() {
 	if w.editingCell >= 0 {
 		message = fmt.Sprintf(m.EditCellMessage, table)
 	}
+	message += "\n" + fmt.Sprintf(m.WriteExpectedRowsFmt, 1)
 	w.closeRowEditor()
 	w.confirmWrite(m.EditTitle, message, statement, args, true, true, "", false)
 }
@@ -414,64 +541,91 @@ func (w *databaseWindow) deleteSelectedResult() {
 	table := databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable)
 	if w.hasBatchSelection() {
 		rows, err := w.selectedBatchRows()
-		if err == nil {
-			plan, planErr := databaseBuildBatchPlan(table, w.result, rows, databaseBatchModeDelete, "", nil, "", "", false, false)
-			if planErr == nil {
-				plan.title = m.DeleteRowTitle
-				plan.message = fmt.Sprintf(m.BatchDeleteMessageFmt, plan.table, plan.selected)
-				if plan.conflicts > 0 {
-					plan.message += "\n" + m.BatchConflictWarning
-				}
-				plan.title, plan.message = w.writeConfirmation(plan.title, plan.message)
-				w.confirmTitle, w.confirmMessage = plan.title, plan.message
-				w.pendingWrite = &databasePendingWrite{
-					title: plan.title, message: plan.message, statement: plan.summary,
-					parameterized: true, refresh: true, batch: &plan,
-				}
-				w.pendingQuery, w.confirmQuery = plan.summary, true
-				w.invalidate()
-				return
+		if err != nil {
+			w.failAction(m.BatchNoSelection)
+			if w.resultSelection.Len() > databaseBatchMaxRows {
+				w.failAction(m.BatchTooMany)
 			}
+			return
 		}
-		w.failAction(m.BatchNoSelection)
-		if w.resultSelection.Len() > databaseBatchMaxRows {
-			w.failAction(m.BatchTooMany)
+		plan, planErr := databaseBuildBatchPlan(table, w.result, rows, databaseBatchModeDelete, "", nil, "", "", false, false)
+		if planErr != nil {
+			if errors.Is(planErr, errDatabaseRowNotUnique) {
+				w.failAction(m.RowNotUnique)
+			} else {
+				w.failAction(m.BatchNoSelection)
+				if w.resultSelection.Len() > databaseBatchMaxRows {
+					w.failAction(m.BatchTooMany)
+				}
+			}
+			return
 		}
+		plan.title = m.DeleteRowTitle
+		plan.message = fmt.Sprintf(m.BatchDeleteMessageFmt, plan.table, plan.selected)
+		plan.message += "\n" + fmt.Sprintf(m.WriteExpectedRowsFmt, len(plan.operations))
+		plan.title, plan.message = w.writeConfirmation(plan.title, plan.message)
+		w.showWriteConfirmation(plan.title, plan.message, plan.summary, &databasePendingWrite{
+			title: plan.title, message: plan.message, statement: plan.summary,
+			parameterized: true, refresh: true, batch: &plan,
+		})
+		w.invalidate()
 		return
 	}
 	statement, args, err := databaseDeleteStatement(table, w.result, row)
 	if err != nil {
-		w.failAction(m.ErrorEditResult)
+		if errors.Is(err, errDatabaseRowNotUnique) {
+			w.failAction(m.RowNotUnique)
+		} else {
+			w.failAction(m.ErrorEditResult)
+		}
 		return
 	}
-	w.confirmWrite(m.DeleteRowTitle, fmt.Sprintf(m.DeleteRowMessage, table), statement, args, true, true, "", false)
+	message := fmt.Sprintf(m.DeleteRowMessage, table) + "\n" + fmt.Sprintf(m.WriteExpectedRowsFmt, 1)
+	w.confirmWrite(m.DeleteRowTitle, message, statement, args, true, true, "", false)
 }
 
 func (w *databaseWindow) confirmWrite(title, message, statement string, args []any, parameterized, refresh bool, redisKey string, redisDelete bool) {
-	if w.rejectReadOnlyWrite() {
+	w.confirmWriteOnTab(w.resultTab(), title, message, statement, args, parameterized, refresh, redisKey, redisDelete)
+}
+
+func (w *databaseWindow) confirmWriteOnTab(tab databaseBrowserTab, title, message, statement string, args []any, parameterized, refresh bool, redisKey string, redisDelete bool) {
+	if w.rejectReadOnlyWriteOn(tab) {
 		return
 	}
 	title, message = w.writeConfirmation(title, message)
-	w.confirmTitle, w.confirmMessage = title, message
-	w.pendingQuery, w.pendingWrite, w.confirmQuery = statement, &databasePendingWrite{
+	w.showWriteConfirmationOnTab(tab, title, message, statement, &databasePendingWrite{
 		title: title, message: message, statement: statement, args: args,
 		parameterized: parameterized, refresh: refresh, redisKey: redisKey, redisDelete: redisDelete,
-	}, true
+	})
 	w.invalidate()
 }
 
 // executePendingWrite reports whether the confirmed write was accepted, either
 // started or queued. The caller keeps the confirmation open on a false return.
 func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) bool {
+	tab := pending.tab
+	if tab == databaseBrowserData {
+		database, table, columns := w.pageProjection(tab)
+		if pending.database == "" && pending.table == "" {
+			pending.database, pending.table = database, table
+		}
+		if len(pending.columns) == 0 {
+			pending.columns = slices.Clone(columns)
+		}
+	}
 	if pending.importContext != nil && !w.databaseImportContextCurrent(*pending.importContext) {
-		w.failAction(w.owner.messages.Database.ImportStale)
+		w.setPageActionError(tab, w.owner.messages.Database.ImportStale)
 		return false
 	}
 	if w.client == nil {
-		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		w.setPageActionError(tab, w.owner.messages.Database.WriteBusyRetry)
 		return false
 	}
-	if w.rejectReadOnlyWrite() {
+	if w.rejectReadOnlyWriteOn(tab) {
+		return false
+	}
+	if pending.generation != w.generation || pending.serial != w.confirmSerial || !sameDatabaseClient(pending.client, w.client) {
+		w.setPageActionError(tab, w.owner.messages.Database.ConfirmationStale)
 		return false
 	}
 	if pending.batch != nil {
@@ -485,7 +639,7 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) bool 
 			return w.executeRedisEditorWrite(pending)
 		}
 		key := pending.redisKey
-		return w.executeWriteWithCompletion(pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
+		return w.executeWriteOnTab(tab, pending.statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 			if pending.redisDelete {
 				return runDatabaseCommand(ctx, client, dbclient.Redis, pending.statement, limit)
 			}
@@ -500,21 +654,22 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) bool 
 		}, false, nil)
 	}
 	statement, args := pending.statement, pending.args
-	columns := slices.Clone(w.resultColumns)
 	var done func()
-	if pending.refresh {
+	if pending.refresh && tab == databaseBrowserData {
 		done = func() {
-			w.resultColumns = columns
-			w.browseMySQLData(false)
+			w.refreshDataPageAfterWrite(pending)
 		}
 	}
-	return w.executeWriteWithCompletion(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+	return w.executeWriteOnTab(tab, statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
 		writeResult, err := client.ExecParams(ctx, statement, args...)
 		if err != nil {
 			return dbclient.Result{}, err
 		}
 		if writeResult.Affected == 0 {
 			return dbclient.Result{}, errors.New(w.owner.messages.Database.EditNoRowsAffected)
+		}
+		if pending.importContext == nil && writeResult.Affected > 1 {
+			return dbclient.Result{}, fmt.Errorf(w.owner.messages.Database.WriteMultipleRowsFmt, writeResult.Affected)
 		}
 		return writeResult, nil
 	}, false, func(err error) {
@@ -524,12 +679,29 @@ func (w *databaseWindow) executePendingWrite(pending databasePendingWrite) bool 
 	})
 }
 
+func (w *databaseWindow) refreshDataPageAfterWrite(pending databasePendingWrite) {
+	if w.profile.Kind != dbclient.MySQL {
+		return
+	}
+	database, table := w.dataBrowseTarget()
+	if pending.database != "" && (database != pending.database || table != pending.table) {
+		return
+	}
+	if len(pending.columns) > 0 {
+		w.dataPage.resultColumns = slices.Clone(pending.columns)
+		if w.browserTab == databaseBrowserData {
+			w.resultColumns = slices.Clone(pending.columns)
+		}
+	}
+	w.browseMySQLData(false)
+}
+
 func (w *databaseWindow) importResultFile() {
-	if !w.canImportResult() || w.rejectReadOnlyWrite() {
+	if !w.canImportResult() || w.rejectReadOnlyWriteOn(databaseBrowserData) {
 		return
 	}
 	m := w.owner.messages.Database
-	generation, browseSerial, commandSerial := w.generation, w.browseSerial, w.commandSerial
+	context := w.databaseImportContextSnapshot()
 	paths, err := w.owner.options.OpenFiles(app.OpenFileOptions{
 		Title: m.Import, Filters: []app.FileFilter{{Name: "CSV, TSV, JSON, JSONL", Pattern: "*.csv;*.tsv;*.json;*.jsonl"}},
 	})
@@ -537,16 +709,16 @@ func (w *databaseWindow) importResultFile() {
 		return
 	}
 	if err != nil {
-		w.failAction(fmt.Sprintf(m.ImportFailedFmt, err))
+		w.setPageActionError(databaseBrowserData, fmt.Sprintf(m.ImportFailedFmt, err))
 		return
 	}
-	if generation != w.generation || browseSerial != w.browseSerial || commandSerial != w.commandSerial || !w.canImportResult() {
-		w.failAction(m.ImportStale)
+	if !w.databaseImportContextCurrent(context) {
+		w.setPageActionError(databaseBrowserData, m.ImportStale)
 		return
 	}
 	imported, err := parseDatabaseImport(paths[0])
 	if err != nil {
-		w.failAction(fmt.Sprintf(m.ImportFailedFmt, err))
+		w.setPageActionError(databaseBrowserData, fmt.Sprintf(m.ImportFailedFmt, err))
 		return
 	}
 	w.openDatabaseImport(paths[0], imported)
@@ -655,14 +827,27 @@ func parseDatabaseDelimitedImport(data []byte, delimiter rune) (databaseImportDa
 			if len(value) > databaseImportMaxFieldBytes {
 				return databaseImportData{}, errors.New("delimited field exceeds 65536 bytes")
 			}
-			if value == "" {
+			if value == databaseNullMarker {
 				continue
 			}
-			values[index] = value
+			values[index] = databaseImportCellValue(value)
 		}
 		imported.rows = append(imported.rows, values)
 	}
 	return imported, nil
+}
+
+// databaseImportCellValue mirrors the export guard: a leading quote is only
+// stripped when the next character forms a guarded sequence, so quoted or
+// backslash-led values survive and a bare \N stays the NULL marker.
+func databaseImportCellValue(value string) any {
+	if len(value) > 1 && value[0] == '\'' {
+		switch value[1] {
+		case '=', '+', '-', '@', '\t', '\r', '\n', '\\', '\'':
+			return value[1:]
+		}
+	}
+	return value
 }
 
 func parseDatabaseCSVImport(data []byte) (databaseImportData, error) {
@@ -1219,13 +1404,24 @@ func (w *databaseWindow) copySelectedResultInsert() {
 	w.copyDatabaseText(statement, m.ResultCopied, m.ResultCopyFailed)
 }
 
+// databaseExportFormats lists the formats one connection offers. The toolbar
+// picker and the export menu both read it, so the two entries always agree:
+// SQL needs a MySQL connection and a browsed table target.
+func (w *databaseWindow) databaseExportFormats() []string {
+	formats := []string{"csv", "json", "jsonl", "tsv", "markdown"}
+	if w.profile.Kind == dbclient.MySQL {
+		formats = append(formats, "sql")
+	}
+	return formats
+}
+
 // declareExportActions is the export group of the action row: one export entry
 // plus the scope/format menu anchor.
 func (w *databaseWindow) declareExportActions() {
 	m := w.owner.messages.Database
-	databaseActionButton(m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.running || w.exportLoading || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
+	databaseActionButton(m.Export, lucideIcons[iconDownload], hitDatabaseWindowExport, w.activePageRunning() || w.activeExportLoading() || !w.exportScopeAvailable(), func() { w.act(hitDatabaseWindowExport) })
 	exportMenu := ui.Button(m.ExportScopeCurrent).Small().Ghost().Icon(lucideIcons[iconChevronDown]).
-		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.running || w.exportLoading)
+		Hit(hitDatabaseWindowExportMenu, m.Export).Disabled(w.activePageRunning() || w.activeExportLoading())
 	if exportMenu.Clicked() {
 		w.exportMenu = !w.exportMenu
 	}

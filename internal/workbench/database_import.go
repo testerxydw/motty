@@ -24,7 +24,7 @@ var (
 type databaseImportContext struct {
 	generation    uint64
 	browseSerial  uint64
-	commandSerial uint64
+	dataSerial    uint64
 	database      string
 	table         string
 	targetColumns []string
@@ -42,28 +42,33 @@ type databaseImportDialog struct {
 }
 
 func (w *databaseWindow) databaseImportContextSnapshot() databaseImportContext {
+	database, table, columns := w.dataPageProjection()
 	return databaseImportContext{
-		generation: w.generation, browseSerial: w.browseSerial, commandSerial: w.commandSerial,
-		database: w.browseDatabase, table: w.browseTable, targetColumns: slices.Clone(w.resultColumns),
+		generation: w.generation, browseSerial: w.browseSerial, dataSerial: w.dataSerial,
+		database: database, table: table, targetColumns: slices.Clone(columns),
 	}
 }
 
 func (w *databaseWindow) databaseImportContextCurrent(context databaseImportContext) bool {
-	return !w.closed && !w.running && w.client != nil && w.profile.Kind == "mysql" &&
-		context.generation == w.generation && context.browseSerial == w.browseSerial && context.commandSerial == w.commandSerial &&
-		context.database == w.browseDatabase && context.table == w.browseTable && slices.Equal(context.targetColumns, w.resultColumns)
+	if w.closed || w.dataPageRunning() || w.client == nil || w.profile.Kind != "mysql" ||
+		context.generation != w.generation || context.browseSerial != w.browseSerial || context.dataSerial != w.dataSerial {
+		return false
+	}
+	database, table, columns := w.dataPageProjection()
+	return context.database == database && context.table == table && slices.Equal(context.targetColumns, columns)
 }
 
 func (w *databaseWindow) openDatabaseImport(path string, imported databaseImportData) {
-	if !w.canImportResult() || w.rejectReadOnlyWrite() {
+	if !w.canImportResult() || w.rejectReadOnlyWriteOn(databaseBrowserData) {
 		return
 	}
-	if err := validateDatabaseImportTargetColumns(w.resultColumns); err != nil {
-		w.failAction(w.owner.messages.Database.ImportInvalidMapping)
+	context := w.databaseImportContextSnapshot()
+	if err := validateDatabaseImportTargetColumns(context.targetColumns); err != nil {
+		w.setPageActionError(databaseBrowserData, w.owner.messages.Database.ImportInvalidMapping)
 		return
 	}
-	available := make(map[string]bool, len(w.resultColumns))
-	for _, column := range w.resultColumns {
+	available := make(map[string]bool, len(context.targetColumns))
+	for _, column := range context.targetColumns {
 		available[column] = true
 	}
 	mappings := make([]string, len(imported.columns))
@@ -73,10 +78,10 @@ func (w *databaseWindow) openDatabaseImport(path string, imported databaseImport
 		}
 	}
 	w.importDialog = &databaseImportDialog{
-		path: filepath.Base(path), source: imported, targetColumns: slices.Clone(w.resultColumns),
-		mappings: mappings, context: w.databaseImportContextSnapshot(), step: 2,
+		path: filepath.Base(path), source: imported, targetColumns: slices.Clone(context.targetColumns),
+		mappings: mappings, context: context, step: 2,
 	}
-	w.actionError = ""
+	w.clearPageActionError(databaseBrowserData)
 	w.invalidate()
 }
 
@@ -198,7 +203,7 @@ func (w *databaseWindow) submitDatabaseImport() {
 	}
 	if !w.databaseImportContextCurrent(dialog.context) {
 		w.closeDatabaseImport()
-		w.failAction(m.ImportStale)
+		w.setPageActionError(databaseBrowserData, m.ImportStale)
 		return
 	}
 	mapped, err := databaseMappedImport(dialog)
@@ -212,7 +217,7 @@ func (w *databaseWindow) submitDatabaseImport() {
 	w.closeDatabaseImport()
 	table := databaseQualifiedMySQLTable(context.database, context.table)
 	statement, args := databaseInsertStatement(table, mapped)
-	w.confirmWrite(m.ImportTitle, fmt.Sprintf(m.ImportMessage, len(mapped.rows), table), statement, args, true, true, "", false)
+	w.confirmWriteOnTab(databaseBrowserData, m.ImportTitle, fmt.Sprintf(m.ImportMessage, len(mapped.rows), table), statement, args, true, true, "", false)
 	if w.pendingWrite != nil {
 		w.pendingWrite.importContext = &context
 	}

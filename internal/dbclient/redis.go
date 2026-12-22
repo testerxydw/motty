@@ -26,6 +26,7 @@ func connectRedis(ctx context.Context, cfg Config) (*Client, error) {
 	options.Dialer = connections.dial
 	redisClient := redis.NewClient(options)
 	client := &Client{kind: Redis, redis: redisClient, redisOptions: options, redisConns: connections, timeout: cfg.Timeout}
+	client.redisDB.Store(int32(options.DB))
 	ready := false
 	defer func() {
 		if !ready {
@@ -33,8 +34,10 @@ func connectRedis(ctx context.Context, cfg Config) (*Client, error) {
 		}
 	}()
 
+	lease := connections.beginCommand()
+	defer lease.end()
 	pingCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	_, err = doRedis(pingCtx, redisClient, contextNeedsInterrupt(ctx), connections.closeActive, "PING")
+	_, err = doRedis(pingCtx, redisClient, contextNeedsInterrupt(ctx), lease.closeActive, "PING")
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("dbclient: ping Redis %s: %w", cfg.Address, err)
@@ -102,6 +105,24 @@ func (c *Client) execRedis(ctx context.Context, statement string) (Result, error
 	return c.redisCommand(ctx, statement, true)
 }
 
+func (c *Client) RedisDatabase() int {
+	if c == nil || c.kind != Redis {
+		return 0
+	}
+	return int(c.redisDB.Load())
+}
+
+func (c *Client) SelectRedisDatabase(ctx context.Context, database int) error {
+	if c == nil || c.kind != Redis || c.redis == nil {
+		return errClientClosed
+	}
+	if database < 0 {
+		return fmt.Errorf("dbclient: invalid Redis database %d", database)
+	}
+	_, err := c.execRedis(ctx, "SELECT "+strconv.Itoa(database))
+	return err
+}
+
 func (c *Client) redisCommand(ctx context.Context, statement string, exec bool) (Result, error) {
 	if c == nil || c.redis == nil || c.kind != Redis {
 		return Result{}, errClientClosed
@@ -126,7 +147,9 @@ func (c *Client) redisCommand(ctx context.Context, statement string, exec bool) 
 	}
 	parser := newRedisReplyParser()
 	command := redis.NewRawWriteToCmd(ctx, parser, args...)
-	if err := processRedis(ctx, c.redis, interruptible, command, c.redisConns.closeActive); err != nil {
+	lease := c.redisConns.beginCommand()
+	defer lease.end()
+	if err := processRedis(ctx, c.redis, interruptible, command, lease.closeActive); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
@@ -147,6 +170,11 @@ func (c *Client) redisCommand(ctx context.Context, statement string, exec bool) 
 		}
 		err, _ := value.scalar.(error)
 		return Result{}, fmt.Errorf("dbclient: Redis %s: %w", operation, err)
+	}
+	if strings.EqualFold(tokens[0], "SELECT") && len(tokens) == 2 {
+		if database, parseErr := strconv.ParseInt(tokens[1], 10, 32); parseErr == nil && database >= 0 {
+			c.redisDB.Store(int32(database))
+		}
 	}
 	result := formatRedisReply(value)
 	if strings.EqualFold(tokens[0], "SCAN") {
@@ -196,16 +224,78 @@ func processRedis(ctx context.Context, client *redis.Client, interruptible bool,
 	case result := <-done:
 		return result.err
 	case <-ctx.Done():
-		closeActive()
+		if closeActive != nil {
+			closeActive()
+		}
 		<-done
 		return ctx.Err()
 	}
 }
 
 type redisConnectionTracker struct {
-	mu     sync.Mutex
-	dialer func(context.Context, string, string) (net.Conn, error)
-	active net.Conn
+	mu            sync.Mutex
+	dialer        func(context.Context, string, string) (net.Conn, error)
+	conns         map[*redisTrackedConn]struct{}
+	nextCommand   uint64
+	activeCommand uint64
+}
+
+type redisTrackedConn struct {
+	net.Conn
+	tracker *redisConnectionTracker
+	once    sync.Once
+	err     error
+}
+
+func (conn *redisTrackedConn) Close() error {
+	conn.once.Do(func() {
+		conn.tracker.unregister(conn)
+		conn.err = conn.Conn.Close()
+	})
+	return conn.err
+}
+
+type redisCommandLease struct {
+	tracker *redisConnectionTracker
+	id      uint64
+}
+
+func (tracker *redisConnectionTracker) beginCommand() *redisCommandLease {
+	if tracker == nil {
+		return nil
+	}
+	tracker.mu.Lock()
+	tracker.nextCommand++
+	tracker.activeCommand = tracker.nextCommand
+	lease := &redisCommandLease{tracker: tracker, id: tracker.activeCommand}
+	tracker.mu.Unlock()
+	return lease
+}
+
+func (lease *redisCommandLease) end() {
+	if lease == nil || lease.tracker == nil {
+		return
+	}
+	tracker := lease.tracker
+	tracker.mu.Lock()
+	if tracker.activeCommand == lease.id {
+		tracker.activeCommand = 0
+	}
+	tracker.mu.Unlock()
+}
+
+func (lease *redisCommandLease) closeActive() {
+	if lease == nil || lease.tracker == nil {
+		return
+	}
+	lease.tracker.closeActive(lease.id)
+}
+
+func (tracker *redisConnectionTracker) streamDialer() func(context.Context, string, string) (net.Conn, error) {
+	if tracker == nil {
+		return nil
+	}
+	return tracker.dialer
 }
 
 func (tracker *redisConnectionTracker) dial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -213,21 +303,37 @@ func (tracker *redisConnectionTracker) dial(ctx context.Context, network, addres
 	if err != nil {
 		return nil, err
 	}
+	tracked := &redisTrackedConn{Conn: conn, tracker: tracker}
 	tracker.mu.Lock()
-	tracker.active = conn
+	if tracker.conns == nil {
+		tracker.conns = make(map[*redisTrackedConn]struct{})
+	}
+	tracker.conns[tracked] = struct{}{}
 	tracker.mu.Unlock()
-	return conn, nil
+	return tracked, nil
 }
 
-func (tracker *redisConnectionTracker) closeActive() {
+func (tracker *redisConnectionTracker) unregister(conn *redisTrackedConn) {
+	tracker.mu.Lock()
+	delete(tracker.conns, conn)
+	tracker.mu.Unlock()
+}
+
+func (tracker *redisConnectionTracker) closeActive(command uint64) {
 	if tracker == nil {
 		return
 	}
 	tracker.mu.Lock()
-	conn := tracker.active
-	tracker.active = nil
+	if tracker.activeCommand == 0 || tracker.activeCommand != command {
+		tracker.mu.Unlock()
+		return
+	}
+	conns := make([]*redisTrackedConn, 0, len(tracker.conns))
+	for conn := range tracker.conns {
+		conns = append(conns, conn)
+	}
 	tracker.mu.Unlock()
-	if conn != nil {
+	for _, conn := range conns {
 		_ = conn.Close()
 	}
 }

@@ -280,14 +280,6 @@ func mysqlCompletionTokens(sql string) []string {
 				return tokens
 			}
 			index = end
-		case ch == '$' && mysqlDollarDelimiter(sql, index) != "":
-			delimiter := mysqlDollarDelimiter(sql, index)
-			end := strings.Index(sql[index+len(delimiter):], delimiter)
-			if end < 0 {
-				return tokens
-			}
-			index += len(delimiter) + end + len(delimiter)
-			tokens = append(tokens, "literal")
 		case isMySQLWordByte(ch):
 			for index < len(sql) && isMySQLWordByte(sql[index]) {
 				index++
@@ -336,13 +328,6 @@ func mysqlCompletionSafePosition(sql string) bool {
 				return false
 			}
 			index = end
-		case ch == '$' && mysqlDollarDelimiter(sql, index) != "":
-			delimiter := mysqlDollarDelimiter(sql, index)
-			end := strings.Index(sql[index+len(delimiter):], delimiter)
-			if end < 0 {
-				return false
-			}
-			index += len(delimiter) + end + len(delimiter)
 		default:
 			index++
 		}

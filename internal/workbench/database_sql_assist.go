@@ -44,7 +44,7 @@ func (w *databaseWindow) dismissSQLCompletion() {
 }
 
 func (w *databaseWindow) sqlCompletionEligible() bool {
-	return !w.closed && !w.running && w.client != nil && w.profile.Kind == dbclient.MySQL && w.browserTab == databaseBrowserSQL
+	return !w.closed && !w.queryPageRunning() && w.client != nil && w.profile.Kind == dbclient.MySQL && w.browserTab == databaseBrowserSQL
 }
 
 func (w *databaseWindow) updateSQLCompletion(manual bool) {
@@ -142,7 +142,7 @@ func (w *databaseWindow) rememberMySQLColumns(database, table string, columns []
 }
 
 func (w *databaseWindow) formatEditorSQL() {
-	if w.closed || w.running || w.profile.Kind != dbclient.MySQL {
+	if w.closed || w.queryPageRunning() || w.profile.Kind != dbclient.MySQL {
 		return
 	}
 	if _, composing := w.query.Composition(); composing {
@@ -174,7 +174,7 @@ func (w *databaseWindow) formatEditorSQL() {
 
 func (w *databaseWindow) sqlFormatShortcut(event gfx.KeyEvent) bool {
 	if event.Release || event.Repeat || event.Target != hitDatabaseWindowQuery || !strings.EqualFold(event.Text, "f") ||
-		event.Modifiers != gfx.ModifierControl|gfx.ModifierShift || w.closed || w.running || w.profile.Kind != dbclient.MySQL {
+		event.Modifiers != gfx.ModifierControl|gfx.ModifierShift || w.closed || w.queryPageRunning() || w.profile.Kind != dbclient.MySQL {
 		return false
 	}
 	w.formatEditorSQL()

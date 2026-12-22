@@ -18,7 +18,8 @@ func TestSplitMySQLStatements(t *testing.T) {
 		{name: "escapes and doubled quotes", sql: `SELECT 'it\'s;fine', "a"";b", ` + "`c``;d`" + `;`, want: []string{`SELECT 'it\'s;fine', "a"";b", ` + "`c``;d`"}},
 		{name: "comments", sql: "SELECT 1 /* ; */; -- ;\n# ;\nSELECT 2 -- ;", want: []string{"SELECT 1 /* ; */", "-- ;\n# ;\nSELECT 2 -- ;"}},
 		{name: "arithmetic minus", sql: "SELECT 2--1; SELECT 3- -1", want: []string{"SELECT 2--1", "SELECT 3- -1"}},
-		{name: "dollar body", sql: "SELECT $tag$a;b$tag$; SELECT $$;$$", want: []string{"SELECT $tag$a;b$tag$", "SELECT $$;$$"}},
+		{name: "dollar identifiers", sql: "SELECT $a$ FROM t; DELETE FROM u WHERE id = $a$", want: []string{"SELECT $a$ FROM t", "DELETE FROM u WHERE id = $a$"}},
+		{name: "dollar punctuation identifiers", sql: "SELECT $$, $tag$; SELECT 2", want: []string{"SELECT $$, $tag$", "SELECT 2"}},
 		{name: "non dollar strings", sql: "SELECT $1$a;b$1$", want: []string{"SELECT $1$a", "b$1$"}},
 		{name: "executable comment", sql: "/*! SELECT 1; SELECT 2 */; /*+ hint */ SELECT 3", want: []string{"/*! SELECT 1; SELECT 2 */", "/*+ hint */ SELECT 3"}},
 		{name: "mariadb executable comment", sql: "/*M! SELECT 1; SELECT 2 */; SELECT 3", want: []string{"/*M! SELECT 1; SELECT 2 */", "SELECT 3"}},
@@ -38,7 +39,7 @@ func TestSplitMySQLStatements(t *testing.T) {
 }
 
 func TestSplitMySQLStatementsRejectsUnterminatedConstructs(t *testing.T) {
-	for _, sql := range []string{"SELECT 'unterminated", `SELECT "unterminated`, "SELECT `unterminated", "SELECT 1 /* unterminated", "/*! SELECT 1", "/*M! SELECT 1", "SELECT $$unterminated", "SELECT 'escape\\"} {
+	for _, sql := range []string{"SELECT 'unterminated", `SELECT "unterminated`, "SELECT `unterminated", "SELECT 1 /* unterminated", "/*! SELECT 1", "/*M! SELECT 1", "SELECT 'escape\\"} {
 		t.Run(sql, func(t *testing.T) {
 			statements, err := SplitMySQLStatements(sql)
 			if !errors.Is(err, ErrInvalidMySQLStatement) || statements != nil {

@@ -37,6 +37,7 @@ func TestCompleteMySQLSQLContexts(t *testing.T) {
 		{name: "qualified table", sql: "SELECT * FROM `app`.us", labels: []string{"users"}},
 		{name: "qualified columns", sql: "SELECT * FROM app.users.em", labels: []string{"email"}},
 		{name: "special identifier", sql: "SELECT * FROM order", labels: []string{"order items", "orders"}},
+		{name: "dollar identifier before from", sql: "SELECT $a$, $$ FROM us", labels: []string{"users"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -78,7 +79,7 @@ func TestCompleteMySQLSQLRuneCursorAndReplacement(t *testing.T) {
 
 func TestCompleteMySQLSQLSuppressesUnsafeContexts(t *testing.T) {
 	for _, sql := range []string{
-		"SELECT 'na", "SELECT \"na", "SELECT `na", "SELECT $$na", "SELECT 1 /* na",
+		"SELECT 'na", "SELECT \"na", "SELECT `na", "SELECT 1 /* na",
 		"SELECT na -- comment", "SELECT na # comment", "SELECT 123",
 	} {
 		if got := CompleteMySQLSQL(sql, len([]rune(sql)), completionTestSchema()); len(got) != 0 {

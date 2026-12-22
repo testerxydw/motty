@@ -15,6 +15,7 @@ import (
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/pagination"
+	"github.com/vivaui/viva/ui/textview"
 	"motty/internal/dbclient"
 	layoutcore "motty/internal/workspace"
 	"slices"
@@ -25,14 +26,15 @@ func databaseTabFixture(t *testing.T, state *State, id uint32, name, database st
 	ctx, cancel := context.WithCancel(context.Background())
 	window := &databaseWindow{
 		owner: state, id: id, embedded: true, ctx: ctx, cancel: cancel,
-		profile:        databaseProfile{ID: name, Name: name, Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: database},
-		exportFormat:   "csv",
-		browserSidebar: ui.SplitterState{Pos: 224},
-		pagination:     pagination.State{Page: 1, PageSize: 50},
-		schemaTables:   make(map[string][]string),
-		schemaExpanded: make(map[string]bool),
-		schemaLoaded:   make(map[string]bool),
-		previewRow:     -1,
+		profile:      databaseProfile{ID: name, Name: name, Kind: dbclient.MySQL, Address: "127.0.0.1:3306", Database: database},
+		exportFormat: "csv", exportScope: "current",
+		inspectorTextView: &textview.View{},
+		browserSidebar:    ui.SplitterState{Pos: 224},
+		pagination:        pagination.State{Page: 1, PageSize: 50},
+		schemaTables:      make(map[string][]string),
+		schemaExpanded:    make(map[string]bool),
+		schemaLoaded:      make(map[string]bool),
+		previewRow:        -1,
 	}
 	window.initBrowserSchemaTree()
 	window.schemaSearchField.Bind(&window.schemaSearch)

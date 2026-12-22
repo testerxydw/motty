@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vivaui/viva/components"
@@ -32,6 +33,9 @@ type databaseRedisMonitor struct {
 	error    string
 	cancel   func()
 	lastPost time.Time
+	// 流会话序号：stop/reset 或新 start 都会使其失效，旧流 goroutine 的
+	// 回调序号不一致时不得改写新流状态。
+	serial atomic.Uint64
 }
 
 func (monitor *databaseRedisMonitor) append(line string) {
@@ -187,6 +191,7 @@ func (w *databaseWindow) startRedisMonitor() {
 	monitor.running, monitor.paused = true, false
 	ctx, cancel := context.WithCancel(w.ctx)
 	monitor.cancel = cancel
+	serial := monitor.serial.Add(1)
 	client, generation := stream, w.generation
 	w.invalidate()
 	go func() {
@@ -196,7 +201,10 @@ func (w *databaseWindow) startRedisMonitor() {
 			}
 			monitor.append(line)
 			w.post(generation, func() {
-				if w.redisMonitor != monitor || w.closed || monitor.paused {
+				if w.redisMonitor != monitor || serial != monitor.serial.Load() {
+					return
+				}
+				if w.closed || monitor.paused {
 					return
 				}
 				if time.Since(monitor.lastPost) < databaseRedisMonitorRefresh {
@@ -214,7 +222,7 @@ func (w *databaseWindow) startRedisMonitor() {
 			err = client.Monitor(ctx, handler)
 		}
 		w.post(generation, func() {
-			if w.redisMonitor != monitor {
+			if w.redisMonitor != monitor || serial != monitor.serial.Load() {
 				return
 			}
 			monitor.running, monitor.paused, monitor.cancel = false, false, nil
@@ -231,6 +239,7 @@ func (w *databaseWindow) stopRedisMonitor() {
 	if monitor == nil {
 		return
 	}
+	monitor.serial.Add(1)
 	if monitor.cancel != nil {
 		monitor.cancel()
 		monitor.cancel = nil
@@ -244,6 +253,7 @@ func (w *databaseWindow) resetRedisMonitor() {
 	if monitor == nil {
 		return
 	}
+	monitor.serial.Add(1)
 	if monitor.cancel != nil {
 		monitor.cancel()
 		monitor.cancel = nil
@@ -301,7 +311,7 @@ func (w *databaseWindow) declareRedisConsoleHistory() {
 		ui.Text(class).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(tint).Shrink(0)
 		ui.Spacer()
 		if ui.Button(m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowRedisConsoleClear, m.QueryClear).
-			Disabled(len(entries) == 0 || w.running).Clicked() {
+			Disabled(len(entries) == 0 || w.activePageRunning()).Clicked() {
 			ui.After(func() { w.clearRedisConsoleHistory() })
 		}
 	})

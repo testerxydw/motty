@@ -32,6 +32,9 @@ func (w *databaseWindow) openAISQL() {
 	if w.profile.Kind != dbclient.MySQL || w.client == nil {
 		return
 	}
+	if w.aiSQL.cancel != nil {
+		w.aiSQL.cancel()
+	}
 	w.aiSQLSerial++
 	w.aiSQL = databaseAISQLDialog{open: true}
 	w.aiSQL.promptField.Bind(&w.aiSQL.prompt)
@@ -47,6 +50,23 @@ func (w *databaseWindow) closeAISQL() {
 	}
 	w.aiSQLSerial++
 	w.aiSQL = databaseAISQLDialog{}
+	w.invalidate()
+}
+
+func (w *databaseWindow) interruptAISQLGeneration() {
+	wasRunning := w.aiSQL.running
+	if w.aiSQL.cancel != nil {
+		w.aiSQL.cancel()
+	}
+	w.aiSQLSerial++
+	w.aiSQL.running, w.aiSQL.cancel, w.aiSQL.lastPost = false, nil, time.Time{}
+	w.aiSQL.statement = ""
+	if !w.aiSQL.open {
+		return
+	}
+	if wasRunning {
+		w.aiSQL.error = w.owner.messages.Database.AISQLInterrupted
+	}
 	w.invalidate()
 }
 
@@ -97,6 +117,16 @@ func (w *databaseWindow) generateAISQL() {
 	system := w.aiSQLSystemPrompt()
 	dialog.running, dialog.error, dialog.statement, dialog.cancel = true, "", "", cancel
 	w.invalidate()
+	discard := func() {
+		if serial != w.aiSQLSerial {
+			return
+		}
+		if w.aiSQL.cancel != nil {
+			w.aiSQL.cancel()
+		}
+		w.aiSQL.running, w.aiSQL.cancel, w.aiSQL.lastPost = false, nil, time.Time{}
+		w.invalidate()
+	}
 	go func() {
 		events, err := stream.Stream(ctx, llm.Request{
 			Model: model, System: system,
@@ -104,14 +134,15 @@ func (w *databaseWindow) generateAISQL() {
 			MaxTokens: 1024,
 		})
 		if err != nil {
+			cancel()
 			w.post(generation, func() {
-				if serial != w.aiSQLSerial {
+				if !w.aiSQL.open || serial != w.aiSQLSerial {
 					return
 				}
 				w.aiSQL.running, w.aiSQL.cancel = false, nil
 				w.aiSQL.error = w.databaseErrorText(err)
 				w.invalidate()
-			}, nil)
+			}, discard)
 			return
 		}
 		var builder strings.Builder
@@ -120,7 +151,7 @@ func (w *databaseWindow) generateAISQL() {
 				builder.WriteString(event.Text)
 				text := builder.String()
 				w.post(generation, func() {
-					if serial != w.aiSQLSerial {
+					if !w.aiSQL.open || serial != w.aiSQLSerial {
 						return
 					}
 					w.aiSQL.statement = text
@@ -129,7 +160,7 @@ func (w *databaseWindow) generateAISQL() {
 					}
 					w.aiSQL.lastPost = time.Now()
 					w.invalidate()
-				}, nil)
+				}, discard)
 			}
 			if event.Kind == llm.EventError {
 				err = event.Err
@@ -138,14 +169,16 @@ func (w *databaseWindow) generateAISQL() {
 				break
 			}
 		}
+		canceledErr := ctx.Err()
+		cancel()
 		w.post(generation, func() {
-			if serial != w.aiSQLSerial {
+			if !w.aiSQL.open || serial != w.aiSQLSerial {
 				return
 			}
 			w.aiSQL.running, w.aiSQL.cancel = false, nil
-			if err != nil || ctx.Err() != nil {
+			if err != nil || canceledErr != nil {
 				if err == nil {
-					err = ctx.Err()
+					err = canceledErr
 				}
 				if !errors.Is(err, context.Canceled) {
 					w.aiSQL.error = w.databaseErrorText(err)
@@ -160,10 +193,10 @@ func (w *databaseWindow) generateAISQL() {
 				return
 			}
 			w.closeAISQL()
-			w.setQuery(statement)
-			w.browserTab = databaseBrowserSQL
+			w.stageQueryStatement(statement)
+			w.setBrowserTab(databaseBrowserSQL)
 			w.invalidate()
-		}, nil)
+		}, discard)
 	}()
 }
 

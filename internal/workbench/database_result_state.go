@@ -1,6 +1,8 @@
 package workbench
 
 import (
+	"time"
+
 	"motty/internal/dbclient"
 
 	"github.com/vivaui/viva/ui"
@@ -29,6 +31,20 @@ type databasePageResult struct {
 	// table the data page was browsing (toolbar state depends on it).
 	browseDatabase string
 	browseTable    string
+	// table and headerSort are the page's own grid state (scroll, row choice
+	// with its Shift anchor, sort indicator). Restored with the projection so a
+	// page switch neither leaks the other page's scroll/sort/selection nor
+	// loses its own.
+	table            ui.TableState
+	headerSort       databaseGridSort
+	elapsed          time.Duration
+	actionError      string
+	batchResultError string
+	resultTotal      int
+	schemaMode       bool
+	schemaKind       string
+	schemaDatabase   string
+	redisCursor      string
 }
 
 func newDatabasePageResult() databasePageResult {
@@ -66,6 +82,23 @@ func (w *databaseWindow) loadPageResult(page *databasePageResult) {
 	w.previewFormatted = page.previewFormatted
 	w.browseDatabase = page.browseDatabase
 	w.browseTable = page.browseTable
+	w.table = page.table
+	w.table.Selection = nil
+	if page == &w.dataPage {
+		w.table.Selection = &w.resultSelection
+	}
+	w.headerSort = page.headerSort
+	w.elapsed = page.elapsed
+	w.actionError = page.actionError
+	w.batchResultError = page.batchResultError
+	w.resultTotal = page.resultTotal
+	w.schemaMode = page.schemaMode
+	w.schemaKind = page.schemaKind
+	w.schemaDatabase = page.schemaDatabase
+	w.redisCursor = page.redisCursor
+	// 页槽切换会连带换掉检查器指向的文本，修订号随之递增让 textview 重排，
+	// 避免残留上一页的预览。
+	w.inspectorRevision++
 	w.rebuildResultColumns()
 }
 
@@ -85,6 +118,17 @@ func (w *databaseWindow) storePageResult(page *databasePageResult) {
 	page.previewFormatted = w.previewFormatted
 	page.browseDatabase = w.browseDatabase
 	page.browseTable = w.browseTable
+	page.table = w.table
+	page.table.Selection = nil
+	page.headerSort = w.headerSort
+	page.elapsed = w.elapsed
+	page.actionError = w.actionError
+	page.batchResultError = w.batchResultError
+	page.resultTotal = w.resultTotal
+	page.schemaMode = w.schemaMode
+	page.schemaKind = w.schemaKind
+	page.schemaDatabase = w.schemaDatabase
+	page.redisCursor = w.redisCursor
 }
 
 // switchPageResult rebinds the shared rendering state from one page's slot to
@@ -101,21 +145,11 @@ func (w *databaseWindow) switchPageResult(previous, current databaseBrowserTab) 
 // clearPageResult empties one page's data and rebinds the shared rendering
 // state when that page is on screen.
 func (w *databaseWindow) clearPageResult(tab databaseBrowserTab) {
-	page := w.pageResult(tab)
-	page.result = dbclient.Result{}
-	page.resultColumns = nil
-	page.resultView = databaseColumnView{}
-	page.displayColumns, page.columnIndexes, page.displayRows = nil, nil, nil
-	page.fromBrowser = false
-	page.error = ""
-	page.selection.Clear()
-	page.previewRow, page.previewColumn, page.previewFormatted = -1, 0, true
-	page.browseDatabase, page.browseTable = "", ""
+	w.cancelPageExport(tab)
+	target := w.pageResult(tab)
+	*target = newDatabasePageResult()
 	if w.browserTab == tab {
-		w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
-		w.clearResultProjection()
-		w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
-		w.browseDatabase, w.browseTable = "", ""
+		w.loadPageResult(target)
 	}
 }
 
@@ -124,12 +158,43 @@ func (w *databaseWindow) clearPageResult(tab databaseBrowserTab) {
 // hides 清空查询结果 once no result columns remain.
 func (w *databaseWindow) clearQueryResults() {
 	w.resetSQLBatch()
+	w.cancelPageExport(databaseBrowserSQL)
 	w.sqlPage = newDatabasePageResult()
-	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
-	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
-	w.actionError, w.batchResultError = "", ""
-	w.resultTotal = 0
-	w.elapsed = 0
-	w.clearResultProjection()
-	w.previewRow, w.previewColumn, w.previewFormatted = -1, 0, true
+	if w.browserTab == databaseBrowserSQL {
+		w.loadPageResult(&w.sqlPage)
+	}
+}
+
+func (w *databaseWindow) resultTab() databaseBrowserTab {
+	if w.browserTab == databaseBrowserData {
+		return databaseBrowserData
+	}
+	return databaseBrowserSQL
+}
+
+func (w *databaseWindow) clearPageBrowse(tab databaseBrowserTab) {
+	page := w.pageResult(tab)
+	page.browseDatabase, page.browseTable = "", ""
+	if w.browserTab == tab {
+		w.browseDatabase, w.browseTable = "", ""
+	}
+}
+
+func (w *databaseWindow) dataBrowseTarget() (string, string) {
+	if w.browserTab == databaseBrowserData {
+		return w.browseDatabase, w.browseTable
+	}
+	return w.dataPage.browseDatabase, w.dataPage.browseTable
+}
+
+func (w *databaseWindow) pageProjection(tab databaseBrowserTab) (string, string, []string) {
+	if w.browserTab == tab {
+		return w.browseDatabase, w.browseTable, w.resultColumns
+	}
+	page := w.pageResult(tab)
+	return page.browseDatabase, page.browseTable, page.resultColumns
+}
+
+func (w *databaseWindow) dataPageProjection() (string, string, []string) {
+	return w.pageProjection(databaseBrowserData)
 }

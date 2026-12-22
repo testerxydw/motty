@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,9 +53,7 @@ var (
 	hitDatabaseWindowProductionLock               = tree.ID(databaseWindowHits, "production-lock")
 	hitDatabaseWindowProductionConfirm            = tree.ID(databaseWindowHits, "production-confirm")
 	hitDatabaseWindowReadOnlyBadge                = tree.ID(databaseWindowHits, "readonly-badge")
-	hitDatabaseWindowReadOnlyDisable              = tree.ID(databaseWindowHits, "readonly-disable")
-	hitDatabaseWindowReadOnlyRestore              = tree.ID(databaseWindowHits, "readonly-restore")
-	hitDatabaseWindowReadOnlyConfirm              = tree.ID(databaseWindowHits, "readonly-confirm")
+	hitDatabaseWindowGateConfirm                  = tree.ID(databaseWindowHits, "gate-confirm")
 	hitDatabaseWindowSecurityPanel                = tree.ID(databaseWindowHits, "security-panel")
 	hitDatabaseWindowSecurityClose                = tree.ID(databaseWindowHits, "security-close")
 	hitDatabaseWindowSecurityApply                = tree.ID(databaseWindowHits, "security-apply")
@@ -141,6 +140,7 @@ var (
 	hitDatabaseWindowScrollbar                    = tree.ID(databaseWindowHits, "scrollbar")
 	hitDatabaseWindowConfirm                      = tree.ID(databaseWindowHits, "confirm")
 	hitDatabaseWindowRedisPrevious                = tree.ID(databaseWindowHits, "redis-previous")
+	hitDatabaseWindowRedisEditorReload            = tree.ID(databaseWindowHits, "redis-editor-reload")
 	hitDatabaseWindowRedisPushLeft                = tree.ID(databaseWindowHits, "redis-push-left")
 	hitDatabaseWindowRedisPushRight               = tree.ID(databaseWindowHits, "redis-push-right")
 	hitDatabaseWindowRedisDelete                  = tree.ID(databaseWindowHits, "redis-delete")
@@ -231,10 +231,17 @@ var (
 	hitDatabaseWindowEditProfile                  = tree.ID(databaseWindowHits, "edit-profile")
 )
 
+type databaseExportTask struct {
+	running bool
+	serial  uint64
+	cancel  context.CancelFunc
+}
+
 type databaseClient interface {
 	Query(context.Context, string, int) (dbclient.Result, error)
 	Exec(context.Context, string) (dbclient.Result, error)
 	ExecParams(context.Context, string, ...any) (dbclient.Result, error)
+	ExecTransaction(context.Context, []dbclient.Statement, func(int, dbclient.Result) error) ([]dbclient.Result, error)
 	Close() error
 	Kind() dbclient.Kind
 }
@@ -280,6 +287,7 @@ type queuedWrite struct {
 	recordHistory bool
 	done          func(error)
 	generation    uint64
+	tab           databaseBrowserTab
 }
 
 type databaseWindow struct {
@@ -328,7 +336,9 @@ type databaseWindow struct {
 	folderNameField          ui.Field
 	exportFormat             string
 	exportScope              string
-	exportLoading            bool
+	exportSerial             uint64
+	dataExport               databaseExportTask
+	sqlExport                databaseExportTask
 	exportMenu               bool
 	exportAnchor             ui.Box
 	copyMenu                 bool
@@ -345,6 +355,12 @@ type databaseWindow struct {
 	resultError              string
 	actionError              string
 	running                  bool
+	dataRunning              bool
+	dataSerial               uint64
+	dataCancel               context.CancelFunc
+	sqlRunning               bool
+	writeRunning             bool
+	writeTab                 databaseBrowserTab
 	commandCancel            context.CancelFunc
 	writeQueue               []queuedWrite
 	elapsed                  time.Duration
@@ -374,6 +390,11 @@ type databaseWindow struct {
 	confirmTitle             string
 	confirmMessage           string
 	pendingWrite             *databasePendingWrite
+	pendingBatch             *databaseSQLBatch
+	confirmGeneration        uint64
+	confirmClient            databaseClient
+	confirmSerial            uint64
+	confirmationSerial       uint64
 	importDialog             *databaseImportDialog
 	editDialog               bool
 	editError                string
@@ -395,7 +416,8 @@ type databaseWindow struct {
 	rows                     databaseResultSource
 	columnResize             databaseColumnResize
 
-	browserTab databaseBrowserTab
+	browserTab       databaseBrowserTab
+	browserTabChoice databaseBrowserTab
 	// dataPage and sqlPage each hold one result set for the window's lifetime
 	// (electerm-style): a query never overwrites the table being browsed, and
 	// switching pages only rebinds the shared rendering projection. The fields
@@ -445,15 +467,18 @@ type databaseWindow struct {
 	pagination             pagination.State
 	resultTotal            int
 	browseSerial           uint64
+	paginationRequest      uint64
 	browseRunning          bool
 	previewRow             int
 	previewColumn          int
 	previewFormatted       bool
-	inspectorTextView      *textview.View // 检查器 JSON 预览的高亮视图状态（懒建）
-	inspectorRevision      uint64         // 值或格式切换时递增，让 textview 重排
+	inspectorTextView      *textview.View // 检查器 JSON 预览的高亮视图状态（构造时创建）
+	inspectorRevision      uint64         // 预览内容或格式变化的动作处递增，让 textview 重排
 	structureView          databaseStructureView
 	structureDatabase      string
 	structureTable         string
+	structureGeneration    uint64
+	structureClient        databaseClient
 	structureCompleted     bool
 	structureElapsed       time.Duration
 	structureFieldRows     [][]string
@@ -464,10 +489,15 @@ type databaseWindow struct {
 	structureIndexError    string
 	structureText          string
 	structureError         string
+	structureSerial        uint64
+	structureRunning       bool
+	structureCancel        context.CancelFunc
 	compare                databaseCompareDialog
 	compareSerial          uint64
+	compareCancel          context.CancelFunc
 	relations              databaseRelationsDialog
 	relationsSerial        uint64
+	relationsCancel        context.CancelFunc
 	aiSQL                  databaseAISQLDialog
 	aiSQLSerial            uint64
 
@@ -478,6 +508,10 @@ type databaseWindow struct {
 	sessionProcessTable   ui.TableState
 	sessionConnectionID   string
 	sessionKill           databaseSessionKill
+	sessionKillRunning    bool
+	sessionKillCancel     context.CancelFunc
+	sessionKillSerial     uint64
+	sessionKillError      string
 	sessionStatusTable    ui.TableState
 	sessionProcessSource  databaseResultSource
 	sessionStatusSource   databaseResultSource
@@ -566,12 +600,13 @@ func (state *State) openDatabaseWindow(profile databaseProfile) {
 func (state *State) newDatabaseWindow(profile databaseProfile) *databaseWindow {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &databaseWindow{
-		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", embedded: true,
+		owner: state, profile: profile, ctx: ctx, cancel: cancel, exportFormat: "csv", exportScope: "current", embedded: true,
 		id:             databaseWindowPageSeq.Add(1),
 		browserSidebar: ui.SplitterState{Pos: 224}, querySplit: ui.SplitterState{Pos: 280},
 		inspectorSplit: ui.SplitterState{Ratio: 0.68}, inspectorHidden: true,
-		pagination:   pagination.State{Page: 1, PageSize: 50},
-		schemaTables: make(map[string][]string), schemaColumns: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
+		inspectorTextView: &textview.View{},
+		pagination:        pagination.State{Page: 1, PageSize: 50},
+		schemaTables:      make(map[string][]string), schemaColumns: make(map[string][]string), schemaExpanded: make(map[string]bool), schemaLoaded: make(map[string]bool),
 		previewRow: -1, previewColumn: 0, editingCell: -1,
 	}
 	w.initBrowserSchemaTree()
@@ -672,6 +707,7 @@ func (w *databaseWindow) connect() {
 	w.resetSessionState()
 	w.resetRedisBrowser()
 	w.resetRedisMonitor()
+	interruptedExports := w.cancelExports()
 	w.cancelCommand()
 	w.resetSQLBatch()
 	if w.client != nil {
@@ -685,10 +721,10 @@ func (w *databaseWindow) connect() {
 	if w.session.ID != 0 && w.owner.modalSession == w.session.ID {
 		w.owner.closeModal()
 	}
-	// 重连清两页的数据槽，再把共享投影一并清空（槽里已是零值）。
 	w.dataPage, w.sqlPage = newDatabasePageResult(), newDatabasePageResult()
-	w.result, w.resultColumns, w.resultError = dbclient.Result{}, nil, ""
-	w.clearResultProjection()
+	w.notifyExportInterrupted(interruptedExports)
+	w.loadPageResult(w.activePageResult())
+	w.clearPendingConfirmationWithNotice()
 	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
 	w.schemaLoading, w.schemaError = false, ""
 	w.clearMySQLStructure()
@@ -748,6 +784,7 @@ func (w *databaseWindow) connect() {
 
 func (w *databaseWindow) invalidateConnectAttempt() {
 	w.generation++
+	w.interruptAISQLGeneration()
 	w.clearWriteQueue()
 	if w.connectDiscard != nil {
 		w.connectDiscard()
@@ -758,6 +795,16 @@ func (w *databaseWindow) invalidateConnectAttempt() {
 	}
 	w.connectCtx, w.connectCancel = nil, nil
 	w.clientStarting = false
+	// 结构派生对话框的旁路查询必须在关连接前取消：client.Close() 会等
+	// 命令门禁释放，在途对比/关系查询能把断线拖成界面卡顿。
+	if w.compareCancel != nil {
+		w.compareCancel()
+		w.compareCancel = nil
+	}
+	if w.relationsCancel != nil {
+		w.relationsCancel()
+		w.relationsCancel = nil
+	}
 }
 
 func (w *databaseWindow) finishConnectAttempt() {
@@ -774,6 +821,7 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 	w.closeDatabaseImport()
 	w.lockWrites()
 	w.resetSessionState()
+	w.clearPendingConfirmationWithNotice()
 	w.clientStarting = true
 	profile := w.profile
 	username := profile.Username
@@ -843,6 +891,80 @@ func (w *databaseWindow) startDatabaseClient(generation uint64, connection Conne
 	}()
 }
 
+func sameDatabaseClient(left, right databaseClient) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	lv, rv := reflect.ValueOf(left), reflect.ValueOf(right)
+	if lv.Type() != rv.Type() {
+		return false
+	}
+	if lv.Kind() == reflect.Pointer {
+		return lv.Pointer() == rv.Pointer()
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+func (w *databaseWindow) clearPendingConfirmation() {
+	w.pendingQuery, w.pendingWrite, w.pendingBatch, w.confirmQuery = "", nil, nil, false
+	w.confirmTitle, w.confirmMessage = "", ""
+	w.confirmGeneration, w.confirmClient, w.confirmSerial = 0, nil, 0
+}
+
+func (w *databaseWindow) clearPendingConfirmationWithNotice() {
+	if !w.confirmQuery && w.pendingWrite == nil && w.pendingBatch == nil && w.pendingQuery == "" && w.confirmTitle == "" && w.confirmMessage == "" {
+		return
+	}
+	w.clearPendingConfirmation()
+	if !w.closed {
+		w.failAction(w.owner.messages.Database.ConfirmationStale)
+	}
+}
+
+func (w *databaseWindow) showWriteConfirmation(title, message, statement string, pending *databasePendingWrite) {
+	w.showWriteConfirmationOnTab(w.resultTab(), title, message, statement, pending)
+}
+
+func (w *databaseWindow) showWriteConfirmationOnTab(tab databaseBrowserTab, title, message, statement string, pending *databasePendingWrite) {
+	w.confirmationSerial++
+	w.confirmTitle, w.confirmMessage = title, message
+	w.pendingQuery, w.pendingWrite, w.pendingBatch, w.confirmQuery = statement, pending, nil, true
+	if pending != nil {
+		database, table, columns := w.pageProjection(tab)
+		pending.tab = tab
+		pending.database, pending.table, pending.columns = database, table, slices.Clone(columns)
+		pending.generation = w.generation
+		pending.client = w.client
+		pending.serial = w.confirmationSerial
+	}
+	w.confirmGeneration, w.confirmClient, w.confirmSerial = w.generation, w.client, w.confirmationSerial
+}
+
+func (w *databaseWindow) showSQLBatchConfirmation(batch *databaseSQLBatch, title, message, statement string) {
+	w.confirmationSerial++
+	w.confirmTitle, w.confirmMessage = title, message
+	w.pendingQuery, w.pendingWrite, w.pendingBatch, w.confirmQuery = statement, nil, batch, true
+	w.confirmGeneration, w.confirmClient, w.confirmSerial = w.generation, w.client, w.confirmationSerial
+}
+
+func (w *databaseWindow) pendingConfirmationCurrent() bool {
+	if !w.confirmQuery || w.client == nil || w.confirmGeneration != w.generation ||
+		w.confirmSerial != w.confirmationSerial || !sameDatabaseClient(w.confirmClient, w.client) {
+		return false
+	}
+	if pending := w.pendingWrite; pending != nil {
+		if pending.generation != w.generation || pending.serial != w.confirmSerial || !sameDatabaseClient(pending.client, w.client) {
+			return false
+		}
+	}
+	if batch := w.pendingBatch; batch != nil {
+		if !w.currentSQLBatch(batch) || batch.generation != w.generation || !sameDatabaseClient(batch.client, w.client) {
+			return false
+		}
+	}
+	return true
+}
+
 func (w *databaseWindow) post(generation uint64, update, discard func()) bool {
 	if w.owner.callbacksClosed.Load() {
 		if discard != nil {
@@ -899,6 +1021,7 @@ func (w *databaseWindow) pumpConnection() {
 		w.resetSessionState()
 		w.connection = nil
 		w.cancelCommand()
+		w.clearPendingConfirmationWithNotice()
 		if w.client != nil {
 			_ = w.client.Close()
 			w.client = nil
@@ -923,7 +1046,7 @@ func (w *databaseWindow) closeRedisEditorOnDisconnect() {
 	}
 	w.closeRowEditor()
 	if w.pendingWrite != nil && w.pendingWrite.redisEditor {
-		w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
+		w.clearPendingConfirmation()
 	}
 }
 
@@ -933,9 +1056,26 @@ func (state *State) pumpDatabaseConnections() {
 	}
 }
 
+func (w *databaseWindow) redisSessionMessage(statement string) string {
+	if w.profile.Kind != dbclient.Redis {
+		return ""
+	}
+	switch dbclient.RedisSessionCommand(statement) {
+	case "SELECT":
+		return w.owner.messages.Database.RedisSelectBlocked
+	case "AUTH", "HELLO", "QUIT":
+		return w.owner.messages.Database.RedisSessionBlocked
+	}
+	return ""
+}
+
 func (w *databaseWindow) run(statement string) {
 	statement = strings.TrimSpace(statement)
-	if w.closed || w.running || w.client == nil || statement == "" {
+	if w.closed || w.queryPageRunning() || w.client == nil || statement == "" {
+		return
+	}
+	if message := w.redisSessionMessage(statement); message != "" {
+		w.failAction(message)
 		return
 	}
 	if dbclient.StatementMayWrite(w.profile.Kind, statement) {
@@ -944,9 +1084,7 @@ func (w *databaseWindow) run(statement string) {
 		}
 		m := w.owner.messages.Database
 		title, message := w.writeConfirmation(m.DestructiveTitle, m.DestructiveMessage)
-		w.pendingQuery, w.confirmQuery = statement, true
-		w.pendingWrite = nil
-		w.confirmTitle, w.confirmMessage = title, message
+		w.showWriteConfirmation(title, message, statement, nil)
 		w.invalidate()
 		return
 	}
@@ -956,7 +1094,7 @@ func (w *databaseWindow) run(statement string) {
 func (w *databaseWindow) execute(statement string) {
 	w.closeSQLCompletion()
 	w.sqlAssistNotice = ""
-	w.browseDatabase, w.browseTable = "", ""
+	w.clearPageBrowse(w.resultTab())
 	w.executeWith(statement, false, runDatabaseCommand, true, nil)
 }
 
@@ -969,15 +1107,163 @@ func (w *databaseWindow) executeWith(statement string, schema bool, runner datab
 }
 
 func (w *databaseWindow) executeWithCompletion(statement string, schema bool, runner databaseCommandRunner, recordHistory bool, done func(error)) {
-	if dbclient.StatementMayWrite(w.profile.Kind, statement) {
-		w.executeWriteWithCompletion(statement, schema, runner, recordHistory, done)
+	if message := w.redisSessionMessage(statement); message != "" {
+		w.failAction(message)
 		return
 	}
-	w.executeDatabaseCommand(statement, schema, runner, recordHistory, false, done)
+	tab := w.resultTab()
+	if dbclient.StatementMayWrite(w.profile.Kind, statement) {
+		w.executeWriteOnTab(tab, statement, schema, runner, recordHistory, done)
+		return
+	}
+	w.executeDatabaseCommand(tab, statement, schema, runner, recordHistory, false, done)
 }
 
 func (w *databaseWindow) executeWriteWithCompletion(statement string, schema bool, runner databaseCommandRunner, recordHistory bool, done func(error)) bool {
-	return w.executeDatabaseCommand(statement, schema, runner, recordHistory, true, done)
+	return w.executeWriteOnTab(w.resultTab(), statement, schema, runner, recordHistory, done)
+}
+
+func (w *databaseWindow) executeWriteOnTab(tab databaseBrowserTab, statement string, schema bool, runner databaseCommandRunner, recordHistory bool, done func(error)) bool {
+	return w.executeDatabaseCommand(tab, statement, schema, runner, recordHistory, true, done)
+}
+
+func (w *databaseWindow) pageRunning(tab databaseBrowserTab) bool {
+	if w.dataRunning || w.sqlRunning {
+		switch tab {
+		case databaseBrowserSQL:
+			return w.sqlRunning
+		case databaseBrowserData:
+			return w.dataRunning
+		}
+		return false
+	}
+	return w.running
+}
+
+func (w *databaseWindow) activePageRunning() bool {
+	return w.pageRunning(w.browserTab)
+}
+
+func (w *databaseWindow) dataPageRunning() bool {
+	return w.pageRunning(databaseBrowserData)
+}
+
+func (w *databaseWindow) queryPageRunning() bool {
+	return w.pageRunning(databaseBrowserSQL)
+}
+
+func (w *databaseWindow) syncRunning() {
+	w.running = w.dataRunning || w.sqlRunning
+}
+
+func (w *databaseWindow) startDataTask(cancel context.CancelFunc) uint64 {
+	w.dataSerial++
+	w.dataCancel = cancel
+	w.dataRunning = true
+	w.running = true
+	return w.dataSerial
+}
+
+func (w *databaseWindow) startSQLTask(cancel context.CancelFunc) uint64 {
+	w.commandSerial++
+	serial := w.commandSerial
+	w.commandCancel = cancel
+	w.sqlRunning = true
+	w.running = true
+	return serial
+}
+
+func (w *databaseWindow) finishDataTask(serial uint64) {
+	if serial != w.dataSerial {
+		return
+	}
+	if w.dataCancel != nil {
+		w.dataCancel()
+		w.dataCancel = nil
+	}
+	w.dataRunning = false
+	w.syncRunning()
+}
+
+func (w *databaseWindow) finishSQLTask(serial uint64) {
+	if serial != w.commandSerial {
+		return
+	}
+	if w.commandCancel != nil {
+		w.commandCancel()
+		w.commandCancel = nil
+	}
+	w.sqlRunning = false
+	w.syncRunning()
+}
+
+func (w *databaseWindow) finishPageWrite(tab databaseBrowserTab, serial uint64) {
+	if !w.writeRunning || w.writeTab != tab {
+		return
+	}
+	if tab == databaseBrowserSQL && serial != w.commandSerial {
+		return
+	}
+	if tab != databaseBrowserSQL && serial != w.dataSerial {
+		return
+	}
+	w.writeRunning = false
+}
+
+func (w *databaseWindow) cancelDataTask() {
+	w.dataSerial++
+	w.browseSerial++
+	if w.dataCancel != nil {
+		w.dataCancel()
+		w.dataCancel = nil
+	}
+	if w.writeRunning && w.writeTab != databaseBrowserSQL {
+		w.writeRunning = false
+	}
+	w.dataRunning = false
+	w.browseRunning = false
+	w.syncRunning()
+}
+
+func (w *databaseWindow) cancelSQLTask() {
+	if w.sqlBatch != nil && !w.sqlBatch.finished {
+		w.cancelSQLBatch()
+		return
+	}
+	w.commandSerial++
+	if w.commandCancel != nil {
+		w.commandCancel()
+		w.commandCancel = nil
+	}
+	if w.writeRunning && w.writeTab == databaseBrowserSQL {
+		w.writeRunning = false
+	}
+	w.sqlRunning = false
+	w.syncRunning()
+}
+
+func (w *databaseWindow) cancelActiveCommand() {
+	if !w.dataRunning && !w.sqlRunning {
+		if w.running {
+			w.cancelCommand()
+		}
+		return
+	}
+	if w.browserTab == databaseBrowserSQL {
+		w.cancelSQLTask()
+		return
+	}
+	w.cancelDataTask()
+}
+
+func (w *databaseWindow) cancelDataPageTask() {
+	if w.dataRunning {
+		w.cancelDataTask()
+		return
+	}
+	if !w.sqlRunning && w.running {
+		w.cancelCommand()
+	}
 }
 
 // clearWriteQueue drops writes that can no longer be safely replayed. Closing
@@ -986,99 +1272,166 @@ func (w *databaseWindow) clearWriteQueue() {
 	if len(w.writeQueue) == 0 {
 		return
 	}
+	queue := w.writeQueue
 	w.writeQueue = nil
-	if !w.closed {
-		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+	if w.closed {
+		return
+	}
+	reported := make(map[databaseBrowserTab]bool, 2)
+	for _, item := range queue {
+		if reported[item.tab] {
+			continue
+		}
+		reported[item.tab] = true
+		w.setPageActionError(item.tab, w.owner.messages.Database.WriteBusyRetry)
 	}
 }
 
-// drainWriteQueue replays the oldest confirmed write once the in-flight
-// command finishes. Only the generation is checked: the queue is emptied on
-// cancellation and connection switches, so a later serial only means another
-// queued write already ran, not that this one went stale.
+// drainWriteQueue replays the oldest confirmed write once the target page and
+// any in-flight write are idle. Only the generation is checked: the queue is
+// emptied on cancellation and connection switches, so a later serial only
+// means another queued write already ran, not that this one went stale.
 func (w *databaseWindow) drainWriteQueue() {
-	if w.closed || w.client == nil || w.running || len(w.writeQueue) == 0 {
+	if w.closed || w.client == nil || w.writeRunning || len(w.writeQueue) == 0 {
 		return
 	}
-	item := w.writeQueue[0]
-	w.writeQueue = w.writeQueue[1:]
-	if item.generation != w.generation {
-		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+	for len(w.writeQueue) > 0 {
+		item := w.writeQueue[0]
+		if w.pageRunning(item.tab) {
+			return
+		}
+		w.writeQueue = w.writeQueue[1:]
+		if item.generation != w.generation {
+			w.setPageActionError(item.tab, w.owner.messages.Database.WriteBusyRetry)
+			continue
+		}
+		w.executeDatabaseCommand(item.tab, item.statement, item.schema, item.runner, item.recordHistory, true, item.done)
 		return
 	}
-	w.executeDatabaseCommand(item.statement, item.schema, item.runner, item.recordHistory, true, item.done)
 }
 
-func (w *databaseWindow) executeDatabaseCommand(statement string, schema bool, runner databaseCommandRunner, recordHistory, write bool, done func(error)) bool {
+func (w *databaseWindow) executeDatabaseCommand(tab databaseBrowserTab, statement string, schema bool, runner databaseCommandRunner, recordHistory, write bool, done func(error)) bool {
 	if w.closed || w.client == nil {
 		if write && !w.closed {
-			w.failAction(w.owner.messages.Database.WriteBusyRetry)
+			w.setPageActionError(tab, w.owner.messages.Database.WriteBusyRetry)
 		}
 		return false
 	}
-	if w.running {
-		if !write {
-			return false
+	if write {
+		if w.writeRunning || w.pageRunning(tab) {
+			w.writeQueue = append(w.writeQueue, queuedWrite{
+				statement: statement, schema: schema, runner: runner, recordHistory: recordHistory,
+				done: done, generation: w.generation, tab: tab,
+			})
+			return true
 		}
-		w.writeQueue = append(w.writeQueue, queuedWrite{
-			statement: statement, schema: schema, runner: runner, recordHistory: recordHistory,
-			done: done, generation: w.generation,
-		})
-		return true
+	} else if w.pageRunning(tab) {
+		return false
 	}
 	w.closeDatabaseImport()
-	if write && w.rejectReadOnlyWrite() {
+	if write && w.anyExportRunning() {
+		w.setPageActionError(tab, w.owner.messages.Database.WriteBusyRetry)
 		return false
 	}
-	w.resetSQLBatch()
+	if write && w.rejectReadOnlyWriteOn(tab) {
+		return false
+	}
+	// 只有查询页自己的命令能重置批量：数据/结构/会话页命令不得清掉
+	// 查询页的批量结果条与选中语句。
+	if tab == databaseBrowserSQL {
+		w.resetSQLBatch()
+	}
+	if w.browserTab == tab {
+		w.storePageResult(w.pageResult(tab))
+	}
+	slot := w.pageResult(tab)
+	keepGrid, keepSort := slot.table, slot.headerSort
+	keepDatabase, keepTable := slot.browseDatabase, slot.browseTable
+	keepKind, keepSchemaDatabase, keepCursor := slot.schemaKind, slot.schemaDatabase, slot.redisCursor
+	*slot = newDatabasePageResult()
+	// 数据页命令完成后的表格与刷新同构：滚动和排序指示保留，选择清空；
+	// 查询页的新结果从零开始，不继承上一份结果的网格状态。
+	if tab == databaseBrowserData {
+		slot.table, slot.headerSort = keepGrid, keepSort
+		slot.table.Selection = nil
+		slot.table.Select(-1)
+	}
+	if write && tab == databaseBrowserData {
+		slot.browseDatabase, slot.browseTable = keepDatabase, keepTable
+	}
+	slot.schemaMode = schema
+	if schema {
+		slot.schemaKind, slot.schemaDatabase, slot.redisCursor = keepKind, keepSchemaDatabase, keepCursor
+	}
+	if w.browserTab == tab {
+		w.loadPageResult(slot)
+	}
 	client, kind, generation := w.client, w.client.Kind(), w.generation
-	w.commandSerial++
-	serial := w.commandSerial
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running = cancel, true
-	w.browseRunning = false
-	// 命令结果写进查询页自己的槽：数据页正在浏览的表格不被冲掉。共享
-	// 投影同步清空，完成回调把结果落回查询页并重建投影。
-	w.sqlPage = newDatabasePageResult()
-	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
-	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
-	w.batchResultError = ""
-	w.clearResultProjection()
-	w.schemaMode = schema
-	if !schema {
-		w.schemaKind, w.schemaDatabase, w.redisCursor = "", "", ""
+	var serial uint64
+	if tab == databaseBrowserSQL {
+		serial = w.startSQLTask(cancel)
+	} else {
+		serial = w.startDataTask(cancel)
+		w.browseRunning = false
+	}
+	if write {
+		w.writeRunning, w.writeTab = true, tab
 	}
 	started := time.Now()
 	w.invalidate()
 	go func() {
 		result, err := runner(ctx, client, kind, statement, databaseResultLimit)
+		taskCurrent := func() bool {
+			if tab == databaseBrowserSQL {
+				return serial == w.commandSerial
+			}
+			return serial == w.dataSerial
+		}
+		finishTask := func() {
+			if !taskCurrent() {
+				return
+			}
+			if tab == databaseBrowserSQL {
+				w.finishSQLTask(serial)
+			} else {
+				w.finishDataTask(serial)
+				w.browseRunning = false
+			}
+			if write {
+				w.finishPageWrite(tab, serial)
+			}
+		}
 		// Only the command that is still current may reset running; a newer
 		// command's state must not be clobbered by a discarded callback.
 		discard := func() {
-			if !w.closed && serial == w.commandSerial {
-				w.running, w.commandCancel = false, nil
-			}
-		}
-		w.post(generation, func() {
-			if w.closed || generation != w.generation || serial != w.commandSerial {
+			if w.owner.callbacksClosed.Load() || w.closed || !taskCurrent() {
 				return
 			}
-			w.running, w.commandCancel = false, nil
-			w.elapsed = time.Since(started)
-			w.result, w.resultColumns = result, slices.Clone(result.Columns)
+			finishTask()
+		}
+		w.post(generation, func() {
+			if w.closed || generation != w.generation || !taskCurrent() {
+				return
+			}
+			finishTask()
+			slot := w.pageResult(tab)
+			slot.elapsed = time.Since(started)
+			slot.result = result
+			slot.resultColumns = slices.Clone(result.Columns)
 			if err != nil {
-				w.resultError = w.databaseErrorText(err)
+				slot.error = w.databaseErrorText(err)
 			}
 			if kind == dbclient.Redis && schema {
-				w.redisCursor = redisCursorValue(result.Cursor)
+				slot.redisCursor = redisCursorValue(result.Cursor)
+			}
+			if w.browserTab == tab {
+				w.loadPageResult(slot)
 			}
 			if recordHistory {
 				w.owner.recordDatabaseHistory(w.profile.ID, kind, statement, err == nil, time.Now())
 				w.syncDatabaseLibraryChoices()
 			}
-			// 落盘到查询页的槽：共享投影就是查询页刚出的结果。
-			w.storePageResult(&w.sqlPage)
-			w.rebuildResultColumns()
 			w.invalidate()
 			if done != nil {
 				done(err)
@@ -1097,7 +1450,9 @@ func runDatabaseCommand(ctx context.Context, client databaseClient, kind dbclien
 }
 
 func (w *databaseWindow) cancelCommand() {
+	interruptedExports := w.cancelExports()
 	w.commandSerial++
+	w.dataSerial++
 	w.browseSerial++
 	w.clearWriteQueue()
 	if w.sqlBatch != nil && !w.sqlBatch.finished {
@@ -1108,8 +1463,16 @@ func (w *databaseWindow) cancelCommand() {
 		w.commandCancel()
 		w.commandCancel = nil
 	}
+	if w.dataCancel != nil {
+		w.dataCancel()
+		w.dataCancel = nil
+	}
 	w.running = false
+	w.dataRunning = false
+	w.sqlRunning = false
+	w.writeRunning = false
 	w.browseRunning = false
+	w.notifyExportInterrupted(interruptedExports)
 }
 
 func (w *databaseWindow) rebuildResultColumns() {
@@ -1158,12 +1521,16 @@ func (w *databaseWindow) rebuildResultColumns() {
 			width = max(80, min(360, 760/float64(len(w.resultColumns))))
 		}
 		for index := range w.resultColumns {
-			w.columns = append(w.columns, components.TableColumn{Title: w.resultColumns[index], Width: float32(width), Sortable: w.browseTable != ""})
+			w.columns = append(w.columns, components.TableColumn{Title: w.resultColumns[index], Width: float32(width), Sortable: false})
 		}
 	}
 	w.rows.rows = &w.displayRows
 	w.rows.numbered = true
-	w.table.Select(-1)
+	// 选择与 Shift 锚点由页槽的表格快照保留；仅空结果或行越界时清掉，
+	// 翻页/刷新重建列不会抹掉用户刚选的行。
+	if len(w.result.Rows) == 0 || w.table.Selected() >= len(w.result.Rows) {
+		w.table.Select(-1)
+	}
 	// 筛选/翻页/刷新重建后保留用户真实的预览选择；仅在空结果或行越界时清空，
 	// 并对列索引做夹紧，避免列数变化时 selectedPreviewCell 取到旧列。
 	if len(w.result.Rows) == 0 || w.previewRow >= len(w.result.Rows) {
@@ -1226,17 +1593,17 @@ func (w *databaseWindow) act(id gfx.ID) {
 			w.unlockProductionWrites()
 		case hitDatabaseWindowProductionLock:
 			w.lockProductionWrites()
-		case hitDatabaseWindowReadOnlyConfirm:
-			w.applyReadOnly(false)
-			w.securityReadOnlySwitch = false
-		case hitDatabaseWindowReadOnlyRestore:
-			w.applyReadOnly(true)
-			w.securityReadOnlySwitch = true
+		case hitDatabaseWindowGateConfirm:
+			w.confirmGateToggle()
 		case hitDatabaseWindowProductionToggle:
 			w.toggleSecurityProduction()
 		case hitDatabaseWindowReadOnlyToggle:
 			w.toggleSecurityReadOnly()
 		case hitDatabaseWindowSecurityClose, hitDatabaseWindowCancel, hitDatabaseWindowClose:
+			if w.securityDialog == "gate" {
+				w.cancelGateToggleConfirm()
+				return
+			}
 			w.securityDialog, w.securityAck = "", false
 			w.invalidate()
 		}
@@ -1314,23 +1681,30 @@ func (w *databaseWindow) act(id gfx.ID) {
 	if w.confirmQuery {
 		switch id {
 		case hitDatabaseWindowConfirm:
+			if !w.pendingConfirmationCurrent() {
+				staleBatch := w.pendingBatch
+				w.clearPendingConfirmation()
+				if staleBatch != nil && !staleBatch.finished {
+					w.cancelSQLBatch()
+				}
+				w.failAction(w.owner.messages.Database.ConfirmationStale)
+				w.invalidate()
+				return
+			}
 			if pending := w.pendingWrite; pending != nil {
 				// 只有写入被受理（已执行或已入队）才关闭确认框，失败时保留供重试。
 				if w.executePendingWrite(*pending) {
-					w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
-					w.confirmTitle, w.confirmMessage = "", ""
+					w.clearPendingConfirmation()
 				}
-			} else if w.sqlBatch != nil {
+			} else if w.pendingBatch != nil {
 				w.confirmSQLBatchStatement()
 			} else {
 				statement := w.pendingQuery
-				w.pendingQuery, w.confirmQuery = "", false
-				w.confirmTitle, w.confirmMessage = "", ""
+				w.clearPendingConfirmation()
 				w.execute(statement)
 			}
 		case hitDatabaseWindowCancel, hitDatabaseWindowClose:
-			w.pendingQuery, w.pendingWrite, w.confirmQuery = "", nil, false
-			w.confirmTitle, w.confirmMessage = "", ""
+			w.clearPendingConfirmation()
 			if w.sqlBatch != nil {
 				w.cancelSQLBatch()
 			}
@@ -1348,6 +1722,10 @@ func (w *databaseWindow) act(id gfx.ID) {
 				w.nextRedisEditorPage()
 			case hitDatabaseWindowRedisPrevious:
 				w.previousRedisEditorPage()
+			case hitDatabaseWindowRedisEditorReload:
+				if editor := w.redisEditor; editor != nil && !editor.loading {
+					w.loadRedisEditor(editor, editor.pageCursor, editor.offset, nil)
+				}
 			case hitDatabaseWindowRedisPushLeft:
 				w.submitRedisEditor(databaseRedisListPushLeft)
 			case hitDatabaseWindowRedisPushRight:
@@ -1393,10 +1771,10 @@ func (w *databaseWindow) act(id gfx.ID) {
 			w.invalidate()
 			return
 		}
-		if w.sqlBatch != nil && !w.sqlBatch.finished {
+		if w.browserTab == databaseBrowserSQL && w.sqlBatch != nil && !w.sqlBatch.finished {
 			w.cancelSQLBatch()
 		} else {
-			w.cancelCommand()
+			w.cancelActiveCommand()
 		}
 	case id == hitDatabaseWindowSchema:
 		w.runSchemaCommand()
@@ -1574,6 +1952,14 @@ func (w *databaseWindow) setQuery(statement string) {
 	w.query.ReplaceRange(text.Range{Start: 0, End: w.query.RuneCount()}, statement)
 }
 
+// stageQueryStatement keeps an existing draft and appends generated SQL after it.
+func (w *databaseWindow) stageQueryStatement(statement string) {
+	if current := w.query.String(); strings.TrimSpace(current) != "" {
+		statement = strings.TrimRight(current, "\n") + "\n\n" + statement
+	}
+	w.setQuery(statement)
+}
+
 func (w *databaseWindow) syncDatabaseLibraryChoices() {
 	rows := w.databaseLibraryRows()
 	if !slices.ContainsFunc(rows, func(entry databaseLibraryRow) bool { return entry.ID == w.library.selected }) {
@@ -1627,10 +2013,20 @@ func (w *databaseWindow) runSelectedObject() {
 	}
 	switch w.schemaKind {
 	case "mysql-databases":
-		w.schemaDatabase = name
-		w.schemaKind = "mysql-tables"
+		tab := w.resultTab()
+		slot := w.pageResult(tab)
+		if w.browserTab == tab {
+			w.storePageResult(slot)
+		}
+		slot.schemaDatabase = name
+		slot.schemaKind = "mysql-tables"
+		if w.browserTab == tab {
+			w.schemaDatabase, w.schemaKind = name, "mysql-tables"
+		}
 		statement := "SHOW TABLES FROM " + quoteMySQLIdentifier(name)
-		w.setQuery(statement)
+		if w.browserTab == databaseBrowserSQL {
+			w.stageQueryStatement(statement)
+		}
 		w.executeWith(statement, true, runDatabaseCommand, true, nil)
 	case "mysql-tables":
 		database := w.schemaDatabase
@@ -1656,7 +2052,12 @@ func (w *databaseWindow) inspectSelectedMySQLTable() {
 	if !selected || w.client == nil {
 		return
 	}
-	database := w.schemaDatabase
+	tab := w.resultTab()
+	slot := w.pageResult(tab)
+	database := slot.schemaDatabase
+	if database == "" && w.browserTab == tab {
+		database = w.schemaDatabase
+	}
 	if database == "" {
 		database = w.profile.Database
 	}
@@ -1668,9 +2069,8 @@ func (w *databaseWindow) inspectSelectedRedisKey() {
 	if !selected || w.profile.Kind != dbclient.Redis || w.client == nil {
 		return
 	}
-	w.browseDatabase, w.browseTable = "", ""
+	w.clearPageBrowse(w.resultTab())
 	statement := "TYPE " + quoteRedisArgument(key)
-	w.setQuery(statement)
 	w.executeWith(statement, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, limit int) (dbclient.Result, error) {
 		return runRedisKeyInspection(ctx, client, key, limit)
 	}, true, nil)
@@ -1730,11 +2130,11 @@ func (w *databaseWindow) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if event.Key == gfx.KeyEscape && !event.Repeat {
-		if w.running {
-			if w.sqlBatch != nil && !w.sqlBatch.finished {
+		if w.activePageRunning() {
+			if w.browserTab == databaseBrowserSQL && w.sqlBatch != nil && !w.sqlBatch.finished {
 				w.cancelSQLBatch()
 			} else {
-				w.cancelCommand()
+				w.cancelActiveCommand()
 			}
 		} else {
 			w.close()
@@ -1781,12 +2181,15 @@ func (w *databaseWindow) shortcut(event gfx.KeyEvent) gfx.EventResult {
 // refreshCurrentTab reruns the data behind the active tab. It reports whether a
 // refresh was scheduled, so an unrelated F5 stays unhandled.
 func (w *databaseWindow) refreshCurrentTab() bool {
-	if w.client == nil || w.running {
+	if w.client == nil || w.closed {
 		return false
 	}
 	switch w.browserTab {
 	case databaseBrowserData:
 		if w.profile.Kind == dbclient.Redis {
+			if w.dataPageRunning() && !w.browseRunning {
+				w.cancelDataPageTask()
+			}
 			w.loadRedisKeyspace("0", true)
 			return true
 		}
@@ -1798,12 +2201,12 @@ func (w *databaseWindow) refreshCurrentTab() bool {
 	case databaseBrowserSQL:
 		return false
 	case databaseBrowserStructure:
-		if w.structureTable == "" && w.browseTable == "" {
-			return false
-		}
 		database, table := w.structureDatabase, w.structureTable
 		if table == "" {
-			database, table = w.browseDatabase, w.browseTable
+			database, table = w.dataBrowseTarget()
+		}
+		if table == "" {
+			return false
 		}
 		w.showMySQLStructure(database, table)
 		return true
@@ -1835,13 +2238,17 @@ func (w *databaseWindow) pointer(event gfx.PointerEvent) gfx.EventResult {
 					// JSON 值默认按格式化显示，与 Redis 详情面板一致；非 JSON
 					// 值 previewCellJSON 为空，落回原文，「原文」按钮同时禁用。
 					w.previewFormatted = true
+					// 预览单元格切换会改检查器文本，修订号在真实动作处递增，
+					// 让 textview 重排；无交互重绘不得动它。
+					w.inspectorRevision++
 					w.inspectorHidden = false
 					// 筛选/排序/列面板和检查器共用表格下面这块地方：面板开着时点
 					// 数据单元格，预览已经指向新值却显示不出来。点数据单元格就是
 					// 要看这个值，所以把底部让给检查器；面板只是收起，已应用的
 					// 筛选仍在 chips 上，再点工具栏按钮就能展开继续调。行号列
-					// （勾选框那一列）不算数据，勾选时不动面板。
-					if column >= 1 {
+					// （勾选框那一列）不算数据，勾选时不动面板。面板只属于数据页，
+					// 查询页点单元格不得关掉数据页的面板。
+					if column >= 1 && w.browserTab == databaseBrowserData {
 						w.dataPanel = databasePanelNone
 					}
 					w.invalidate()
@@ -1916,6 +2323,7 @@ func (w *databaseWindow) dispose() {
 	w.resetRedisMonitor()
 	w.cancel()
 	w.invalidateConnectAttempt()
+	w.closeAISQL()
 	w.cancelCommand()
 	w.resetSQLBatch()
 	w.closeSQLCompletion()
@@ -1943,7 +2351,7 @@ func (w *databaseWindow) dispose() {
 	w.library.folderForm = false
 	w.clearMySQLStructure()
 	w.editFields = nil
-	w.pendingWrite = nil
+	w.clearPendingConfirmation()
 	w.closeDatabaseImport()
 }
 

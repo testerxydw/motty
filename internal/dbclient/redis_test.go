@@ -231,6 +231,65 @@ func TestRedisUsesOneConnectionForDatabaseAndTransaction(t *testing.T) {
 	}
 }
 
+func TestRedisTracksSelectedDatabase(t *testing.T) {
+	t.Parallel()
+	var selects atomic.Int32
+	conn := startFakeRedisHandler(t, func(args []string) (string, error) {
+		switch strings.ToUpper(args[0]) {
+		case "HELLO":
+			return "-ERR unknown command 'hello'\r\n", nil
+		case "PING":
+			return "+PONG\r\n", nil
+		case "SELECT":
+			selects.Add(1)
+			if len(args) != 2 || args[1] == "9" {
+				return "-ERR DB index is out of range\r\n", nil
+			}
+			return "+OK\r\n", nil
+		case "GET":
+			return redisBulk("value"), nil
+		}
+		return "", fmt.Errorf("unexpected Redis command %#v", args)
+	})
+	client, err := Connect(context.Background(), Config{
+		Kind: Redis, Database: "1", Timeout: 2 * time.Second,
+		Dial: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if got := client.RedisDatabase(); got != 1 {
+		t.Fatalf("initial Redis database = %d; want 1", got)
+	}
+	if err := client.SelectRedisDatabase(context.Background(), 2); err != nil || client.RedisDatabase() != 2 {
+		t.Fatalf("SelectRedisDatabase(2) error=%v database=%d", err, client.RedisDatabase())
+	}
+	if _, err := client.Exec(context.Background(), "SELECT 3"); err != nil || client.RedisDatabase() != 3 {
+		t.Fatalf("Exec SELECT 3 error=%v database=%d", err, client.RedisDatabase())
+	}
+	if _, err := client.Query(context.Background(), "select 4", 0); err != nil || client.RedisDatabase() != 4 {
+		t.Fatalf("Query select 4 error=%v database=%d", err, client.RedisDatabase())
+	}
+	before := selects.Load()
+	if err := client.SelectRedisDatabase(context.Background(), -1); err == nil || client.RedisDatabase() != 4 {
+		t.Fatalf("negative database error=%v database=%d", err, client.RedisDatabase())
+	}
+	if selects.Load() != before {
+		t.Fatal("negative Redis database reached the server")
+	}
+	if err := client.SelectRedisDatabase(context.Background(), 9); err == nil || !strings.Contains(err.Error(), "out of range") || client.RedisDatabase() != 4 {
+		t.Fatalf("rejected database error=%v database=%d", err, client.RedisDatabase())
+	}
+	var nilClient *Client
+	if nilClient.RedisDatabase() != 0 {
+		t.Fatal("nil client reported a Redis database")
+	}
+	if err := nilClient.SelectRedisDatabase(context.Background(), 1); !errors.Is(err, errClientClosed) {
+		t.Fatalf("nil SelectRedisDatabase error = %v; want errClientClosed", err)
+	}
+}
+
 func TestRedisLargeRepliesAreBoundedAndConnectionReusable(t *testing.T) {
 	t.Parallel()
 	values := make([]string, maxRedisRows+1)

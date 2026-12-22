@@ -44,6 +44,9 @@ func (client *sqlBatchDatabaseClient) Exec(ctx context.Context, statement string
 func (client *sqlBatchDatabaseClient) ExecParams(context.Context, string, ...any) (dbclient.Result, error) {
 	return dbclient.Result{}, errors.New("unexpected parameterized write")
 }
+func (client *sqlBatchDatabaseClient) ExecTransaction(context.Context, []dbclient.Statement, func(int, dbclient.Result) error) ([]dbclient.Result, error) {
+	return nil, errors.New("unexpected transaction")
+}
 func (client *sqlBatchDatabaseClient) Close() error        { return nil }
 func (client *sqlBatchDatabaseClient) Kind() dbclient.Kind { return client.kind }
 

@@ -141,6 +141,7 @@ func TestDatabaseBrowserPaginationClampsAndTrimsLookahead(t *testing.T) {
 		wantQueries := []string{
 			"SELECT COUNT(*) FROM `app`.`users`",
 			"SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0",
+			"SHOW INDEX FROM `app`.`users`",
 		}
 		if !reflect.DeepEqual(client.queries, wantQueries) {
 			t.Fatalf("queries = %q, want %q", client.queries, wantQueries)
@@ -272,6 +273,8 @@ func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
 				return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"1"}}}, nil
 			case "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0":
 				return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"9"}}}, nil
+			case "SHOW INDEX FROM `app`.`orders`":
+				return dbclient.Result{}, nil
 			default:
 				return dbclient.Result{}, errors.New("unexpected query after table change: " + statement)
 			}
@@ -303,7 +306,7 @@ func TestDatabaseBrowserStructureCancelsWhenTableChanges(t *testing.T) {
 		if w.browseTable != "orders" || databaseResultCell(w.result, 0, 0) != "9" || w.structureTable != "" || w.structureCompleted || len(w.structureFieldRows) != 0 {
 			t.Fatalf("stale structure survived table change: %+v", w)
 		}
-		wantQueries := []string{"SHOW FULL COLUMNS FROM `app`.`users`", "SELECT COUNT(*) FROM `app`.`orders`", "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0"}
+		wantQueries := []string{"SHOW FULL COLUMNS FROM `app`.`users`", "SELECT COUNT(*) FROM `app`.`orders`", "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0", "SHOW INDEX FROM `app`.`orders`"}
 		if !reflect.DeepEqual(client.queries, wantQueries) {
 			t.Fatalf("queries after cancellation=%q, want %q", client.queries, wantQueries)
 		}
@@ -698,12 +701,13 @@ type databaseWriteRecord struct {
 }
 
 type synchronizedDatabaseClient struct {
-	kind       dbclient.Kind
-	query      func(context.Context, string) (dbclient.Result, error)
-	execParams func(context.Context, string, ...any) (dbclient.Result, error)
-	mu         sync.Mutex
-	queries    []string
-	writes     []databaseWriteRecord
+	kind            dbclient.Kind
+	query           func(context.Context, string) (dbclient.Result, error)
+	execParams      func(context.Context, string, ...any) (dbclient.Result, error)
+	execTransaction func(context.Context, []dbclient.Statement, func(int, dbclient.Result) error) ([]dbclient.Result, error)
+	mu              sync.Mutex
+	queries         []string
+	writes          []databaseWriteRecord
 }
 
 func (client *synchronizedDatabaseClient) Query(ctx context.Context, statement string, _ int) (dbclient.Result, error) {
@@ -724,13 +728,47 @@ func (client *synchronizedDatabaseClient) Exec(context.Context, string) (dbclien
 }
 
 func (client *synchronizedDatabaseClient) ExecParams(ctx context.Context, statement string, args ...any) (dbclient.Result, error) {
-	client.mu.Lock()
-	client.writes = append(client.writes, databaseWriteRecord{statement: statement, args: slices.Clone(args)})
-	client.mu.Unlock()
+	client.recordWrite(statement, args)
 	if client.execParams != nil {
 		return client.execParams(ctx, statement, args...)
 	}
 	return dbclient.Result{}, fmt.Errorf("unexpected parameterized write")
+}
+
+func (client *synchronizedDatabaseClient) recordWrite(statement string, args []any) {
+	client.mu.Lock()
+	client.writes = append(client.writes, databaseWriteRecord{statement: statement, args: slices.Clone(args)})
+	client.mu.Unlock()
+}
+
+func (client *synchronizedDatabaseClient) ExecTransaction(ctx context.Context, statements []dbclient.Statement, validate func(int, dbclient.Result) error) ([]dbclient.Result, error) {
+	if client.execTransaction != nil {
+		return client.execTransaction(ctx, statements, validate)
+	}
+	results := make([]dbclient.Result, 0, len(statements))
+	for index, statement := range statements {
+		if err := ctx.Err(); err != nil {
+			return nil, &dbclient.StatementError{Index: index, Err: err, RolledBack: true}
+		}
+		client.recordWrite(statement.Statement, statement.Args)
+		var result dbclient.Result
+		var err error
+		if client.execParams != nil {
+			result, err = client.execParams(ctx, statement.Statement, statement.Args...)
+		} else {
+			err = fmt.Errorf("unexpected parameterized write")
+		}
+		if err != nil {
+			return nil, &dbclient.StatementError{Index: index, Err: err, RolledBack: true}
+		}
+		results = append(results, result)
+		if validate != nil {
+			if err := validate(index, result); err != nil {
+				return nil, &dbclient.StatementError{Index: index, Err: err, RolledBack: true}
+			}
+		}
+	}
+	return results, nil
 }
 
 func (client *synchronizedDatabaseClient) written() []databaseWriteRecord {
@@ -1125,10 +1163,10 @@ func TestDatabaseBrowserConditionsAndSortsShareQuerySnapshot(t *testing.T) {
 	close(release)
 	drainDatabasePosts(t, posted, func() bool { return !window.running })
 	statements := client.statements()
-	if len(statements) != 2 {
+	if len(statements) != 3 || statements[2] != "SHOW INDEX FROM `app`.`users`" {
 		t.Fatalf("queries = %q", statements)
 	}
-	for _, statement := range statements {
+	for _, statement := range statements[:2] {
 		if !strings.Contains(statement, "CAST(`name` AS CHAR) LIKE CONCAT('%', CONVERT(0x612125 USING utf8mb4), '%') ESCAPE '!'") ||
 			!strings.Contains(statement, "`score` >= 10") {
 			t.Fatalf("query lost its condition snapshot: %q", statement)
@@ -1449,14 +1487,14 @@ func TestDatabaseBrowserWriteRefreshesWithBrowseContext(t *testing.T) {
 		}
 	}
 	window.client = client
-	window.executePendingWrite(databasePendingWrite{statement: "UPDATE `app`.`users` SET `name` = ? WHERE `id` = ?", args: []any{"new", "1"}, parameterized: true, refresh: true})
-	drainDatabasePosts(t, posted, func() bool { return !window.running && len(client.statements()) == 2 })
+	window.executePendingWrite(databasePendingWrite{statement: "UPDATE `app`.`users` SET `name` = ? WHERE `id` = ?", args: []any{"new", "1"}, parameterized: true, refresh: true, generation: window.generation, client: client})
+	drainDatabasePosts(t, posted, func() bool { return !window.running && len(client.statements()) >= 2 })
 	writes := client.written()
 	if len(writes) != 1 || writes[0].statement != "UPDATE `app`.`users` SET `name` = ? WHERE `id` = ?" || !reflect.DeepEqual(writes[0].args, []any{"new", "1"}) {
 		t.Fatalf("writes = %#v", writes)
 	}
 	statements := client.statements()
-	if len(statements) != 2 || !strings.Contains(statements[1], "LIKE") || !strings.Contains(statements[1], "ORDER BY `id` DESC LIMIT 51 OFFSET 50") {
+	if len(statements) != 3 || !strings.Contains(statements[1], "LIKE") || !strings.Contains(statements[1], "ORDER BY `id` DESC LIMIT 51 OFFSET 50") || statements[2] != "SHOW INDEX FROM `app`.`users`" {
 		t.Fatalf("refresh lost browse context: %q", statements)
 	}
 	if window.pagination.Page != 2 || window.filterApplied != "keep" || len(window.appliedSorts) != 1 || !window.appliedSorts[0].descending || window.result.Rows[0][0] != "99" || window.resultError != "" {
@@ -1480,7 +1518,7 @@ func TestDatabaseBrowserFailedWriteDoesNotRefresh(t *testing.T) {
 		return dbclient.Result{}, errors.New("write denied")
 	}}
 	window.client = client
-	window.executePendingWrite(databasePendingWrite{statement: "DELETE FROM `app`.`users` WHERE `id` = ?", args: []any{"1"}, parameterized: true, refresh: true})
+	window.executePendingWrite(databasePendingWrite{statement: "DELETE FROM `app`.`users` WHERE `id` = ?", args: []any{"1"}, parameterized: true, refresh: true, generation: window.generation, client: client})
 	drainDatabasePosts(t, posted, func() bool { return !window.running })
 	if len(client.statements()) != 0 || window.resultError != "write denied" {
 		t.Fatalf("failed write refreshed or lost its error: queries=%q error=%q", client.statements(), window.resultError)
@@ -1624,8 +1662,8 @@ func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 		if w.pagination.Page != 1 || w.resultTotal != 200 {
 			t.Fatalf("initial page=%d total=%d", w.pagination.Page, w.resultTotal)
 		}
-		if len(client.queries) != 2 {
-			t.Fatalf("initial queries=%d, want 2", len(client.queries))
+		if len(client.queries) != 3 {
+			t.Fatalf("initial queries=%d, want 3", len(client.queries))
 		}
 		config := host.windows[0].config
 		driver := nativeWindowDriver(t, config)
@@ -1644,25 +1682,372 @@ func TestDatabaseBrowserMySQLPaginationNextButtonTriggersBrowse(t *testing.T) {
 		if w.pagination.Page != 2 {
 			t.Fatalf("pagination.Page after Next click = %d, want 2", w.pagination.Page)
 		}
-		// pagination.View 的 after-change goroutine 应该自动触发 browseMySQLData
-		host.until(t, func() bool { return !w.running && len(client.queries) >= beforeQueries+2 })
+		// 分页变更经宿主事件循环投递后应自动触发 browseMySQLData
+		host.until(t, func() bool { return !w.running && len(client.queries) >= beforeQueries+3 })
 		got := len(client.queries) - beforeQueries
-		if got < 2 {
-			t.Fatalf("pagination browse produced %d new queries, want at least 2; all queries: %q",
+		if got < 3 {
+			t.Fatalf("pagination browse produced %d new queries, want at least 3; all queries: %q",
 				got, client.queries)
 		}
-		// 验证最后两个查询使用了 Page=2 → OFFSET 50
-		last := len(client.queries) - 2
-		if !strings.Contains(client.queries[last], "SELECT COUNT(*)") {
-			t.Fatalf("missing COUNT query: %q", client.queries[last])
+		// 验证分页查询使用了 Page=2 → OFFSET 50
+		statements := client.queries[beforeQueries:]
+		countIndex := -1
+		for index, statement := range statements {
+			if strings.Contains(statement, "SELECT COUNT(*)") {
+				countIndex = index
+				break
+			}
 		}
-		if !strings.Contains(client.queries[last+1], "LIMIT 51 OFFSET 50") {
-			t.Fatalf("missing OFFSET 50 in data query: %q", client.queries[last+1])
+		if countIndex < 0 {
+			t.Fatalf("missing COUNT query: %q", statements)
+		}
+		if countIndex+1 >= len(statements) || !strings.Contains(statements[countIndex+1], "LIMIT 51 OFFSET 50") {
+			t.Fatalf("missing OFFSET 50 in data query: %q", statements)
 		}
 		if w.pagination.Page != 2 {
 			t.Fatalf("final pagination.Page = %d, want 2", w.pagination.Page)
 		}
 	})
+}
+
+func TestDatabaseBrowserPaginationPendingDoesNotCancelQueryPage(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 32)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 917, "Local", "app")
+	window.browserTab = databaseBrowserData
+	queryStarted, releaseQuery := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-releaseQuery:
+		default:
+			close(releaseQuery)
+		}
+	}()
+	var queryOnce sync.Once
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case statement == "SELECT COUNT(*) FROM `app`.`users`":
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"120"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 50":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"51"}}}, nil
+		case statement == "SHOW INDEX FROM `app`.`users`":
+			return dbclient.Result{}, nil
+		case statement == "SELECT 42 AS answer":
+			queryOnce.Do(func() { close(queryStarted) })
+			select {
+			case <-releaseQuery:
+				return dbclient.Result{Columns: []string{"answer"}, Rows: [][]string{{"42"}}}, nil
+			case <-ctx.Done():
+				return dbclient.Result{}, ctx.Err()
+			}
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.selectBrowserTable("app", "users")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.pagination.Page != 1 || len(window.result.Rows) != 1 || window.result.Rows[0][0] != "1" {
+		t.Fatalf("initial page=%d result=%+v", window.pagination.Page, window.result)
+	}
+
+	window.pagination.Page = 2
+	window.scheduleBrowserPagination(1, 50)
+	window.setBrowserTab(databaseBrowserSQL)
+	window.setQuery("SELECT 42 AS answer")
+	window.runEditorQuery()
+	select {
+	case <-queryStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("query page did not start")
+	}
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(3 * time.Second):
+		t.Fatal("pagination callback was not posted")
+	}
+	if window.pagination.Page != 1 || window.pagination.PageSize != 50 {
+		t.Fatalf("pagination after stale callback page=%d size=%d, want 1 and 50",
+			window.pagination.Page, window.pagination.PageSize)
+	}
+	if !window.running {
+		t.Fatal("pagination callback canceled the query page task")
+	}
+	close(releaseQuery)
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.sqlBatch == nil || len(window.sqlBatch.statements) != 1 {
+		t.Fatalf("query batch = %+v", window.sqlBatch)
+	}
+	entry := window.sqlBatch.statements[0]
+	if entry.state != databaseSQLSucceeded || len(entry.result.Rows) != 1 || entry.result.Rows[0][0] != "42" {
+		t.Fatalf("query result = %+v", entry)
+	}
+	for _, statement := range client.statements() {
+		if strings.Contains(statement, "OFFSET 50") {
+			t.Fatalf("stale pagination executed query %q", statement)
+		}
+	}
+
+	window.setBrowserTab(databaseBrowserData)
+	if window.pagination.Page != 1 || window.browseDatabase != "app" || window.browseTable != "users" {
+		t.Fatalf("data page after switch back page=%d target=%s.%s",
+			window.pagination.Page, window.browseDatabase, window.browseTable)
+	}
+	if len(window.result.Rows) != 1 || window.result.Rows[0][0] != "1" {
+		t.Fatalf("data page result = %+v", window.result)
+	}
+}
+
+func TestDatabaseBrowserPaginationPendingDiscardedWhenTableChanges(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 32)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 918, "Local", "app")
+	window.browserTab = databaseBrowserData
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"120"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		case statement == "SELECT * FROM `app`.`orders` LIMIT 51 OFFSET 0":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"order-1"}}}, nil
+		case strings.HasPrefix(statement, "SHOW INDEX FROM "):
+			return dbclient.Result{}, nil
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.selectBrowserTable("app", "users")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.pagination.Page != 1 || len(window.result.Rows) != 1 || window.result.Rows[0][0] != "1" {
+		t.Fatalf("initial page=%d result=%+v", window.pagination.Page, window.result)
+	}
+
+	window.pagination.Page = 2
+	window.scheduleBrowserPagination(1, 50)
+	window.selectBrowserTable("app", "orders")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.pagination.Page != 1 || window.browseDatabase != "app" || window.browseTable != "orders" {
+		t.Fatalf("page after table switch page=%d target=%s.%s",
+			window.pagination.Page, window.browseDatabase, window.browseTable)
+	}
+	if len(window.result.Rows) != 1 || window.result.Rows[0][0] != "order-1" {
+		t.Fatalf("orders result = %+v", window.result)
+	}
+	for _, statement := range client.statements() {
+		if strings.Contains(statement, "OFFSET 50") {
+			t.Fatalf("stale pagination overwrote new table with %q", statement)
+		}
+	}
+}
+
+func TestDatabaseBrowserPaginationPendingRunsOnDataPageWhileQueryRuns(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 32)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 919, "Local", "app")
+	window.browserTab = databaseBrowserData
+	queryStarted, releaseQuery := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-releaseQuery:
+		default:
+			close(releaseQuery)
+		}
+	}()
+	var queryOnce sync.Once
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case statement == "SELECT COUNT(*) FROM `app`.`users`":
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"120"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 50":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"51"}}}, nil
+		case statement == "SHOW INDEX FROM `app`.`users`":
+			return dbclient.Result{}, nil
+		case statement == "SELECT 99 AS busy":
+			queryOnce.Do(func() { close(queryStarted) })
+			select {
+			case <-releaseQuery:
+				return dbclient.Result{Columns: []string{"busy"}, Rows: [][]string{{"99"}}}, nil
+			case <-ctx.Done():
+				return dbclient.Result{}, ctx.Err()
+			}
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.selectBrowserTable("app", "users")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+
+	window.pagination.Page = 2
+	window.scheduleBrowserPagination(1, 50)
+	window.setBrowserTab(databaseBrowserSQL)
+	window.setQuery("SELECT 99 AS busy")
+	window.runEditorQuery()
+	select {
+	case <-queryStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("query page did not start")
+	}
+	window.setBrowserTab(databaseBrowserData)
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(3 * time.Second):
+		t.Fatal("pagination callback was not posted")
+	}
+	drainDatabasePosts(t, posted, func() bool {
+		return !window.dataPageRunning() && len(window.result.Rows) == 1 && window.result.Rows[0][0] == "51"
+	})
+	if window.pagination.Page != 2 || window.pagination.PageSize != 50 {
+		t.Fatalf("pagination while query runs page=%d size=%d, want 2 and 50",
+			window.pagination.Page, window.pagination.PageSize)
+	}
+	if window.actionError != "" {
+		t.Fatalf("pagination while query runs actionError = %q", window.actionError)
+	}
+	if !window.running || !window.sqlRunning {
+		t.Fatal("data pagination canceled the running query")
+	}
+	if window.sqlBatch == nil || len(window.sqlBatch.statements) != 1 ||
+		window.sqlBatch.statements[0].state != databaseSQLRunning {
+		t.Fatalf("query batch after data pagination = %+v", window.sqlBatch)
+	}
+	close(releaseQuery)
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+	if window.sqlBatch == nil || window.sqlBatch.statements[0].state != databaseSQLSucceeded ||
+		len(window.sqlBatch.statements[0].result.Rows) != 1 || window.sqlBatch.statements[0].result.Rows[0][0] != "99" {
+		t.Fatalf("query batch result = %+v", window.sqlBatch)
+	}
+	if len(window.result.Rows) != 1 || window.result.Rows[0][0] != "51" {
+		t.Fatalf("data page result after query completion = %+v", window.result)
+	}
+}
+
+func TestDatabaseBrowserPaginationPendingReportsBusyForDataTask(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 16)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 921, "Local", "app")
+	window.browserTab = databaseBrowserData
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(_ context.Context, statement string) (dbclient.Result, error) {
+		switch {
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"120"}}}, nil
+		case statement == "SELECT * FROM `app`.`users` LIMIT 51 OFFSET 0":
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		case strings.HasPrefix(statement, "SHOW INDEX FROM "):
+			return dbclient.Result{}, nil
+		default:
+			return dbclient.Result{}, fmt.Errorf("unexpected query %q", statement)
+		}
+	}
+	window.client = client
+	window.selectBrowserTable("app", "users")
+	drainDatabasePosts(t, posted, func() bool { return !window.running })
+
+	window.pagination.Page = 2
+	window.scheduleBrowserPagination(1, 50)
+	window.dataRunning, window.running = true, true
+	select {
+	case run := <-posted:
+		run()
+	case <-time.After(3 * time.Second):
+		t.Fatal("pagination callback was not posted")
+	}
+	window.dataRunning, window.running = false, false
+	if window.pagination.Page != 1 || window.pagination.PageSize != 50 {
+		t.Fatalf("pagination while data busy page=%d size=%d, want 1 and 50",
+			window.pagination.Page, window.pagination.PageSize)
+	}
+	if window.actionError != state.messages.Database.BrowseBusy {
+		t.Fatalf("busy action error = %q, want %q", window.actionError, state.messages.Database.BrowseBusy)
+	}
+	if len(window.result.Rows) != 1 || window.result.Rows[0][0] != "1" {
+		t.Fatalf("data page changed while busy: %+v", window.result)
+	}
+	for _, statement := range client.statements() {
+		if strings.Contains(statement, "OFFSET 50") {
+			t.Fatalf("busy pagination executed query %q", statement)
+		}
+	}
+}
+
+func TestDatabaseBrowserPaginationRapidSwitchesAndCloseAreRaceFree(t *testing.T) {
+	options := testOptions(t)
+	posted := make(chan func(), 512)
+	options.Post = func(run func()) { posted <- run }
+	options.Invalidate = func() {}
+	state := newTestState(t, options)
+	window := databaseTabFixture(t, state, 920, "Local", "app")
+	window.browserTab = databaseBrowserData
+	client := &synchronizedDatabaseClient{kind: dbclient.MySQL}
+	client.query = func(ctx context.Context, statement string) (dbclient.Result, error) {
+		if err := ctx.Err(); err != nil {
+			return dbclient.Result{}, err
+		}
+		switch {
+		case strings.HasPrefix(statement, "SELECT COUNT(*)"):
+			return dbclient.Result{Columns: []string{"count"}, Rows: [][]string{{"200"}}}, nil
+		case strings.HasPrefix(statement, "SHOW INDEX"):
+			return dbclient.Result{}, nil
+		default:
+			return dbclient.Result{Columns: []string{"id"}, Rows: [][]string{{"1"}}}, nil
+		}
+	}
+	window.client = client
+	for index := range 30 {
+		table := "users"
+		if index%2 == 1 {
+			table = "orders"
+		}
+		window.selectBrowserTable("app", table)
+		window.pagination.Page = index%4 + 1
+		window.scheduleBrowserPagination(index%4, 50)
+		window.setBrowserTab(databaseBrowserSQL)
+		window.setBrowserTab(databaseBrowserData)
+		for drained := 0; drained < 2; drained++ {
+			select {
+			case run := <-posted:
+				run()
+			default:
+				drained = 2
+			}
+		}
+	}
+	window.close()
+	quiet, deadline := 0, time.Now().Add(time.Second)
+	for quiet < 5 && time.Now().Before(deadline) {
+		select {
+		case run := <-posted:
+			run()
+			quiet = 0
+		default:
+			quiet++
+			time.Sleep(time.Millisecond)
+		}
+	}
 }
 
 func TestDatabaseBrowserDataTableHorizontalScrollbarDrags(t *testing.T) {

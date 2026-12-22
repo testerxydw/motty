@@ -1,28 +1,71 @@
 package workbench
 
 import (
-	"fmt"
+	"context"
 	"testing"
+	"time"
+
+	"motty/internal/dbclient"
 )
 
-func TestDatabaseRedisMonitorRingBufferKeepsNewestLines(t *testing.T) {
-	monitor := &databaseRedisMonitor{}
-	total := databaseRedisMonitorCapacity + 2
-	for index := 0; index < total; index++ {
-		monitor.append(fmt.Sprintf("line-%d", index))
+// streamDatabaseClient satisfies databaseClient plus the redisStreamClient
+// streaming capability; the stream blocks until its context is cancelled.
+type streamDatabaseClient struct {
+	sessionDatabaseClient
+}
+
+func (client *streamDatabaseClient) Monitor(ctx context.Context, _ func(string) bool) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (client *streamDatabaseClient) Subscribe(ctx context.Context, _ string, _ func(string) bool) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// drainMonitorPosts runs every posted callback, returning after a quiet
+// period so asynchronously queued stream exits are all executed.
+func drainMonitorPosts(posted <-chan func()) {
+	for {
+		select {
+		case run := <-posted:
+			run()
+		case <-time.After(100 * time.Millisecond):
+			return
+		}
 	}
-	if got := monitor.total(); got != databaseRedisMonitorCapacity {
-		t.Fatalf("buffer length = %d, want %d", got, databaseRedisMonitorCapacity)
+}
+
+func TestDatabaseRedisMonitorRestartKeepsNewStreamState(t *testing.T) {
+	client := &streamDatabaseClient{sessionDatabaseClient{kind: dbclient.Redis}}
+	w, posted := sessionFixture(t, dbclient.Redis, client)
+
+	w.startRedisMonitor()
+	if !w.redisMonitor.running || w.redisMonitor.cancel == nil {
+		t.Fatal("first start did not mark the stream running with a cancel")
 	}
-	lines := monitor.tail(databaseRedisMonitorCapacity)
-	if len(lines) != databaseRedisMonitorCapacity {
-		t.Fatalf("tail length = %d", len(lines))
+	w.stopRedisMonitor()
+	if w.redisMonitor.running || w.redisMonitor.cancel != nil {
+		t.Fatal("stop left the stream running or kept a cancel")
 	}
-	if lines[0] != "line-2" || lines[len(lines)-1] != fmt.Sprintf("line-%d", total-1) {
-		t.Fatalf("tail = %q ... %q", lines[0], lines[len(lines)-1])
+
+	// 立即重启后再执行旧流的退出回调：序号不一致时不得清掉新流的运行态。
+	w.startRedisMonitor()
+	if !w.redisMonitor.running {
+		t.Fatal("restart did not mark the new stream running")
 	}
-	monitor.clear()
-	if monitor.total() != 0 || len(monitor.tail(10)) != 0 {
-		t.Fatal("clear kept lines")
+	drainMonitorPosts(posted)
+	if !w.redisMonitor.running || w.redisMonitor.cancel == nil {
+		t.Fatal("old stream exit reset the new stream state")
+	}
+	if w.redisMonitor.error != "" {
+		t.Fatalf("old stream exit wrote an error: %q", w.redisMonitor.error)
+	}
+
+	w.stopRedisMonitor()
+	drainMonitorPosts(posted)
+	if w.redisMonitor.running || w.redisMonitor.cancel != nil {
+		t.Fatal("stop after restart left the stream running or kept a cancel")
 	}
 }

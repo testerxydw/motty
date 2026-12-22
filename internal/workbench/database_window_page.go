@@ -90,7 +90,7 @@ func (w *databaseWindow) declareToolbar() {
 		ui.Text(info).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Shrink(1).Ellipsis()
 		status, tint := w.connectionStatus()
 		ui.Text(status).FontSize(ui.PageTheme().Metrics.FontSizeS).Weight(gfx.WeightMedium).Color(tint).Grow(1).Ellipsis()
-		if ui.Button(m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.connecting || w.running).Clicked() {
+		if ui.Button(m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).Disabled(w.reconnectBlocked()).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowReconnect) })
 		}
 		schemaLabel := m.ScanKeys
@@ -100,7 +100,7 @@ func (w *databaseWindow) declareToolbar() {
 				schemaLabel = m.ShowDatabases
 			}
 		}
-		if ui.Button(schemaLabel).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowSchema, schemaLabel).Disabled(w.client == nil || w.running).Clicked() {
+		if ui.Button(schemaLabel).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowSchema, schemaLabel).Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowSchema) })
 		}
 		_, selected := w.selectedObjectName()
@@ -109,31 +109,24 @@ func (w *databaseWindow) declareToolbar() {
 			if w.schemaKind == "mysql-databases" {
 				label = m.ShowTables
 			}
-			if ui.Button(label).Small().Ghost().Hit(hitDatabaseWindowObject, label).Disabled(w.running).Clicked() {
+			if ui.Button(label).Small().Ghost().Hit(hitDatabaseWindowObject, label).Disabled(w.activePageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowObject) })
 			}
-			if w.schemaKind == "mysql-tables" && ui.Button(m.ShowCreate).Small().Ghost().Hit(hitDatabaseWindowStructure, m.ShowCreate).Disabled(w.running).Clicked() {
+			if w.schemaKind == "mysql-tables" && ui.Button(m.ShowCreate).Small().Ghost().Hit(hitDatabaseWindowStructure, m.ShowCreate).Disabled(w.activePageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowStructure) })
 			}
 		}
 		if selected && w.profile.Kind == dbclient.Redis {
-			if ui.Button(m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.running).Clicked() {
+			if ui.Button(m.InspectKey).Small().Ghost().Hit(hitDatabaseWindowInspect, m.InspectKey).Disabled(w.activePageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowInspect) })
 			}
 		}
-		if w.profile.Kind == dbclient.Redis && w.redisCursor != "" && w.redisCursor != "0" && ui.Button(m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(w.running).Clicked() {
+		if w.profile.Kind == dbclient.Redis && w.redisCursor != "" && w.redisCursor != "0" && ui.Button(m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(w.activePageRunning()).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowNextPage) })
 		}
-		if w.exportFormat == "" {
-			w.exportFormat = "csv"
-		}
-		formats := []string{"csv", "json", "jsonl", "tsv", "markdown"}
-		if w.profile.Kind == dbclient.MySQL {
-			formats = append(formats, "sql")
-		}
-		ui.Choice(&w.exportFormat, formats, strings.ToUpper).Width(92).FillHeight().Disabled(w.running)
+		ui.Choice(&w.exportFormat, w.databaseExportFormats(), strings.ToUpper).Width(92).FillHeight().Disabled(w.activePageRunning())
 		if ui.Button(m.Export).Small().Ghost().Icon(lucideIcons[iconDownload]).IconOnly().Hit(hitDatabaseWindowExport, m.Export).
-			Disabled(w.running || len(w.result.Columns) == 0 || len(w.result.Rows) == 0).Clicked() {
+			Disabled(w.activePageRunning() || w.activeExportLoading() || len(w.result.Columns) == 0 || len(w.result.Rows) == 0).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowExport) })
 		}
 	})
@@ -163,14 +156,14 @@ func (w *databaseWindow) declareQuery() {
 				ui.After(func() { w.act(hitDatabaseWindowQueryHistory) })
 			}
 			if ui.Button(m.QuerySave).Small().Ghost().Icon(lucideIcons[iconStar]).Hit(hitDatabaseWindowQuerySave, m.QuerySave).
-				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
+				Disabled(w.queryPageRunning() || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowQuerySave) })
 			}
 			if ui.Button(m.QueryLibrary).Small().Ghost().Icon(lucideIcons[iconDatabase]).Hit(hitDatabaseWindowQueryLibrary, m.QueryLibrary).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowQueryLibrary) })
 			}
 		})
-		w.queryField.Disabled = w.client == nil || w.running
+		w.queryField.Disabled = w.client == nil || w.queryPageRunning()
 		queryBox := ui.TextArea(&w.queryField, m.Query, m.QueryPlaceholder, ui.WithID(hitDatabaseWindowQuery)).Grow(1).Shrink(1).FillWidth()
 		w.declareQueryHighlight(queryBox)
 		w.declareSQLCompletion(queryBox)
@@ -184,7 +177,7 @@ func (w *databaseWindow) declareQuery() {
 				hint = m.QueryHintReadOnly
 			}
 			ui.Text(hint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Grow(1).Ellipsis()
-			if w.running {
+			if w.queryPageRunning() {
 				if ui.Button(m.CancelRun).Small().Ghost().Hit(hitDatabaseWindowCancel, m.CancelRun).Clicked() {
 					ui.After(func() { w.act(hitDatabaseWindowCancel) })
 				}
@@ -199,7 +192,7 @@ func (w *databaseWindow) declareQuery() {
 				}
 			}
 			if ui.Button(m.QueryClear).Small().Ghost().Hit(hitDatabaseWindowQueryClear, m.QueryClear).
-				Disabled(w.running || strings.TrimSpace(w.query.String()) == "").Clicked() {
+				Disabled(w.queryPageRunning() || strings.TrimSpace(w.query.String()) == "").Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowQueryClear) })
 			}
 		})
@@ -475,7 +468,7 @@ func (w *databaseWindow) declareResult() {
 				status, tint = m.QueryFailed, pal.danger
 			case w.connecting:
 				status, tint = m.Connecting, pal.muted
-			case w.running:
+			case w.activePageRunning():
 				status, tint = m.Running, pal.accent
 			case len(w.result.Columns) > 0:
 				status, tint = fmt.Sprintf(m.RowsFmt, len(w.result.Rows)), pal.success

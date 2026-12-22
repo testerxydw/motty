@@ -201,6 +201,70 @@ func TestDatabaseRedisKeyspaceFailurePreservesHistory(t *testing.T) {
 	}
 }
 
+// 翻页把新键追加进 keys 后，旧页键的类型与 TTL 必须仍在：摘要按 key 合并，
+// 不整页替换。重扫（reset）反过来要清掉旧摘要，不残留已删除键的元数据。
+func TestDatabaseRedisKeyspaceSummariesAccumulateAcrossPages(t *testing.T) {
+	// 每个 SCAN 回复填满一页（200 行、同一键），让 runRedisKeyspacePage 的
+	// 批处理循环在第一批后停下：pages 记录各游标的下一游标与本页键名。
+	pages := map[string][2]string{
+		"0": {"7", "key:one"},
+		"7": {"8", "key:two"},
+	}
+	client := &sessionDatabaseClient{kind: dbclient.Redis}
+	client.query = func(_ context.Context, statement string, _ int) (dbclient.Result, error) {
+		if strings.HasPrefix(statement, "EVAL ") {
+			// 摘要按查询里出现的键名回 TYPE/PTTL。
+			rows := make([][]string, 0, 4)
+			for _, key := range []string{"key:one", "key:two"} {
+				if !strings.Contains(statement, `"`+key+`"`) {
+					continue
+				}
+				kind := "string"
+				if key == "key:two" {
+					kind = "hash"
+				}
+				rows = append(rows, []string{kind}, []string{"-1"})
+			}
+			return dbclient.Result{Rows: rows}, nil
+		}
+		cursor := "0"
+		if fields := strings.Fields(statement); len(fields) >= 2 && fields[0] == "SCAN" {
+			cursor = fields[1]
+		}
+		next, key := pages[cursor][0], pages[cursor][1]
+		rows := make([][]string, databaseRedisKeyPageSize)
+		for index := range rows {
+			rows[index] = []string{next, key}
+		}
+		return dbclient.Result{Columns: []string{"Cursor", "Key"}, Cursor: next, Rows: rows}, nil
+	}
+	w, posted := sessionFixture(t, dbclient.Redis, client)
+	w.resetRedisBrowser()
+	w.loadRedisKeyspace("0", true)
+	drainDatabasePosts(t, posted, func() bool { return !w.running && w.redisCursor == "7" })
+	if len(w.redisBrowser.keys) != 1 || w.redisBrowser.types["key:one"] != "string" || w.redisBrowser.ttls["key:one"] != -1 {
+		t.Fatalf("first page summaries: %+v", w.redisBrowser)
+	}
+	w.nextRedisPage()
+	drainDatabasePosts(t, posted, func() bool { return !w.running && w.redisCursor == "8" })
+	if len(w.redisBrowser.keys) != 2 || w.redisBrowser.types["key:two"] != "hash" {
+		t.Fatalf("second page: keys=%v types=%v", w.redisBrowser.keys, w.redisBrowser.types)
+	}
+	if w.redisBrowser.types["key:one"] != "string" || w.redisBrowser.ttls["key:one"] != -1 {
+		t.Fatalf("paging to page two dropped page one summaries: types=%v ttls=%v", w.redisBrowser.types, w.redisBrowser.ttls)
+	}
+	if row := w.redisBrowser.rows[0]; row[0] != "key:one" || row[1] != "string" {
+		t.Fatalf("page one key row = %v, want type kept", row)
+	}
+
+	// 重扫清空旧摘要。
+	w.loadRedisKeyspace("0", true)
+	drainDatabasePosts(t, posted, func() bool { return !w.running && len(w.redisBrowser.keys) == 1 })
+	if _, ok := w.redisBrowser.ttls["key:two"]; ok {
+		t.Fatalf("reset kept a stale summary: ttls=%v", w.redisBrowser.ttls)
+	}
+}
+
 func TestDatabaseRedisKeyFormsUseSafeWrites(t *testing.T) {
 	w, _ := sessionFixture(t, dbclient.Redis, &fakeDatabaseClient{kind: dbclient.Redis})
 	w.resetRedisBrowser()
@@ -581,5 +645,97 @@ func TestDatabaseRedisInspectFetchesElementCount(t *testing.T) {
 				t.Fatalf("detail view = %d, want the json default", w.redisBrowser.detailView)
 			}
 		})
+	}
+}
+
+// TestDatabaseRedisInspectAtomicCommitAndEditIntent covers 9.14: a failed or
+// busy inspection must keep the previously committed detail snapshot intact,
+// and a double-click edit intent must die with its own request instead of
+// firing on a later successful single click.
+func TestDatabaseRedisInspectAtomicCommitAndEditIntent(t *testing.T) {
+	client := &sessionDatabaseClient{kind: dbclient.Redis}
+	inspected := make(map[string]bool)
+	client.query = func(_ context.Context, statement string, _ int) (dbclient.Result, error) {
+		switch {
+		case strings.HasPrefix(statement, "TYPE "):
+			key := strings.TrimPrefix(statement, "TYPE ")
+			if key == `"gone"` && inspected["fail-armed"] {
+				return dbclient.Result{}, errors.New("key expired")
+			}
+			return dbclient.Result{Rows: [][]string{{"string"}}}, nil
+		case strings.HasPrefix(statement, "TTL "):
+			return dbclient.Result{Rows: [][]string{{"-1"}}}, nil
+		case strings.HasPrefix(statement, "GET "):
+			key := strings.TrimPrefix(statement, "GET ")
+			return dbclient.Result{Rows: [][]string{{"value-of-" + key}}}, nil
+		}
+		return dbclient.Result{}, errors.New("unexpected statement " + statement)
+	}
+	client.exec = func(_ context.Context, statement string) (dbclient.Result, error) {
+		if statement == "DEL `pending-key`" {
+			return dbclient.Result{}, nil
+		}
+		return dbclient.Result{}, errors.New("unexpected write " + statement)
+	}
+	w, posted := sessionFixture(t, dbclient.Redis, client)
+	w.resetRedisBrowser()
+	drainInspection := func(key string) {
+		t.Helper()
+		drainDatabasePosts(t, posted, func() bool { return !w.running && w.redisBrowser.detailKey == key })
+	}
+
+	w.inspectRedisKeyWithEdit("a", false)
+	drainInspection("a")
+	if w.redisBrowser.selected != "a" || !w.redisBrowser.detailSet {
+		t.Fatalf("first inspection = selected %q set %v", w.redisBrowser.selected, w.redisBrowser.selectedSet)
+	}
+	committedA := w.redisBrowser.detailResult
+	drainPageError := func() {
+		t.Helper()
+		drainDatabasePosts(t, posted, func() bool { return !w.running && w.pageResult(databaseBrowserData).error != "" })
+	}
+
+	// 键 B 检查失败：选中与详情仍指向 A，面板不出现 B 键名配 A 值之外的混合态。
+	inspected["fail-armed"] = true
+	w.inspectRedisKey("gone")
+	drainPageError()
+	if w.redisBrowser.selected != "a" || w.redisBrowser.detailKey != "a" {
+		t.Fatalf("failed inspection switched detail to %q/%q", w.redisBrowser.selected, w.redisBrowser.detailKey)
+	}
+	if !reflect.DeepEqual(w.redisBrowser.detailResult, committedA) {
+		t.Fatal("failed inspection replaced the committed detail snapshot")
+	}
+	inspected["fail-armed"] = false
+	w.pageResult(databaseBrowserData).error = ""
+
+	// 忙碌期间点击 C：详情保持 A，只提示忙碌；忙碌检查不产生回调。
+	w.dataRunning = true
+	w.inspectRedisKey("c")
+	if w.redisBrowser.detailKey != "a" || w.redisBrowser.error == "" {
+		t.Fatalf("busy inspection = detail %q error %q", w.redisBrowser.detailKey, w.redisBrowser.error)
+	}
+	w.dataRunning = false
+	w.redisBrowser.error = ""
+	drainDatabasePosts(t, posted, func() bool { return !w.running })
+
+	// 双击 B 检查失败后单击 C 成功：编辑器不得自动打开；双击成功才开一次。
+	inspected["fail-armed"] = true
+	w.inspectRedisKeyWithEdit("gone", true)
+	drainPageError()
+	if w.editDialog {
+		t.Fatal("a failed double-click request opened the editor")
+	}
+	inspected["fail-armed"] = false
+	w.pageResult(databaseBrowserData).error = ""
+	w.inspectRedisKeyWithEdit("c", true)
+	drainInspection("c")
+	if !w.editDialog {
+		t.Fatal("a successful double-click request did not open the editor once")
+	}
+	w.editDialog = false
+	w.inspectRedisKey("a")
+	drainInspection("a")
+	if w.editDialog {
+		t.Fatal("a later single click auto-opened the editor")
 	}
 }

@@ -40,13 +40,6 @@ func SplitMySQLStatements(sql string) ([]string, error) {
 				return nil, ErrInvalidMySQLStatement
 			}
 			index = end
-		case ch == '$' && mysqlDollarDelimiter(sql, index) != "":
-			delimiter := mysqlDollarDelimiter(sql, index)
-			end := strings.Index(sql[index+len(delimiter):], delimiter)
-			if end < 0 {
-				return nil, ErrInvalidMySQLStatement
-			}
-			index += len(delimiter) + end + len(delimiter)
 		case ch == ';':
 			if statement, ok := executableMySQLSegment(sql[start:index]); ok {
 				statements = append(statements, statement)
@@ -100,28 +93,6 @@ func skipMySQLComment(sql string, start int) int {
 		return start + end + 1
 	}
 	return len(sql)
-}
-
-func mysqlDollarDelimiter(sql string, start int) string {
-	if start > 0 && isMySQLIdentifierByte(sql[start-1]) {
-		return ""
-	}
-	end := start + 1
-	for end < len(sql) && (sql[end] == '_' || sql[end] >= 'a' && sql[end] <= 'z' || sql[end] >= 'A' && sql[end] <= 'Z' || sql[end] >= '0' && sql[end] <= '9') {
-		end++
-	}
-	if end >= len(sql) || sql[end] != '$' {
-		return ""
-	}
-	tag := sql[start+1 : end]
-	if tag != "" && !(tag[0] == '_' || tag[0] >= 'a' && tag[0] <= 'z' || tag[0] >= 'A' && tag[0] <= 'Z') {
-		return ""
-	}
-	return sql[start : end+1]
-}
-
-func isMySQLIdentifierByte(ch byte) bool {
-	return ch == '_' || ch == '$' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
 }
 
 func unicodeSpace(ch byte) bool {

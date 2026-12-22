@@ -335,28 +335,29 @@ func (w *databaseWindow) openRedisEditor(key, kind string) {
 }
 
 func (w *databaseWindow) loadRedisEditor(editor *databaseRedisEditor, cursor string, offset int, loaded func()) {
-	if editor == nil || w.redisEditor != editor || w.client == nil || w.running {
+	if editor == nil || w.redisEditor != editor || w.client == nil || w.dataPageRunning() {
 		return
 	}
 	client, generation := w.client, w.generation
-	w.commandSerial++
-	serial := w.commandSerial
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running, editor.loading, editor.error = cancel, true, true, ""
+	serial := w.startDataTask(cancel)
+	editor.loading, editor.error = true, ""
 	w.invalidate()
 	go func() {
 		data, err := loadRedisEditorData(ctx, client, editor.key, editor.kind, cursor, offset)
 		discard := func() {
-			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
-				w.running, w.commandCancel, editor.loading = false, nil, false
+			if !w.closed && serial == w.dataSerial && w.redisEditor == editor {
+				w.finishDataTask(serial)
+				editor.loading = false
 			}
 		}
 		w.post(generation, func() {
 			defer w.drainWriteQueue()
-			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
+			if w.closed || generation != w.generation || serial != w.dataSerial || w.redisEditor != editor {
 				return
 			}
-			w.running, w.commandCancel, editor.loading = false, nil, false
+			w.finishDataTask(serial)
+			editor.loading = false
 			if err != nil {
 				editor.error = w.databaseErrorText(err)
 			} else {
@@ -473,7 +474,7 @@ func (w *databaseWindow) redisEditorDeleteAction() databaseRedisEditAction {
 
 func (w *databaseWindow) submitRedisEditor(action databaseRedisEditAction) {
 	editor := w.redisEditor
-	if editor == nil || w.running || !editor.baselineValid {
+	if editor == nil || w.dataPageRunning() || !editor.baselineValid {
 		return
 	}
 	m := w.owner.messages.Database
@@ -567,18 +568,25 @@ func (w *databaseWindow) submitRedisEditor(action databaseRedisEditAction) {
 
 func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) bool {
 	editor := w.redisEditor
+	tab := pending.tab
 	if editor == nil || w.client == nil {
-		w.failAction(w.owner.messages.Database.WriteBusyRetry)
+		w.setPageActionError(tab, w.owner.messages.Database.WriteBusyRetry)
 		return false
 	}
-	if w.rejectReadOnlyWrite() {
+	if w.rejectReadOnlyWriteOn(tab) {
+		return false
+	}
+	if w.writeRunning || w.pageRunning(tab) {
+		w.setPageActionError(tab, w.owner.messages.Database.WriteBusyRetry)
 		return false
 	}
 	client, generation := w.client, w.generation
-	w.commandSerial++
-	serial := w.commandSerial
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.commandCancel, w.running = cancel, true
+	serial := w.startDataTask(cancel)
+	w.writeRunning, w.writeTab = true, tab
+	if w.browserTab == tab {
+		w.storePageResult(w.pageResult(tab))
+	}
 	editor.loading, editor.error, editor.baselineValid = true, "", false
 	started := time.Now()
 	reloadCursor := ""
@@ -600,31 +608,43 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) b
 			}
 		}
 		discard := func() {
-			if !w.closed && serial == w.commandSerial && w.redisEditor == editor {
-				w.running, w.commandCancel, editor.loading = false, nil, false
+			if !w.closed && serial == w.dataSerial && w.redisEditor == editor {
+				w.finishDataTask(serial)
+				w.finishPageWrite(tab, serial)
+				editor.loading = false
 			}
 		}
 		w.post(generation, func() {
 			defer w.drainWriteQueue()
-			if w.closed || generation != w.generation || serial != w.commandSerial || w.redisEditor != editor {
+			if w.closed || generation != w.generation || serial != w.dataSerial || w.redisEditor != editor {
 				return
 			}
-			w.running, w.commandCancel, editor.loading = false, nil, false
-			w.elapsed = time.Since(started)
+			w.finishDataTask(serial)
+			w.finishPageWrite(tab, serial)
+			editor.loading = false
+			slot := w.pageResult(tab)
+			slot.elapsed = time.Since(started)
 			if writeErr != nil {
 				message := w.databaseErrorText(writeErr)
-				w.resultError, editor.error = message, message
+				slot.error, editor.error = message, message
+				// 写命令被服务器拒绝，写前基线仍然有效：恢复可编辑状态允许重试，
+				// 不把编辑器锁死在 baselineValid=false。
+				editor.baselineValid = true
+				if w.browserTab == tab {
+					w.loadPageResult(slot)
+				}
 				w.invalidate()
 				return
 			}
-			w.result, w.resultColumns = inspection, append([]string(nil), inspection.Columns...)
-			w.resultError = ""
+			slot.result = inspection
+			slot.resultColumns = append([]string(nil), inspection.Columns...)
+			slot.error = ""
 			if inspectionErr != nil {
-				w.resultError = w.databaseErrorText(inspectionErr)
+				slot.error = w.databaseErrorText(inspectionErr)
 			}
 			if detailErr != nil {
 				if strings.EqualFold(databaseResultCell(inspection, 0, 1), "none") {
-					w.result.Notice = w.owner.messages.Database.RedisKeyGone
+					slot.result.Notice = w.owner.messages.Database.RedisKeyGone
 					w.redisEditor, w.editDialog = nil, false
 				} else {
 					editor.error = w.databaseErrorText(detailErr)
@@ -636,9 +656,9 @@ func (w *databaseWindow) executeRedisEditorWrite(pending databasePendingWrite) b
 					editor.cursorStack = nil
 				}
 			}
-			// Redis 键检查落在查询页的槽（Redis 无数据页表格语义）。
-			w.storePageResult(&w.sqlPage)
-			w.rebuildResultColumns()
+			if w.browserTab == tab {
+				w.loadPageResult(slot)
+			}
 			w.invalidate()
 		}, discard)
 	}()
@@ -656,10 +676,10 @@ func (w *databaseWindow) declareRedisEditor() {
 		ui.Column().FillWidth().Fill().Gap(8).Children(func() {
 			ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 				ui.Text(editor.kind + " · " + editor.key).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(ui.PageTheme().MutedForeground).Grow(1).Ellipsis()
-				if ui.Button(m.RedisPreviousPage).Small().Ghost().Hit(hitDatabaseWindowRedisPrevious, m.RedisPreviousPage).Disabled(editor.loading || w.running || !editor.canPrevious()).Clicked() {
+				if ui.Button(m.RedisPreviousPage).Small().Ghost().Hit(hitDatabaseWindowRedisPrevious, m.RedisPreviousPage).Disabled(editor.loading || w.dataPageRunning() || !editor.canPrevious()).Clicked() {
 					ui.After(func() { w.act(hitDatabaseWindowRedisPrevious) })
 				}
-				if ui.Button(m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(editor.loading || w.running || !editor.hasMore).Clicked() {
+				if ui.Button(m.NextPage).Small().Ghost().Hit(hitDatabaseWindowNextPage, m.NextPage).Disabled(editor.loading || w.dataPageRunning() || !editor.hasMore).Clicked() {
 					ui.After(func() { w.act(hitDatabaseWindowNextPage) })
 				}
 			})
@@ -686,6 +706,14 @@ func (w *databaseWindow) declareRedisEditor() {
 			if editor.error != "" {
 				w.owner.problemLineC(editor.error)
 			}
+			// 写后详情加载失败会留下无效基线：给一个显式的重载入口重建，
+			// 避免输入与按钮被永久禁用。
+			if !editor.loading && !editor.baselineValid && len(editor.columns) > 0 {
+				if ui.Button(m.Refresh).Small().Ghost().Hit(hitDatabaseWindowRedisEditorReload, m.Refresh).
+					Disabled(w.dataPageRunning()).Clicked() {
+					ui.After(func() { w.act(hitDatabaseWindowRedisEditorReload) })
+				}
+			}
 			w.declareRedisEditorInputs()
 		})
 	})
@@ -694,10 +722,10 @@ func (w *databaseWindow) declareRedisEditor() {
 			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
 		if editor.kind == "list" {
-			if dialogButton(m.RedisPushLeft, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushLeft, m.RedisPushLeft).Disabled(w.running || !editor.baselineValid).Clicked() {
+			if dialogButton(m.RedisPushLeft, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushLeft, m.RedisPushLeft).Disabled(w.dataPageRunning() || !editor.baselineValid).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowRedisPushLeft) })
 			}
-			if dialogButton(m.RedisPushRight, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushRight, m.RedisPushRight).Disabled(w.running || !editor.baselineValid).Clicked() {
+			if dialogButton(m.RedisPushRight, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisPushRight, m.RedisPushRight).Disabled(w.dataPageRunning() || !editor.baselineValid).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowRedisPushRight) })
 			}
 		}
@@ -705,10 +733,10 @@ func (w *databaseWindow) declareRedisEditor() {
 		if editor.kind == "set" {
 			saveLabel = m.RedisAdd
 		}
-		if dialogButton(saveLabel, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, saveLabel).Disabled(w.running || !editor.baselineValid).Clicked() {
+		if dialogButton(saveLabel, components.ButtonDefault, false).Hit(hitDatabaseWindowEditSave, saveLabel).Disabled(w.dataPageRunning() || !editor.baselineValid).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowEditSave) })
 		}
-		if editor.kind != "list" && dialogButton(m.Delete, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisDelete, m.Delete).Disabled(w.running || !editor.baselineValid || !editor.selectedOK()).Clicked() {
+		if editor.kind != "list" && dialogButton(m.Delete, components.ButtonSecondary, false).Hit(hitDatabaseWindowRedisDelete, m.Delete).Disabled(w.dataPageRunning() || !editor.baselineValid || !editor.selectedOK()).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowRedisDelete) })
 		}
 	})
@@ -732,7 +760,7 @@ func (editor *databaseRedisEditor) canPrevious() bool {
 func (w *databaseWindow) declareRedisEditorInputs() {
 	editor := w.redisEditor
 	m := w.owner.messages.Database
-	disabled := w.running || !editor.baselineValid
+	disabled := w.dataPageRunning() || !editor.baselineValid
 	ui.Column().FillWidth().Gap(6).Children(func() {
 		switch editor.kind {
 		case "hash":

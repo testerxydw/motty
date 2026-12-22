@@ -90,13 +90,13 @@ func (w *databaseWindow) declareRedisDetail() {
 			ui.Text(strings.Join(meta, " · ")).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Shrink(1).Ellipsis()
 			w.declareRedisViewToggle()
 			_, selected := w.selectedObjectName()
-			if ui.Button(m.RedisTTL).Small().Ghost().Hit(hitDatabaseWindowRedisTTL, m.RedisTTL).Disabled(!selected || w.running).Clicked() {
+			if ui.Button(m.RedisTTL).Small().Ghost().Hit(hitDatabaseWindowRedisTTL, m.RedisTTL).Disabled(!selected || w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowRedisTTL) })
 			}
-			if ui.Button(m.RedisCopyKey).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopy, m.RedisCopyKey).Disabled(!selected || w.running).Clicked() {
+			if ui.Button(m.RedisCopyKey).Small().Ghost().Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopy, m.RedisCopyKey).Disabled(!selected || w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.copyRedisKeyName() })
 			}
-			if ui.Button(m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(!selected || w.running).Clicked() {
+			if ui.Button(m.RedisRename).Small().Ghost().Hit(hitDatabaseWindowRedisRename, m.RedisRename).Disabled(!selected || w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowRedisRename) })
 			}
 			if ui.Button(m.RedisCopyValue).Small().Variant(components.ButtonSecondary).Icon(lucideIcons[iconCopy]).Hit(hitDatabaseWindowRedisCopyValue, m.RedisCopyValue).Clicked() {

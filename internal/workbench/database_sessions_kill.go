@@ -1,8 +1,10 @@
 package workbench
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/ui"
@@ -10,15 +12,18 @@ import (
 )
 
 type databaseSessionKill struct {
-	open     bool
-	id       string
-	user     string
-	host     string
-	database string
-	command  string
-	title    string
-	message  string
-	error    string
+	open         bool
+	id           string
+	user         string
+	host         string
+	database     string
+	command      string
+	title        string
+	message      string
+	error        string
+	generation   uint64
+	client       databaseClient
+	connectionID string
 }
 
 func (w *databaseWindow) selectedSessionID() string {
@@ -34,29 +39,51 @@ func (w *databaseWindow) selectedSessionID() string {
 }
 
 func (w *databaseWindow) canKillSession() bool {
-	if w.closed || w.client == nil || w.running {
+	if w.closed || w.client == nil || w.sessionKillRunning {
 		return false
 	}
 	id := w.selectedSessionID()
 	return id != "" && id != w.sessionConnectionID
 }
 
+func (w *databaseWindow) setSessionKillError(message string) {
+	w.sessionKillError = message
+	w.invalidate()
+}
+
+func (w *databaseWindow) sessionWriteBlockedMessage() string {
+	m := w.owner.messages.Database
+	now := time.Now()
+	if w.profile.ReadOnly && !w.readOnlyUntil.After(now) {
+		return m.WriteBlocked
+	}
+	if w.profile.ProductionProtection && !w.productionUntil.After(now) {
+		return m.ProductionWriteBlocked
+	}
+	return ""
+}
+
 func (w *databaseWindow) openKillSession() {
 	m := w.owner.messages.Database
-	if !w.canKillSession() {
+	if w.closed || w.client == nil || w.sessionKillRunning {
 		return
 	}
 	id := w.selectedSessionID()
-	if id == w.sessionConnectionID {
-		w.failAction(m.KillSessionCurrent)
+	if id == "" {
 		return
 	}
-	if w.rejectReadOnlyWrite() {
+	if id == w.sessionConnectionID {
+		w.setSessionKillError(m.KillSessionCurrent)
+		return
+	}
+	if message := w.sessionWriteBlockedMessage(); message != "" {
+		w.setSessionKillError(message)
 		return
 	}
 	row := w.sessionProcessTable.Selected()
 	columns, values := w.sessionProcessResult.Columns, w.sessionProcessRows[row]
 	title, message := w.writeConfirmation(m.KillSessionTitle, fmt.Sprintf(m.KillSessionMessage, id))
+	w.sessionKillError = ""
 	w.sessionKill = databaseSessionKill{
 		open: true, id: id,
 		user:     databaseSessionCell(columns, values, "User", "name", "user"),
@@ -64,6 +91,7 @@ func (w *databaseWindow) openKillSession() {
 		database: databaseSessionCell(columns, values, "db", "database"),
 		command:  databaseSessionCell(columns, values, "Command", "cmd"),
 		title:    title, message: message,
+		generation: w.generation, client: w.client, connectionID: w.sessionConnectionID,
 	}
 	w.invalidate()
 }
@@ -79,15 +107,79 @@ func (w *databaseWindow) sessionKillStatement(id string) string {
 	return "KILL " + id
 }
 
+func (w *databaseWindow) sessionListContainsID(id string) bool {
+	for row := range w.sessionProcessRows {
+		if databaseSessionCell(w.sessionProcessResult.Columns, w.sessionProcessRows[row], "Id", "id") == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *databaseWindow) submitSessionKill() {
 	kill := w.sessionKill
-	if !kill.open || w.client == nil {
+	if !kill.open {
+		return
+	}
+	m := w.owner.messages.Database
+	reject := func(message string) {
+		w.closeSessionKill()
+		w.setSessionKillError(message)
+	}
+	if w.client == nil || kill.generation != w.generation || !sameDatabaseClient(kill.client, w.client) {
+		reject(m.ConfirmationStale)
+		return
+	}
+	if kill.id == w.sessionConnectionID || kill.id == kill.connectionID && kill.connectionID != "" {
+		reject(m.KillSessionCurrent)
+		return
+	}
+	if !w.sessionListContainsID(kill.id) {
+		reject(m.ConfirmationStale)
+		return
+	}
+	if w.sessionKillRunning {
+		reject(m.WriteBusyRetry)
+		return
+	}
+	if message := w.sessionWriteBlockedMessage(); message != "" {
+		reject(message)
 		return
 	}
 	statement := w.sessionKillStatement(kill.id)
 	w.closeSessionKill()
-	w.executeWith(statement, false, runDatabaseCommand, true, func() { w.refreshSessions() })
+	w.startSessionKill(statement, kill)
+}
+
+func (w *databaseWindow) startSessionKill(statement string, kill databaseSessionKill) {
+	client, generation := kill.client, kill.generation
+	w.sessionKillSerial++
+	serial := w.sessionKillSerial
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.sessionKillCancel, w.sessionKillRunning = cancel, true
+	w.sessionKillError = ""
 	w.invalidate()
+	go func() {
+		_, err := runDatabaseCommand(ctx, client, client.Kind(), statement, databaseResultLimit)
+		w.post(generation, func() {
+			if w.closed || generation != w.generation || serial != w.sessionKillSerial ||
+				!sameDatabaseClient(client, w.client) {
+				return
+			}
+			if w.sessionKillCancel != nil {
+				w.sessionKillCancel()
+				w.sessionKillCancel = nil
+			}
+			w.sessionKillRunning = false
+			if err != nil {
+				w.sessionKillError = w.databaseErrorText(err)
+				w.invalidate()
+				return
+			}
+			w.invalidate()
+			w.refreshSessions()
+		}, nil)
+	}()
 }
 
 func (w *databaseWindow) declareSessionKill() {

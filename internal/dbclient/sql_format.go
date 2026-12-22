@@ -240,14 +240,6 @@ func mysqlFormatTokens(sql string) ([]mysqlFormatToken, error) {
 				return nil, ErrInvalidMySQLStatement
 			}
 			tokens = append(tokens, mysqlFormatToken{text: sql[start:index], kind: mysqlFormatLiteral})
-		case ch == '$' && mysqlDollarDelimiter(sql, index) != "":
-			delimiter := mysqlDollarDelimiter(sql, index)
-			end := strings.Index(sql[index+len(delimiter):], delimiter)
-			if end < 0 {
-				return nil, ErrInvalidMySQLStatement
-			}
-			index += len(delimiter) + end + len(delimiter)
-			tokens = append(tokens, mysqlFormatToken{text: sql[start:index], kind: mysqlFormatLiteral})
 		case ch == '#' || ch == '-' && index+1 < len(sql) && sql[index+1] == '-' && (index+2 == len(sql) || sql[index+2] <= ' '):
 			index = skipMySQLComment(sql, index)
 			tokens = append(tokens, mysqlFormatToken{text: strings.TrimSuffix(sql[start:index], "\n"), kind: mysqlFormatComment})

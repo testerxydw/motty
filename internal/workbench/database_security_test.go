@@ -481,7 +481,11 @@ func TestDatabaseSecurityPanelPaintsStateAndToggles(t *testing.T) {
 	w.profile.ID = "security_panel"
 	w.profile.ProductionProtection = true
 	w.profile.ReadOnly = true
+	w.productionUntil = time.Now().Add(time.Minute)
 	state.database.profiles = []databaseProfile{w.profile}
+	other := databaseTabFixture(t, state, w.id+1, "security_panel", "")
+	other.profile.ProductionProtection = true
+	other.profile.ReadOnly = true
 	state.activateDatabaseTab(w.id)
 	var canvas gfx.Canvas
 	state.Paint(&canvas, gfx.Size{Width: 1400, Height: 900})
@@ -501,49 +505,104 @@ func TestDatabaseSecurityPanelPaintsStateAndToggles(t *testing.T) {
 	if _, ok := hitByID(&panel, hitDatabaseWindowProductionToggle); !ok {
 		t.Fatal("the panel production switch was not painted")
 	}
-	// 关生产保护不改 profile，而是弹出确认（危险方向走确认）。
+	// 关生产保护不改 profile，而是弹出持久门禁关闭确认。
 	w.securityProductionSwitch = false
 	w.act(hitDatabaseWindowProductionToggle)
-	if !w.profile.ProductionProtection {
+	if !w.profile.ProductionProtection || !other.profile.ProductionProtection {
 		t.Fatal("the confirmation step must not change the profile before accepting")
 	}
-	if w.securityDialog != "production" {
-		t.Fatalf("confirmation dialog = %q, want production", w.securityDialog)
+	wantPending := databaseGateToggle{profileID: "security_panel", kind: "production"}
+	if w.securityDialog != "gate" || state.database.gateConfirm.pending != wantPending || state.database.gateConfirm.ack {
+		t.Fatalf("gate dialog = %q confirm=%+v", w.securityDialog, state.database.gateConfirm)
 	}
-	// 确认弹窗里拒绝：profile 不变。
-	w.securityAck = false
+	var gate gfx.Canvas
+	state.Paint(&gate, gfx.Size{Width: 1400, Height: 900})
+	texts := strings.Join(strings.Fields(strings.Join(canvasTexts(&gate), " ")), " ")
+	if !strings.Contains(texts, state.messages.Database.ProductionDisable) ||
+		!strings.Contains(texts, fmt.Sprintf(state.messages.Database.ProductionCatalogOffMessage, w.profile.Name)) ||
+		!strings.Contains(texts, state.messages.Database.ProductionDisableAck) {
+		t.Fatalf("gate dialog texts = %v", texts)
+	}
+	if _, ok := hitByID(&gate, hitDatabaseWindowGateConfirm); !ok {
+		t.Fatal("the gate confirmation button was not painted")
+	}
+	// 未勾选不能关闭生产保护。
+	w.act(hitDatabaseWindowGateConfirm)
+	if !w.profile.ProductionProtection || w.securityDialog != "gate" {
+		t.Fatalf("unchecked confirmation changed state: prod=%v dialog=%q", w.profile.ProductionProtection, w.securityDialog)
+	}
+	// 取消确认：profile 不变，开关恢复到真实门禁状态。
 	w.act(hitDatabaseWindowCancel)
-	if !w.profile.ProductionProtection || w.securityDialog != "" {
-		t.Fatalf("cancel changed the profile or left a dialog: prod=%v dialog=%q", w.profile.ProductionProtection, w.securityDialog)
+	if !w.profile.ProductionProtection || w.securityDialog != "" || !w.securityProductionSwitch || !w.securityReadOnlySwitch {
+		t.Fatalf("cancel changed state: prod=%v dialog=%q switches=%v/%v",
+			w.profile.ProductionProtection, w.securityDialog, w.securityProductionSwitch, w.securityReadOnlySwitch)
 	}
-	// 重新打开面板，再开生产保护：立即生效并持久化。
+	if state.database.gateConfirm.pending.profileID != "" || state.database.gateConfirm.ack {
+		t.Fatalf("cancel kept pending confirmation: %+v", state.database.gateConfirm)
+	}
+	// 重新打开面板并确认关闭：profile、同连接窗口、临时解锁与持久化同步。
 	w.act(hitDatabaseWindowSecurityPanel)
 	w.securityProductionSwitch = false
 	w.act(hitDatabaseWindowProductionToggle)
-	w.securityProductionSwitch = true
-	w.act(hitDatabaseWindowProductionToggle)
-	if !w.profile.ProductionProtection {
-		t.Fatal("turning production protection on did not apply at once")
+	state.database.gateConfirm.ack = true
+	w.act(hitDatabaseWindowGateConfirm)
+	if w.profile.ProductionProtection || other.profile.ProductionProtection {
+		t.Fatalf("confirmed disable did not reach windows: main=%v other=%v", w.profile.ProductionProtection, other.profile.ProductionProtection)
 	}
-	profile, ok := state.databaseProfileByID("security_panel")
-	if !ok || !profile.ProductionProtection {
+	if profile, ok := state.databaseProfileByID("security_panel"); !ok || profile.ProductionProtection {
 		t.Fatalf("persisted profile = %+v, %v", profile, ok)
 	}
-	// 关只读同样走确认；确认后所有门禁关闭。
+	if !w.productionUntil.IsZero() || w.securityDialog != "" || w.securityProductionSwitch || !w.securityReadOnlySwitch {
+		t.Fatalf("confirmed disable left stale state: productionUntil=%v dialog=%q switches=%v/%v",
+			w.productionUntil, w.securityDialog, w.securityProductionSwitch, w.securityReadOnlySwitch)
+	}
+	if other.securityProductionSwitch {
+		t.Fatal("other window production switch did not sync off")
+	}
+	if state.database.gateConfirm.pending.profileID != "" || state.database.gateConfirm.ack {
+		t.Fatalf("confirmation state was not cleared: %+v", state.database.gateConfirm)
+	}
+	// 重新打开面板：生产保护显示为关。
+	w.act(hitDatabaseWindowSecurityPanel)
+	if w.securityProductionSwitch || !w.securityReadOnlySwitch {
+		t.Fatalf("reopened panel switches = %v/%v", w.securityProductionSwitch, w.securityReadOnlySwitch)
+	}
+	var reopened gfx.Canvas
+	state.Paint(&reopened, gfx.Size{Width: 1400, Height: 900})
+	if !hasText(canvasTexts(&reopened), fmt.Sprintf(state.messages.Database.ProductionStateFmt, state.messages.Database.StateOff)) {
+		t.Fatal("reopened panel did not show production protection off")
+	}
+	// 重新开启生产保护仍立即生效并持久化。
+	w.securityProductionSwitch = true
+	w.act(hitDatabaseWindowProductionToggle)
+	if !w.profile.ProductionProtection || !other.profile.ProductionProtection || !other.securityProductionSwitch {
+		t.Fatalf("re-enable did not sync windows: main=%v other=%v switch=%v", w.profile.ProductionProtection, other.profile.ProductionProtection, other.securityProductionSwitch)
+	}
+	if profile, ok := state.databaseProfileByID("security_panel"); !ok || !profile.ProductionProtection {
+		t.Fatalf("re-enabled profile = %+v, %v", profile, ok)
+	}
+	// 只读开关关闭同样确认；取消恢复开关，确认后持久关闭并同步窗口。
 	w.securityReadOnlySwitch = false
 	w.act(hitDatabaseWindowReadOnlyToggle)
-	if w.securityDialog != "readonly" {
-		t.Fatalf("read-only confirmation dialog = %q", w.securityDialog)
+	if !w.profile.ReadOnly || w.securityDialog != "gate" || state.database.gateConfirm.pending.kind != "readonly" {
+		t.Fatalf("read-only gate dialog: ro=%v dialog=%q pending=%+v", w.profile.ReadOnly, w.securityDialog, state.database.gateConfirm.pending)
 	}
-	w.act(hitDatabaseWindowReadOnlyConfirm)
-	if w.profile.ReadOnly {
-		t.Fatalf("read-only disable did not reach the window: window=%v", w.profile.ReadOnly)
+	w.act(hitDatabaseWindowCancel)
+	if !w.profile.ReadOnly || !w.securityReadOnlySwitch || !w.securityProductionSwitch || w.securityDialog != "" {
+		t.Fatalf("read-only cancel did not restore switch: ro=%v switches=%v/%v dialog=%q",
+			w.profile.ReadOnly, w.securityProductionSwitch, w.securityReadOnlySwitch, w.securityDialog)
 	}
-	if profile, ok := state.databaseProfileByID("security_panel"); ok && profile.ReadOnly {
-		t.Fatal("read-only disable was not persisted")
+	w.act(hitDatabaseWindowSecurityPanel)
+	w.securityReadOnlySwitch = false
+	w.act(hitDatabaseWindowReadOnlyToggle)
+	state.database.gateConfirm.ack = true
+	w.act(hitDatabaseWindowGateConfirm)
+	if w.profile.ReadOnly || other.profile.ReadOnly || w.securityReadOnlySwitch || other.securityReadOnlySwitch || w.securityDialog != "" {
+		t.Fatalf("read-only disable did not sync: main=%v other=%v switches=%v/%v dialog=%q",
+			w.profile.ReadOnly, other.profile.ReadOnly, w.securityReadOnlySwitch, other.securityReadOnlySwitch, w.securityDialog)
 	}
-	if w.securityDialog != "" {
-		t.Fatalf("dialog stayed open: %q", w.securityDialog)
+	if profile, ok := state.databaseProfileByID("security_panel"); !ok || profile.ReadOnly {
+		t.Fatalf("read-only disable was not persisted: %+v, %v", profile, ok)
 	}
 }
 
@@ -655,13 +714,13 @@ func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 	if state.modal != modalDatabaseSecurity {
 		t.Fatalf("modal = %v, want modalDatabaseSecurity", state.modal)
 	}
-	if state.database.pendingCatalogToggle.profileID != "catalog_toggle" || state.database.pendingCatalogToggle.kind != "readonly" {
-		t.Fatalf("pending toggle = %+v", state.database.pendingCatalogToggle)
+	if state.database.gateConfirm.pending.profileID != "catalog_toggle" || state.database.gateConfirm.pending.kind != "readonly" {
+		t.Fatalf("pending toggle = %+v", state.database.gateConfirm.pending)
 	}
 	if w.profile.ReadOnly != true {
 		t.Fatal("the confirmation dialog must not change the profile before accepting")
 	}
-	state.database.catalogSecurityAck = true
+	state.database.gateConfirm.ack = true
 	state.clickDatabaseLibrary(hitDatabaseSecurityAccept)
 	if w.profile.ReadOnly {
 		t.Fatal("accepting the dialog did not turn read-only off")
@@ -679,10 +738,10 @@ func TestDatabaseCatalogRowTogglesGateOffWithConfirmation(t *testing.T) {
 	}
 	// 生产保护关闭走同样的确认路径。
 	state.toggleCatalogSecurity(hitDatabaseCatalogProduction.At(0))
-	if state.database.pendingCatalogToggle.kind != "production" {
-		t.Fatalf("pending toggle = %+v", state.database.pendingCatalogToggle)
+	if state.database.gateConfirm.pending.kind != "production" {
+		t.Fatalf("pending toggle = %+v", state.database.gateConfirm.pending)
 	}
-	state.database.catalogSecurityAck = true
+	state.database.gateConfirm.ack = true
 	state.clickDatabaseLibrary(hitDatabaseSecurityAccept)
 	if w.profile.ProductionProtection {
 		t.Fatal("accepting the dialog did not turn production protection off")

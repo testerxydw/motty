@@ -49,6 +49,9 @@ func (w *databaseWindow) declareBrowserSessionsPage() {
 				})
 			}
 		})
+		if w.sessionKillError != "" {
+			ui.Text(w.sessionKillError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
+		}
 		if w.sessionRefreshError != "" {
 			ui.Text(w.sessionRefreshError).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.danger).Shrink(1).Ellipsis()
 		}
@@ -57,12 +60,14 @@ func (w *databaseWindow) declareBrowserSessionsPage() {
 		}
 		ui.Row().Height(24).Shrink(0).Gap(8).Items(ui.Center).Children(func() {
 			hint := m.SessionReadOnlyHint
-			if w.client != nil && w.sessionProcessTable.Selected() < 0 {
+			if w.sessionKillRunning {
+				hint = m.Running
+			} else if w.client != nil && w.sessionProcessTable.Selected() < 0 {
 				hint = m.SelectSessionHint
 			}
 			ui.Text(hint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(pal.muted).Grow(1).Shrink(1).Ellipsis()
 			if ui.Button(m.Reconnect).Small().Ghost().Hit(hitDatabaseWindowReconnect, m.Reconnect).
-				Disabled(w.connecting || w.running).Shrink(0).Clicked() {
+				Disabled(w.reconnectBlocked()).Shrink(0).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowReconnect) })
 			}
 			if ui.Button(m.Close).Small().Ghost().Hit(hitDatabaseWindowClose, m.Close).Shrink(0).Clicked() {

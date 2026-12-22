@@ -26,13 +26,17 @@ func (w *databaseWindow) databaseWritesAllowed(now time.Time) bool {
 }
 
 func (w *databaseWindow) rejectReadOnlyWrite() bool {
+	return w.rejectReadOnlyWriteOn(w.resultTab())
+}
+
+func (w *databaseWindow) rejectReadOnlyWriteOn(tab databaseBrowserTab) bool {
 	now := time.Now()
 	if w.profile.ReadOnly && !w.readOnlyUntil.After(now) {
-		w.failAction(w.owner.messages.Database.WriteBlocked)
+		w.setPageActionError(tab, w.owner.messages.Database.WriteBlocked)
 		return true
 	}
 	if w.profile.ProductionProtection && !w.productionUntil.After(now) {
-		w.failAction(w.owner.messages.Database.ProductionWriteBlocked)
+		w.setPageActionError(tab, w.owner.messages.Database.ProductionWriteBlocked)
 		return true
 	}
 	return false
@@ -57,7 +61,7 @@ func (w *databaseWindow) writeConfirmation(title, message string) (string, strin
 }
 
 func (w *databaseWindow) openUnlockDialog() {
-	if !w.profile.ReadOnly || w.client == nil || w.running {
+	if !w.profile.ReadOnly || w.client == nil || w.activePageRunning() {
 		return
 	}
 	w.unlockChoice, w.unlockDialog = "1", true
@@ -65,7 +69,7 @@ func (w *databaseWindow) openUnlockDialog() {
 }
 
 func (w *databaseWindow) unlockWrites() {
-	if !w.profile.ReadOnly || w.client == nil || w.running {
+	if !w.profile.ReadOnly || w.client == nil || w.activePageRunning() {
 		return
 	}
 	minutes, err := strconv.Atoi(w.unlockChoice)
@@ -109,7 +113,7 @@ func (w *databaseWindow) productionUnlockRemaining(now time.Time) time.Duration 
 
 // openSecurityDialog opens the production or read-only management dialog.
 func (w *databaseWindow) openSecurityDialog(kind string) {
-	if w.client == nil || w.running {
+	if w.client == nil || w.activePageRunning() {
 		return
 	}
 	w.securityDialog, w.securityAck = kind, false
@@ -119,13 +123,17 @@ func (w *databaseWindow) openSecurityDialog(kind string) {
 // openSecurityPanel opens the combined panel with both switches mirroring the
 // profile's current state.
 func (w *databaseWindow) openSecurityPanel() {
-	if w.client == nil || w.running {
+	if w.client == nil || w.activePageRunning() {
 		return
 	}
-	w.securityProductionSwitch = w.profile.ProductionProtection
-	w.securityReadOnlySwitch = w.profile.ReadOnly
+	w.syncSecuritySwitches()
 	w.securityDialog, w.securityAck = "panel", false
 	w.invalidate()
+}
+
+func (w *databaseWindow) syncSecuritySwitches() {
+	w.securityProductionSwitch = w.profile.ProductionProtection
+	w.securityReadOnlySwitch = w.profile.ReadOnly
 }
 
 // securityWriteSummary derives the single write state shown by badges, the
@@ -151,7 +159,7 @@ func (w *databaseWindow) securityWriteSummary(now time.Time) (string, string, bo
 }
 
 func (w *databaseWindow) openSecurityApply() {
-	if w.client == nil || w.running || !w.profile.ReadOnly || !w.profile.ProductionProtection {
+	if w.client == nil || w.activePageRunning() || !w.profile.ReadOnly || !w.profile.ProductionProtection {
 		return
 	}
 	w.securityApplyStep = 1
@@ -161,7 +169,7 @@ func (w *databaseWindow) openSecurityApply() {
 }
 
 func (w *databaseWindow) confirmSecurityApply() {
-	if !w.securityAck || w.client == nil || w.running {
+	if !w.securityAck || w.client == nil || w.activePageRunning() {
 		return
 	}
 	if w.securityApplyStep == 1 {
@@ -180,7 +188,7 @@ func (w *databaseWindow) confirmSecurityApply() {
 // unlockProductionWrites grants production writes for the fixed five-minute
 // window. It never changes the persistent read-only setting.
 func (w *databaseWindow) unlockProductionWrites() {
-	if !w.profile.ProductionProtection || w.client == nil || w.running {
+	if !w.profile.ProductionProtection || w.client == nil || w.activePageRunning() {
 		return
 	}
 	w.productionUntil = time.Now().Add(databaseUnlockFiveMinutes)
@@ -418,7 +426,7 @@ func (w *databaseWindow) declareSecurityPanel() {
 									ui.After(func() { w.act(hitDatabaseWindowProductionLock) })
 								}
 							} else if ui.Button(m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
-								Disabled(w.client == nil || w.running).Clicked() {
+								Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 								ui.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
 							}
 						})
@@ -439,7 +447,7 @@ func (w *databaseWindow) declareSecurityPanel() {
 									ui.After(func() { w.act(hitDatabaseWindowLock) })
 								}
 							} else if ui.Button(m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
-								Disabled(w.client == nil || w.running).Clicked() {
+								Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 								ui.After(func() { w.act(hitDatabaseWindowUnlock) })
 							}
 						})
@@ -452,7 +460,7 @@ func (w *databaseWindow) declareSecurityPanel() {
 		if w.profile.ReadOnly && w.profile.ProductionProtection {
 			if !readOnlyUnlocked || !productionUnlocked {
 				if dialogButton(m.ApplyTemporaryWrite, components.ButtonDefault, false).
-					Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).Disabled(w.client == nil || w.running).Clicked() {
+					Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 					ui.After(func() { w.act(hitDatabaseWindowSecurityApply) })
 				}
 			} else if dialogButton(m.LockAllWrites, components.ButtonSecondary, false).
@@ -490,7 +498,7 @@ func (w *databaseWindow) declareSecurityBanner() {
 		if w.profile.ReadOnly && w.profile.ProductionProtection {
 			if w.readOnlyUnlockRemaining(now) <= 0 || w.productionUnlockRemaining(now) <= 0 {
 				if ui.Button(m.ApplyTemporaryWrite).Small().Hit(hitDatabaseWindowSecurityApply, m.ApplyTemporaryWrite).
-					Disabled(w.client == nil || w.running).Clicked() {
+					Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 					ui.After(func() { w.act(hitDatabaseWindowSecurityApply) })
 				}
 			} else if ui.Button(m.LockAllWrites).Small().Ghost().Hit(hitDatabaseWindowLock, m.LockAllWrites).Clicked() {
@@ -502,7 +510,7 @@ func (w *databaseWindow) declareSecurityBanner() {
 					ui.After(func() { w.act(hitDatabaseWindowLock) })
 				}
 			} else if ui.Button(m.UnlockWrites).Small().Hit(hitDatabaseWindowUnlock, m.UnlockWrites).
-				Disabled(w.client == nil || w.running).Clicked() {
+				Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowUnlock) })
 			}
 		} else if w.profile.ProductionProtection {
@@ -511,7 +519,7 @@ func (w *databaseWindow) declareSecurityBanner() {
 					ui.After(func() { w.act(hitDatabaseWindowProductionLock) })
 				}
 			} else if ui.Button(m.ProductionUnlockAction).Small().Hit(hitDatabaseWindowProductionUnlock, m.ProductionUnlockAction).
-				Disabled(w.client == nil || w.running).Clicked() {
+				Disabled(w.client == nil || w.activePageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowProductionUnlock) })
 			}
 		}
@@ -534,7 +542,9 @@ func (w *databaseWindow) declareSecurityDialog() {
 		w.declareSecurityApplyDialog()
 		return
 	}
-	w.declareReadOnlyDialog()
+	if w.securityDialog == "gate" {
+		w.declareGateToggleDialog()
+	}
 }
 
 func (w *databaseWindow) declareSecurityApplyDialog() {
@@ -571,51 +581,67 @@ func (w *databaseWindow) declareSecurityApplyDialog() {
 }
 
 // toggleSecurityProduction applies a panel switch flip. Turning protection on
-// takes effect at once; turning it off keeps the confirmation dialog, because
-// removing a write gate is the dangerous direction.
+// takes effect at once; turning it off needs the shared gate-off confirmation.
 func (w *databaseWindow) toggleSecurityProduction() {
-	if w.running || w.client == nil {
+	if w.activePageRunning() || w.client == nil {
 		return
 	}
 	if !w.securityProductionSwitch {
-		w.securityDialog, w.securityAck = "production", false
-		w.invalidate()
+		w.openGateToggleConfirm("production")
 		return
 	}
-	w.profile.ProductionProtection = true
 	if state := w.owner; state != nil {
-		for index := range state.database.profiles {
-			if state.database.profiles[index].ID == w.profile.ID {
-				state.database.profiles[index].ProductionProtection = true
-				break
-			}
-		}
-		for _, other := range state.database.windows {
-			if other == w || other.profile.ID != w.profile.ID {
-				continue
-			}
-			other.profile.ProductionProtection = true
-			other.invalidate()
-		}
-		state.save()
+		state.applyGateToggle(w.profile.ID, "production", true)
+	} else {
+		w.profile.ProductionProtection = true
 	}
-	w.securityProductionSwitch = true
+	w.syncSecuritySwitches()
 	w.invalidate()
 }
 
 // toggleSecurityReadOnly mirrors the read-only switch. Enabling applies at
-// once and re-locks any unlock window; disabling keeps the existing ack flow.
+// once and re-locks any unlock window; disabling needs the shared confirmation.
 func (w *databaseWindow) toggleSecurityReadOnly() {
-	if w.running || w.client == nil {
+	if w.activePageRunning() || w.client == nil {
 		return
 	}
 	if w.securityReadOnlySwitch {
-		w.applyReadOnly(true)
-		w.securityReadOnlySwitch = true
+		if state := w.owner; state != nil {
+			state.applyGateToggle(w.profile.ID, "readonly", true)
+		} else {
+			w.applyReadOnly(true)
+		}
+		w.syncSecuritySwitches()
 		w.invalidate()
 		return
 	}
-	w.securityDialog, w.securityAck = "readonly", false
+	w.openGateToggleConfirm("readonly")
+}
+
+func (w *databaseWindow) openGateToggleConfirm(kind string) {
+	if w.owner == nil {
+		return
+	}
+	w.owner.database.gateConfirm = databaseGateConfirm{pending: databaseGateToggle{profileID: w.profile.ID, kind: kind}}
+	w.securityDialog, w.securityAck = "gate", false
+	w.invalidate()
+}
+
+func (w *databaseWindow) confirmGateToggle() {
+	if w.owner == nil || w.activePageRunning() || !w.owner.acceptGateToggle() {
+		return
+	}
+	w.securityDialog, w.securityAck = "", false
+	w.syncSecuritySwitches()
+	w.invalidate()
+}
+
+func (w *databaseWindow) cancelGateToggleConfirm() {
+	if w.owner != nil {
+		w.owner.database.gateConfirm.clear()
+	}
+	w.securityDialog, w.securityAck = "", false
+	w.syncSecuritySwitches()
 	w.invalidate()
 }
 
@@ -661,23 +687,32 @@ func (w *databaseWindow) declareProductionDialog() {
 	}
 }
 
-func (w *databaseWindow) declareReadOnlyDialog() {
+func (w *databaseWindow) declareGateToggleDialog() {
 	m := w.owner.messages.Database
+	confirm := &w.owner.database.gateConfirm
+	pending := confirm.pending
+	name := w.profile.Name
+	if profile, ok := w.owner.databaseProfileByID(pending.profileID); ok {
+		name = profile.Name
+	}
+	title := m.ReadOnlyDisable
+	message := fmt.Sprintf(m.ReadOnlyCatalogOffMessage, name)
+	ackLabel := m.ReadOnlyDisableAck
+	if pending.kind == "production" {
+		title = m.ProductionDisable
+		message = fmt.Sprintf(m.ProductionCatalogOffMessage, name)
+		ackLabel = m.ProductionDisableAck
+	}
 	dialog := ui.Dialog(ui.DialogSpec{
-		Title: m.ReadOnlyManageTitle, Width: 480, Layer: dialogLayer, Scope: dialogScope,
-		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowReadOnlyConfirm,
+		Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope,
+		CloseID: hitDatabaseWindowCancel, InitialFocusID: hitDatabaseWindowGateConfirm,
 	})
 	dialog.Body(func() {
 		ui.Column().FillWidth().Gap(10).Children(func() {
-			ui.Paragraph(m.ReadOnlyWarning, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
-			if w.profile.ProductionProtection {
-				ui.Paragraph(m.ProductionProtectionMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
-			}
-			if w.profile.ReadOnly {
-				ui.Paragraph(m.ReadOnlyDisableMessage, 0).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.danger).LineHeight(20)
-				ui.Checkbox(&w.securityAck, m.ReadOnlyDisableAck)
-			} else {
-				ui.Paragraph(m.Writable, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
+			ui.Paragraph(message, 0).FontSize(ui.PageTheme().Metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
+			ui.Checkbox(&confirm.ack, ackLabel)
+			if !confirm.ack {
+				ui.Text(m.AckRequiredHint).FontSize(ui.PageTheme().Metrics.FontSizeS).Color(w.owner.pal.warning)
 			}
 		})
 	})
@@ -685,14 +720,9 @@ func (w *databaseWindow) declareReadOnlyDialog() {
 		if dialogButton(m.Cancel, components.ButtonSecondary, false).Hit(hitDatabaseWindowCancel, m.Cancel).Clicked() {
 			ui.After(func() { w.act(hitDatabaseWindowCancel) })
 		}
-		if w.profile.ReadOnly {
-			if dialogButton(m.ReadOnlyDisable, components.ButtonDanger, !w.securityAck).
-				Hit(hitDatabaseWindowReadOnlyConfirm, m.ReadOnlyDisable).Clicked() {
-				ui.After(func() { w.act(hitDatabaseWindowReadOnlyConfirm) })
-			}
-		} else if dialogButton(m.ReadOnlyRestore, components.ButtonSecondary, false).
-			Hit(hitDatabaseWindowReadOnlyRestore, m.ReadOnlyRestore).Clicked() {
-			ui.After(func() { w.act(hitDatabaseWindowReadOnlyRestore) })
+		if dialogButton(title, components.ButtonDanger, !confirm.ack).
+			Hit(hitDatabaseWindowGateConfirm, title).Clicked() {
+			ui.After(func() { w.act(hitDatabaseWindowGateConfirm) })
 		}
 	})
 	if dialog.Dismissed() {

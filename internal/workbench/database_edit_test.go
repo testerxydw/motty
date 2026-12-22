@@ -161,11 +161,84 @@ func TestDatabaseRedisSetQuotesValuesAndValidatesTTL(t *testing.T) {
 	}
 }
 
+// TestDatabaseDelimitedRoundtripFidelity exports a result holding the classic
+// loss cases and re-imports it through the matching parser: NULL and the empty
+// string must stay distinct, control characters must come back, and the formula
+// guard must unguard only what export wrote.
+func TestDatabaseDelimitedRoundtripFidelity(t *testing.T) {
+	result := dbclient.Result{
+		Columns: []string{"value"},
+		Rows: [][]string{
+			{"plain"},
+			{""},
+			{`\N`},
+			{"with\ttab"},
+			{"line1\nline2"},
+			{"cr\r"},
+			{"=SUM(A1)"},
+			{"-1"},
+			{"+cmd"},
+			{"@x"},
+			{"has,comma"},
+			{`has"quote`},
+			{"'quoted"},
+			{"'=guard"},
+		},
+		Nulls: [][]bool{{false}, {true}, {false}, {false}, {false}, {false}, {false}, {false}, {false}, {false}, {false}, {false}, {false}, {false}},
+	}
+	// nil 为 SQL NULL；导出侧 NULL 写 \N、守卫字符值加前导引号，导入侧对称还原。
+	wantRows := [][]any{
+		{"plain"},
+		{nil},
+		{`\N`},
+		{"with\ttab"},
+		{"line1\nline2"},
+		{"cr\r"},
+		{"=SUM(A1)"},
+		{"-1"},
+		{"+cmd"},
+		{"@x"},
+		{"has,comma"},
+		{`has"quote`},
+		{"'quoted"},
+		{"'=guard"},
+	}
+	for name, path := range map[string]func(t *testing.T) (databaseImportData, error){
+		"csv": func(t *testing.T) (databaseImportData, error) {
+			data, err := databaseResultCSV(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return parseDatabaseCSVImport(data)
+		},
+		"tsv": func(t *testing.T) (databaseImportData, error) {
+			data, err := databaseResultTSVExport(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return parseDatabaseTSVImport(data)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			imported, err := path(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(imported.columns, result.Columns) {
+				t.Fatalf("columns = %#v", imported.columns)
+			}
+			if !reflect.DeepEqual(imported.rows, wantRows) {
+				t.Fatalf("rows = %#v; want %#v", imported.rows, wantRows)
+			}
+		})
+	}
+}
+
 func TestDatabaseCSVImportPreservesValuesAndAppliesLimits(t *testing.T) {
-	data, err := parseDatabaseCSVImport([]byte("\ufeffid,name,note\n1,Alice,\n2,\"Bob, Jr.\",text\n"))
+	data, err := parseDatabaseCSVImport([]byte("\ufeffid,name,note\n1,Alice,\n2,\"Bob, Jr.\",\\N\n3,'=1+1,'quoted\n"))
 	want := databaseImportData{
 		columns: []string{"id", "name", "note"},
-		rows:    [][]any{{"1", "Alice", nil}, {"2", "Bob, Jr.", "text"}},
+		rows:    [][]any{{"1", "Alice", ""}, {"2", "Bob, Jr.", nil}, {"3", "=1+1", "'quoted"}},
 	}
 	if err != nil || !reflect.DeepEqual(data, want) {
 		t.Fatalf("CSV import = %#v, %v", data, err)
@@ -717,7 +790,7 @@ func TestDatabaseNativeWindowEditsResultThroughRealInputPath(t *testing.T) {
 		if len(client.params) != 1 || !reflect.DeepEqual(client.params[0], wantArgs) {
 			t.Fatalf("native edit args = %#v", client.params)
 		}
-		if !reflect.DeepEqual(client.queries, []string{"SELECT COUNT(*) FROM `app`.`users`", "SELECT * FROM `app`.`users` ORDER BY `id` ASC LIMIT 11 OFFSET 0"}) || len(state.database.history) != 0 {
+		if !reflect.DeepEqual(client.queries, []string{"SELECT COUNT(*) FROM `app`.`users`", "SELECT * FROM `app`.`users` ORDER BY `id` ASC LIMIT 11 OFFSET 0", "SHOW INDEX FROM `app`.`users`"}) || len(state.database.history) != 0 {
 			t.Fatalf("native edit refresh=%#v history=%+v", client.queries, state.database.history)
 		}
 	})

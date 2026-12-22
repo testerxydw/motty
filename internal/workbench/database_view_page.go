@@ -333,7 +333,7 @@ func (w *databaseWindow) declareFilterConditions() {
 			}
 			field := ui.TextField(&w.filterField, m.Filter, m.FilterPlaceholder, ui.WithID(hitDatabaseWindowFilterText)).Grow(1).Height(30)
 			submitted := field.Submitted()
-			if ui.Button(m.Add).Small().Ghost().Disabled(w.running).Clicked() {
+			if ui.Button(m.Add).Small().Ghost().Disabled(w.dataPageRunning()).Clicked() {
 				ui.After(func() {
 					if w.filterMode == databaseFilterQuick {
 						w.filterMode = databaseFilterColumns
@@ -341,11 +341,11 @@ func (w *databaseWindow) declareFilterConditions() {
 					w.addBrowserFilterCondition()
 				})
 			}
-			apply := ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.running).Clicked()
+			apply := ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Hit(hitDatabaseWindowFilterApply, m.Apply).Disabled(w.dataPageRunning()).Clicked()
 			if apply || submitted && w.filterMode == databaseFilterQuick {
 				ui.After(func() { w.act(hitDatabaseWindowFilterApply) })
 			}
-			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.running).Clicked() {
+			if ui.Button(m.Reset).Small().Ghost().Hit(hitDatabaseWindowFilterReset, m.Reset).Disabled(w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.act(hitDatabaseWindowFilterReset) })
 			}
 		})
@@ -380,7 +380,7 @@ func (w *databaseWindow) declareFilterConditions() {
 							w.headerFilterFocus = ""
 						}
 						// 值框内回车等于点应用：草稿值已随 Changed 提交。
-						if field.Submitted() && !w.running {
+						if field.Submitted() && !w.dataPageRunning() {
 							ui.After(func() { w.act(hitDatabaseWindowFilterApply) })
 						}
 						if field.Changed() {
@@ -409,14 +409,14 @@ func (w *databaseWindow) declareSorts() {
 	m := w.owner.messages.Database
 	ui.Column().FillWidth().Gap(8).Children(func() {
 		ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button(m.AddSort).Small().Ghost().Icon(lucideIcons[iconPlus]).Disabled(w.running || len(w.sorts) >= databaseMaxSorts).Clicked() {
+			if ui.Button(m.AddSort).Small().Ghost().Icon(lucideIcons[iconPlus]).Disabled(w.dataPageRunning() || len(w.sorts) >= databaseMaxSorts).Clicked() {
 				ui.After(func() { w.addBrowserSort() })
 			}
-			if ui.Button(m.Reset).Small().Ghost().Disabled(w.running || len(w.sorts) == 0).Clicked() {
+			if ui.Button(m.Reset).Small().Ghost().Disabled(w.dataPageRunning() || len(w.sorts) == 0).Clicked() {
 				ui.After(func() { w.resetBrowserSorts() })
 			}
 			ui.Spacer()
-			if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Disabled(w.running).Clicked() {
+			if ui.Button(m.Apply).Small().Variant(components.ButtonDefault).Disabled(w.dataPageRunning()).Clicked() {
 				ui.After(func() { w.applyBrowserSorts() })
 			}
 		})

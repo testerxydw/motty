@@ -39,8 +39,13 @@ func TestFormatMySQLSQL(t *testing.T) {
 		},
 		{
 			name: "preserve quoted text and comments",
-			sql:  "select $$delete; from x$$ as body,'FROM x' as s,`select` from t # keep FROM\nwhere id=1",
-			want: "SELECT\n  $$delete; from x$$ AS body,\n  'FROM x' AS s,\n  `select`\nFROM t # keep FROM\nWHERE\n  id = 1",
+			sql:  "select $delete$ as body,'FROM x' as s,`select` from t # keep FROM\nwhere id=1",
+			want: "SELECT\n  $delete$ AS body,\n  'FROM x' AS s,\n  `select`\nFROM t # keep FROM\nWHERE\n  id = 1",
+		},
+		{
+			name: "dollar identifiers",
+			sql:  "select $a$,$$ from t where id=1",
+			want: "SELECT\n  $a$,\n  $$\nFROM t\nWHERE\n  id = 1",
 		},
 		{
 			name: "multi character operators",
@@ -62,7 +67,7 @@ func TestFormatMySQLSQL(t *testing.T) {
 }
 
 func TestFormatMySQLSQLRejectsUnclosedConstructs(t *testing.T) {
-	for _, sql := range []string{"SELECT 'x", "SELECT `x", "SELECT $$x", "SELECT 1 /* x", "SELECT 1 -- x\nFROM 'y"} {
+	for _, sql := range []string{"SELECT 'x", "SELECT `x", "SELECT 1 /* x", "SELECT 1 -- x\nFROM 'y"} {
 		if _, err := FormatMySQLSQL(sql); !errors.Is(err, ErrInvalidMySQLStatement) {
 			t.Errorf("FormatMySQLSQL(%q) error = %v", sql, err)
 		}

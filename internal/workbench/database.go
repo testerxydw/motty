@@ -500,12 +500,11 @@ func (state *State) clickDatabaseLibrary(id gfx.ID) bool {
 	if state.modal == modalDatabaseSecurity {
 		switch id {
 		case hitDatabaseSecurityAccept:
-			pending := state.database.pendingCatalogToggle
-			state.applyCatalogSecurity(pending.profileID, pending.kind, false)
-			state.database.pendingCatalogToggle = databaseCatalogToggle{}
-			state.closeModal()
+			if state.acceptGateToggle() {
+				state.closeModal()
+			}
 		case hitDatabaseCancel, hitDatabaseClose:
-			state.database.pendingCatalogToggle = databaseCatalogToggle{}
+			state.database.gateConfirm.clear()
 			state.closeModal()
 		}
 		return true
@@ -552,38 +551,37 @@ func (state *State) toggleCatalogSecurity(id gfx.ID) {
 	profile := &state.database.profiles[index]
 	if production {
 		if profile.ProductionProtection {
-			state.database.pendingCatalogToggle = databaseCatalogToggle{profileID: profile.ID, kind: "production", on: false}
-			state.openSecurityConfirmDialog("production")
+			state.openGateToggleConfirm(profile.ID, "production")
 			return
 		}
-		state.applyCatalogSecurity(profile.ID, "production", true)
+		state.applyGateToggle(profile.ID, "production", true)
 		return
 	}
 	if profile.ReadOnly {
-		state.database.pendingCatalogToggle = databaseCatalogToggle{profileID: profile.ID, kind: "readonly", on: false}
-		state.openSecurityConfirmDialog("readonly")
+		state.openGateToggleConfirm(profile.ID, "readonly")
 		return
 	}
-	state.applyCatalogSecurity(profile.ID, "readonly", true)
+	state.applyGateToggle(profile.ID, "readonly", true)
 }
 
-// databaseCatalogToggle holds the catalog-row gate-off intent while the
-// confirmation dialog is up: which profile and which gate to turn off.
-type databaseCatalogToggle struct {
-	profileID string
-	kind      string
-	on        bool
-}
-
-// openSecurityConfirmDialog raises the catalog toggle confirmation. kind is
-// "production" or "readonly": the gate the pending intent would turn off.
-func (state *State) openSecurityConfirmDialog(kind string) {
-	state.database.pendingCatalogToggle.kind = kind
-	state.database.catalogSecurityAck = false
+func (state *State) openGateToggleConfirm(profileID, kind string) {
+	state.database.gateConfirm = databaseGateConfirm{pending: databaseGateToggle{profileID: profileID, kind: kind}}
 	state.modal = modalDatabaseSecurity
 	state.invalidateWindow()
 }
-func (state *State) applyCatalogSecurity(profileID, kind string, on bool) {
+
+func (state *State) acceptGateToggle() bool {
+	confirm := &state.database.gateConfirm
+	if !confirm.ack || confirm.pending.profileID == "" {
+		return false
+	}
+	pending := confirm.pending
+	confirm.clear()
+	state.applyGateToggle(pending.profileID, pending.kind, false)
+	return true
+}
+
+func (state *State) applyGateToggle(profileID, kind string, on bool) {
 	for index := range state.database.profiles {
 		if state.database.profiles[index].ID != profileID {
 			continue
@@ -607,6 +605,7 @@ func (state *State) applyCatalogSecurity(profileID, kind string, on bool) {
 		} else {
 			window.applyReadOnly(on)
 		}
+		window.syncSecuritySwitches()
 		window.invalidate()
 	}
 	state.save()

@@ -60,7 +60,7 @@ type databaseBatchPlan struct {
 }
 
 func (w *databaseWindow) hasBatchSelection() bool {
-	return w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.browseTable != "" && !w.running && w.client != nil && !w.result.ValueTruncated && w.resultSelection.Len() > 0
+	return w.profile.Kind == dbclient.MySQL && w.resultFromBrowser && w.browseTable != "" && !w.dataPageRunning() && w.client != nil && !w.result.ValueTruncated && w.resultSelection.Len() > 0
 }
 
 func (w *databaseWindow) canBatchResult() bool {
@@ -88,11 +88,7 @@ func (w *databaseWindow) selectedBatchRows() ([]int, error) {
 }
 
 func databaseBatchIdentity(result dbclient.Result, row int) (string, error) {
-	args, err := databaseOriginalRowArgs(result, row)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%#v", args), nil
+	return databaseRowIdentity(result, row)
 }
 
 func databaseBatchRowValues(result dbclient.Result, row int) []any {
@@ -181,7 +177,6 @@ func databaseBuildBatchPlan(table string, result dbclient.Result, rows []int, mo
 		}
 		identities[identity]++
 	}
-	selectedIdentities := make(map[string]int, len(rows))
 	for _, row := range rows {
 		if row < 0 || row >= len(result.Rows) {
 			return plan, errors.New("invalid batch row")
@@ -190,7 +185,12 @@ func databaseBuildBatchPlan(table string, result dbclient.Result, rows []int, mo
 		if err != nil {
 			return plan, err
 		}
-		selectedIdentities[identity]++
+		if identities[identity] > 1 {
+			plan.conflicts++
+		}
+	}
+	if plan.conflicts > 0 {
+		return plan, errDatabaseRowNotUnique
 	}
 	columnIndex := -1
 	if mode != databaseBatchModeDelete {
@@ -207,16 +207,7 @@ func databaseBuildBatchPlan(table string, result dbclient.Result, rows []int, mo
 			}
 		}
 	}
-	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		identity, _ := databaseBatchIdentity(result, row)
-		if identities[identity] > selectedIdentities[identity] {
-			plan.conflicts++
-		}
-		if seen[identity] {
-			continue
-		}
-		seen[identity] = true
 		if mode == databaseBatchModeDelete {
 			statement, args, err := databaseDeleteStatement(table, result, row)
 			if err != nil {
@@ -267,8 +258,8 @@ func (w *databaseWindow) openBatchDialog(mode string) {
 	}
 	w.batchMode, w.batchError, w.batchDialog = mode, "", true
 	w.batchEditor = databaseBatchEditor{}
-	if len(w.resultColumns) > 0 {
-		w.batchEditor.column = w.resultColumns[0]
+	if _, _, columns := w.dataPageProjection(); len(columns) > 0 {
+		w.batchEditor.column = columns[0]
 	}
 	w.batchEditor.valueField.Bind(&w.batchEditor.value)
 	w.batchEditor.findField.Bind(&w.batchEditor.find)
@@ -304,6 +295,8 @@ func (w *databaseWindow) submitBatchDialog() {
 	plan, err := databaseBuildBatchPlan(databaseQualifiedMySQLTable(w.browseDatabase, w.browseTable), w.result, rows, mode, w.batchEditor.column, value, w.batchEditor.find.String(), w.batchEditor.replacement.String(), w.batchEditor.caseSensitive, w.batchEditor.wholeCell)
 	if err != nil {
 		switch {
+		case errors.Is(err, errDatabaseRowNotUnique):
+			w.batchError = m.RowNotUnique
 		case mode == databaseBatchModeReplace && w.batchEditor.find.String() == "":
 			w.batchError = m.BatchFindRequired
 		case len(plan.operations) == 0 && mode == databaseBatchModeReplace:
@@ -329,17 +322,14 @@ func (w *databaseWindow) submitBatchDialog() {
 		plan.title = m.BatchFindReplaceTitle
 		plan.message = fmt.Sprintf(m.BatchReplaceMessageFmt, plan.table, plan.selected, w.batchEditor.column, w.batchEditor.find.String(), w.batchEditor.replacement.String())
 	}
-	if plan.conflicts > 0 {
-		plan.message += "\n" + m.BatchConflictWarning
-	}
+	plan.message += "\n" + fmt.Sprintf(m.WriteExpectedRowsFmt, len(plan.operations))
+	plan.message += "\n" + m.BatchAtomicNote
 	plan.title, plan.message = w.writeConfirmation(plan.title, plan.message)
 	w.closeBatchDialog()
-	w.confirmTitle, w.confirmMessage = plan.title, plan.message
-	w.pendingWrite = &databasePendingWrite{
+	w.showWriteConfirmationOnTab(databaseBrowserData, plan.title, plan.message, plan.summary, &databasePendingWrite{
 		title: plan.title, message: plan.message, statement: plan.summary,
 		parameterized: true, refresh: true, batch: &plan,
-	}
-	w.pendingQuery, w.confirmQuery = plan.summary, true
+	})
 	w.invalidate()
 }
 
@@ -347,42 +337,47 @@ func (w *databaseWindow) executeDatabaseBatch(pending databasePendingWrite) bool
 	plan := pending.batch
 	m := w.owner.messages.Database
 	rows := make([]string, len(plan.operations))
-	for index := range rows {
-		rows[index] = fmt.Sprintf(m.BatchRowFmt, plan.operations[index].row+1)
+	statements := make([]dbclient.Statement, len(plan.operations))
+	for index, operation := range plan.operations {
+		rows[index] = fmt.Sprintf(m.BatchRowFmt, operation.row+1)
+		statements[index] = dbclient.Statement{Statement: operation.statement, Args: operation.args}
 	}
-	partialError := ""
-	return w.executeWriteWithCompletion(plan.summary, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+	tab := pending.tab
+	return w.executeWriteOnTab(tab, plan.summary, false, func(ctx context.Context, client databaseClient, _ dbclient.Kind, _ string, _ int) (dbclient.Result, error) {
+		affectedIndex, affectedReason := -1, ""
+		results, err := client.ExecTransaction(ctx, statements, func(index int, result dbclient.Result) error {
+			if result.Affected == 1 {
+				return nil
+			}
+			affectedIndex = index
+			if result.Affected == 0 {
+				affectedReason = m.EditNoRowsAffected
+			} else {
+				affectedReason = fmt.Sprintf(m.WriteMultipleRowsFmt, result.Affected)
+			}
+			return errors.New(affectedReason)
+		})
+		if err != nil {
+			if affectedIndex >= 0 && affectedIndex < len(rows) {
+				return dbclient.Result{}, errors.New(fmt.Sprintf(m.BatchRollbackFmt, rows[affectedIndex], affectedReason))
+			}
+			var statementErr *dbclient.StatementError
+			if errors.As(err, &statementErr) && statementErr.Index >= 0 && statementErr.Index < len(rows) {
+				if statementErr.RolledBack {
+					return dbclient.Result{}, errors.New(fmt.Sprintf(m.BatchRollbackFmt, rows[statementErr.Index], w.databaseErrorText(statementErr.Err)))
+				}
+				return dbclient.Result{}, errors.New(fmt.Sprintf(m.BatchTransactionFailedFmt, w.databaseErrorText(statementErr.Err)))
+			}
+			return dbclient.Result{}, errors.New(fmt.Sprintf(m.BatchTransactionFailedFmt, w.databaseErrorText(err)))
+		}
 		var affected int64
-		succeeded := 0
-		failures := make([]string, 0)
-		partialError = ""
-		for index, operation := range plan.operations {
-			if err := ctx.Err(); err != nil {
-				return dbclient.Result{}, err
-			}
-			result, err := client.ExecParams(ctx, operation.statement, operation.args...)
-			if err != nil {
-				failures = append(failures, rows[index])
-				continue
-			}
-			succeeded++
+		for _, result := range results {
 			affected += result.Affected
 		}
-		if len(failures) > 0 {
-			shown := failures
-			if len(shown) > 5 {
-				shown = shown[:5]
-			}
-			partialError = fmt.Sprintf(m.BatchPartialFmt, succeeded, len(failures)) + " " + strings.Join(shown, "; ")
-			if succeeded == 0 {
-				return dbclient.Result{}, errors.New(partialError)
-			}
-		}
-		return dbclient.Result{Affected: affected, Notice: fmt.Sprintf(m.BatchDoneFmt, succeeded)}, nil
+		return dbclient.Result{Affected: affected, Notice: fmt.Sprintf(m.BatchDoneFmt, len(results))}, nil
 	}, false, func(err error) {
-		if err == nil {
-			w.browseMySQLData(false)
-			w.batchResultError = partialError
+		if err == nil && tab == databaseBrowserData {
+			w.refreshDataPageAfterWrite(pending)
 		}
 	})
 }

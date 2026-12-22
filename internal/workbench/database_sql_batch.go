@@ -41,10 +41,13 @@ type databaseSQLBatch struct {
 	cancel     context.CancelFunc
 	canceled   bool
 	finished   bool
+	tab        databaseBrowserTab
+	generation uint64
+	client     databaseClient
 }
 
 func (w *databaseWindow) runEditorQuery() {
-	if w.closed || w.running || w.client == nil {
+	if w.closed || w.queryPageRunning() || w.client == nil {
 		return
 	}
 	if _, composing := w.query.Composition(); composing {
@@ -73,26 +76,32 @@ func (w *databaseWindow) runEditorQuery() {
 }
 
 func (w *databaseWindow) startSQLBatch(statements []string) {
-	if w.closed || w.running || w.client == nil || len(statements) == 0 {
+	if w.closed || w.queryPageRunning() || w.client == nil || len(statements) == 0 {
 		return
 	}
 	ctx, cancel := context.WithCancel(w.ctx)
 	w.sqlBatchSerial++
-	batch := &databaseSQLBatch{serial: w.sqlBatchSerial, ctx: ctx, cancel: cancel, statements: make([]databaseSQLStatement, len(statements))}
+	tab := w.resultTab()
+	batch := &databaseSQLBatch{
+		serial: w.sqlBatchSerial, ctx: ctx, cancel: cancel, statements: make([]databaseSQLStatement, len(statements)),
+		tab: tab, generation: w.generation, client: w.client,
+	}
 	for index, statement := range statements {
 		batch.statements[index] = databaseSQLStatement{statement: statement, state: databaseSQLPending}
 	}
 	w.sqlBatch, w.sqlBatchChoice = batch, ""
 	w.batchSelectedStatement = ""
-	// 批量查询写查询页自己的槽；数据页的表格不受影响。
-	w.sqlPage = newDatabasePageResult()
-	w.sqlPage.previewRow, w.sqlPage.previewFormatted = -1, true
-	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
-	w.batchResultError = ""
-	w.clearResultProjection()
-	w.browseDatabase, w.browseTable = "", ""
-	w.schemaMode, w.schemaKind, w.schemaDatabase, w.redisCursor = false, "", "", ""
-	w.running = true
+	if w.browserTab == tab {
+		w.storePageResult(w.pageResult(tab))
+	}
+	slot := w.pageResult(tab)
+	*slot = newDatabasePageResult()
+	w.clearPageBrowse(tab)
+	if w.browserTab == tab {
+		w.loadPageResult(slot)
+	}
+	w.sqlRunning = true
+	w.syncRunning()
 	w.continueSQLBatch(batch)
 }
 
@@ -106,8 +115,14 @@ func (w *databaseWindow) continueSQLBatch(batch *databaseSQLBatch) {
 			return
 		}
 		entry := &batch.statements[batch.current]
+		if message := w.redisSessionMessage(entry.statement); message != "" {
+			entry.state, entry.err = databaseSQLFailed, message
+			w.showSQLBatchResult(batch, batch.current)
+			w.finishSQLBatch(batch)
+			return
+		}
 		write := dbclient.StatementMayWrite(w.profile.Kind, entry.statement)
-		if write && w.rejectReadOnlyWrite() {
+		if write && w.rejectReadOnlyWriteOn(batch.tab) {
 			entry.state, entry.err = databaseSQLFailed, w.owner.messages.Database.WriteBlocked
 			w.showSQLBatchResult(batch, batch.current)
 			w.finishSQLBatch(batch)
@@ -116,9 +131,7 @@ func (w *databaseWindow) continueSQLBatch(batch *databaseSQLBatch) {
 		if write {
 			m := w.owner.messages.Database
 			title, message := w.writeConfirmation(m.DestructiveTitle, m.DestructiveMessage)
-			w.pendingQuery, w.confirmQuery = entry.statement, true
-			w.pendingWrite = nil
-			w.confirmTitle, w.confirmMessage = title, message
+			w.showSQLBatchConfirmation(batch, title, message, entry.statement)
 			w.invalidate()
 			return
 		}
@@ -130,12 +143,17 @@ func (w *databaseWindow) continueSQLBatch(batch *databaseSQLBatch) {
 
 func (w *databaseWindow) confirmSQLBatchStatement() {
 	batch := w.sqlBatch
-	w.pendingQuery, w.confirmQuery = "", false
-	w.pendingWrite = nil
-	w.confirmTitle, w.confirmMessage = "", ""
 	if batch == nil || batch.current >= len(batch.statements) {
+		w.clearPendingConfirmation()
 		return
 	}
+	if !w.currentSQLBatch(batch) || w.client == nil || batch.generation != w.generation ||
+		!sameDatabaseClient(batch.client, w.client) || !w.pendingConfirmationCurrent() {
+		w.clearPendingConfirmation()
+		w.failAction(w.owner.messages.Database.ConfirmationStale)
+		return
+	}
+	w.clearPendingConfirmation()
 	w.launchSQLBatchStatement(batch)
 }
 
@@ -144,7 +162,13 @@ func (w *databaseWindow) launchSQLBatchStatement(batch *databaseSQLBatch) {
 		return
 	}
 	entry := &batch.statements[batch.current]
-	if dbclient.StatementMayWrite(w.profile.Kind, entry.statement) && w.rejectReadOnlyWrite() {
+	if message := w.redisSessionMessage(entry.statement); message != "" {
+		entry.state, entry.err = databaseSQLFailed, message
+		w.showSQLBatchResult(batch, batch.current)
+		w.finishSQLBatch(batch)
+		return
+	}
+	if dbclient.StatementMayWrite(w.profile.Kind, entry.statement) && w.rejectReadOnlyWriteOn(batch.tab) {
 		entry.state, entry.err = databaseSQLFailed, w.owner.messages.Database.WriteBlocked
 		w.showSQLBatchResult(batch, batch.current)
 		w.finishSQLBatch(batch)
@@ -152,12 +176,13 @@ func (w *databaseWindow) launchSQLBatchStatement(batch *databaseSQLBatch) {
 	}
 	client, kind, generation := w.client, w.client.Kind(), w.generation
 	statement := entry.statement
-	w.commandSerial++
-	serial := w.commandSerial
-	w.commandCancel, w.running = batch.cancel, true
+	serial := w.startSQLTask(batch.cancel)
 	entry.state, entry.err, entry.result, entry.elapsed = databaseSQLRunning, "", dbclient.Result{}, 0
-	w.result, w.resultColumns, w.resultError, w.actionError = dbclient.Result{}, nil, "", ""
-	w.clearResultProjection()
+	slot := w.pageResult(batch.tab)
+	slot.result, slot.resultColumns, slot.error, slot.actionError, slot.elapsed = dbclient.Result{}, nil, "", "", 0
+	if w.browserTab == batch.tab {
+		w.loadPageResult(slot)
+	}
 	w.sqlBatchChoice = strconv.Itoa(batch.current)
 	started := time.Now()
 	w.invalidate()
@@ -203,6 +228,9 @@ func (w *databaseWindow) cancelSQLBatch() {
 	if batch == nil || batch.finished {
 		return
 	}
+	if w.pendingBatch == batch {
+		w.clearPendingConfirmation()
+	}
 	batch.canceled = true
 	if batch.cancel != nil {
 		batch.cancel()
@@ -219,6 +247,9 @@ func (w *databaseWindow) finishSQLBatch(batch *databaseSQLBatch) {
 	if !w.currentSQLBatch(batch) || batch.finished {
 		return
 	}
+	if w.pendingBatch == batch {
+		w.clearPendingConfirmation()
+	}
 	for index := range batch.statements {
 		entry := &batch.statements[index]
 		if entry.state == databaseSQLPending {
@@ -228,7 +259,14 @@ func (w *databaseWindow) finishSQLBatch(batch *databaseSQLBatch) {
 		}
 	}
 	batch.finished, batch.current = true, len(batch.statements)
-	w.running, w.commandCancel = false, nil
+	if w.sqlRunning {
+		w.sqlRunning = false
+		if w.commandCancel != nil {
+			w.commandCancel()
+			w.commandCancel = nil
+		}
+		w.syncRunning()
+	}
 	if batch.cancel != nil {
 		batch.cancel()
 	}
@@ -238,6 +276,9 @@ func (w *databaseWindow) finishSQLBatch(batch *databaseSQLBatch) {
 func (w *databaseWindow) resetSQLBatch() {
 	if w.sqlBatch != nil && w.sqlBatch.cancel != nil {
 		w.sqlBatch.cancel()
+	}
+	if w.pendingBatch != nil {
+		w.clearPendingConfirmation()
 	}
 	w.sqlBatch, w.sqlBatchChoice = nil, ""
 	w.batchSelectedStatement = ""
@@ -255,12 +296,17 @@ func (w *databaseWindow) showSQLBatchResult(batch *databaseSQLBatch, index int) 
 	entry := batch.statements[index]
 	w.sqlBatchChoice = strconv.Itoa(index)
 	w.batchSelectedStatement = entry.statement
-	w.result, w.resultColumns, w.resultError, w.elapsed = entry.result, append([]string(nil), entry.result.Columns...), entry.err, entry.elapsed
-	w.clearResultProjection()
-	w.schemaMode = false
-	// 展示的是查询页自己的结果，同步落回查询页的槽。
-	w.storePageResult(&w.sqlPage)
-	w.rebuildResultColumns()
+	slot := w.pageResult(batch.tab)
+	// 切换语句显示另一份结果：滚动保留，行选择不跨语句延续。
+	slot.table.Select(-1)
+	slot.result = entry.result
+	slot.resultColumns = append([]string(nil), entry.result.Columns...)
+	slot.error = entry.err
+	slot.elapsed = entry.elapsed
+	slot.schemaMode = false
+	if w.browserTab == batch.tab {
+		w.loadPageResult(slot)
+	}
 }
 
 func (w *databaseWindow) selectSQLBatchResult(id string) {

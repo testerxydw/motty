@@ -48,12 +48,19 @@ type databaseDesignerField struct {
 }
 
 type databaseTableDesigner struct {
-	open     bool
-	database string
-	table    string
-	fields   []*databaseDesignerField
-	indexes  []*databaseDesignerIndex
-	error    string
+	open            bool
+	database        string
+	table           string
+	structureSerial uint64
+	fields          []*databaseDesignerField
+	indexes         []*databaseDesignerIndex
+	error           string
+}
+
+func (w *databaseWindow) designerTargetCurrent() bool {
+	return w.designer.open && w.structureTargetCurrent() &&
+		w.structureDatabase == w.designer.database && w.structureTable == w.designer.table &&
+		w.designer.structureSerial == w.structureSerial
 }
 
 func newDesignerField(original, name, kind string, nullable bool, def, extra, comment string) *databaseDesignerField {
@@ -83,7 +90,7 @@ func (field *databaseDesignerField) changed() bool {
 // rows are SHOW FULL COLUMNS values: name, type, nullable, key, default, extra,
 // comment.
 func (w *databaseWindow) openTableDesigner() {
-	if w.structureTable == "" || len(w.structureFieldRows) == 0 {
+	if !w.structureTargetCurrent() || len(w.structureFieldRows) == 0 {
 		return
 	}
 	m := w.owner.messages.Database
@@ -113,7 +120,8 @@ func (w *databaseWindow) openTableDesigner() {
 		))
 	}
 	w.designer = databaseTableDesigner{
-		open: true, database: w.structureDatabase, table: w.structureTable, fields: fields, indexes: indexes,
+		open: true, database: w.structureDatabase, table: w.structureTable,
+		structureSerial: w.structureSerial, fields: fields, indexes: indexes,
 	}
 	w.invalidate()
 }
@@ -176,14 +184,76 @@ func (w *databaseWindow) designerChangeCounts() (added, modified, removed int) {
 	return added, modified, removed
 }
 
+// databaseDesignerTopLevelComma reports whether value contains a comma outside
+// any parentheses: such a comma would split one column definition into extra
+// ALTER clauses.
+func databaseDesignerTopLevelComma(value string) bool {
+	depth := 0
+	for _, char := range value {
+		switch char {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func databaseDesignerExpressionSafe(value string) bool {
-	if value == "" || strings.ContainsAny(value, ";`") {
+	if value == "" || strings.ContainsAny(value, ";`\\#") {
 		return false
 	}
 	if strings.Contains(value, "--") || strings.Contains(value, "/*") {
 		return false
 	}
+	if databaseDesignerTopLevelComma(value) {
+		return false
+	}
 	return strings.Count(value, "'")%2 == 0
+}
+
+// databaseDesignerExtra reduces SHOW FULL COLUMNS Extra to attributes the
+// designer can re-emit safely: metadata like DEFAULT_GENERATED is dropped,
+// generated columns are rejected (their expression is not in the row).
+func databaseDesignerExtra(extra string) (string, error) {
+	extra = strings.TrimSpace(extra)
+	if extra == "" {
+		return "", nil
+	}
+	withoutDefault := strings.TrimSpace(strings.ReplaceAll(extra, "DEFAULT_GENERATED", ""))
+	tokens := strings.Fields(withoutDefault)
+	var kept []string
+	for index := 0; index < len(tokens); index++ {
+		token := tokens[index]
+		switch strings.ToLower(token) {
+		case "auto_increment":
+			kept = append(kept, "AUTO_INCREMENT")
+		case "on":
+			// ON UPDATE 后跟时间表达式（通常 CURRENT_TIMESTAMP，可带小数精度），
+			// token 序列为 on/update/<值>[(...)]。
+			if index+2 < len(tokens) && strings.EqualFold(tokens[index+1], "update") {
+				index += 2
+				updated := tokens[index]
+				if index+1 < len(tokens) && strings.HasPrefix(tokens[index+1], "(") {
+					index++
+					updated += tokens[index]
+				}
+				kept = append(kept, "ON UPDATE "+updated)
+			}
+		case "virtual", "stored":
+			return "", errors.New(extra)
+		case "generated":
+			return "", errors.New(extra)
+		}
+	}
+	return strings.Join(kept, " "), nil
 }
 
 func (field *databaseDesignerField) definition(m i18n.DatabaseMessages) (string, error) {
@@ -198,6 +268,9 @@ func (field *databaseDesignerField) definition(m i18n.DatabaseMessages) (string,
 	if !databaseDesignerType.MatchString(kind) {
 		return "", fmt.Errorf(m.DesignerTypeInvalid, kind)
 	}
+	if databaseDesignerTopLevelComma(kind) {
+		return "", fmt.Errorf(m.DesignerTypeInvalid, kind)
+	}
 	definition := quoteMySQLIdentifier(name) + " " + kind
 	if field.nullable {
 		definition += " NULL"
@@ -210,14 +283,15 @@ func (field *databaseDesignerField) definition(m i18n.DatabaseMessages) (string,
 		}
 		definition += " DEFAULT " + def
 	}
-	if extra := strings.TrimSpace(field.extra); extra != "" {
-		if !databaseDesignerExpressionSafe(extra) {
-			return "", fmt.Errorf(m.DesignerDefaultInvalid, extra)
-		}
+	if extra, err := databaseDesignerExtra(field.extra); err != nil {
+		return "", fmt.Errorf(m.DesignerExtraUnsupported, extra)
+	} else if extra != "" {
 		definition += " " + extra
 	}
 	if comment := strings.TrimSpace(field.comment); comment != "" {
-		definition += " COMMENT '" + strings.ReplaceAll(comment, "'", "''") + "'"
+		literal := strings.ReplaceAll(comment, "\\", "\\\\")
+		literal = strings.ReplaceAll(literal, "'", "''")
+		definition += " COMMENT '" + literal + "'"
 	}
 	return definition, nil
 }
@@ -261,14 +335,18 @@ func (w *databaseWindow) tableDesignerSQL() (string, error) {
 }
 
 func (w *databaseWindow) generateDesignerSQL() {
+	if !w.designerTargetCurrent() {
+		w.closeTableDesigner()
+		return
+	}
 	statement, err := w.tableDesignerSQL()
 	if err != nil {
 		w.designer.error = err.Error()
 		w.invalidate()
 		return
 	}
-	w.setQuery(statement)
-	w.browserTab = databaseBrowserSQL
+	w.stageQueryStatement(statement)
+	w.setBrowserTab(databaseBrowserSQL)
 	w.closeTableDesigner()
 }
 

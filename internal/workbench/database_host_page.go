@@ -18,6 +18,9 @@ type databaseHostPage struct {
 	expanded bool
 	first    int
 	rows     []databaseSidebarRow
+	// count 是本次构建匹配到的配置总数：折叠提前返回时不写 profile 行，
+	// 分组行直接读它，不按可见行数计数。
+	count int
 	// pencil holds each profile row's edit button rectangle from the last paint.
 	// A Tree row's own hit covers the pencil drawn inside it, so the pointer
 	// reads this rectangle instead of a hit the row would swallow.
@@ -55,6 +58,7 @@ func (state *State) appendDatabaseHostPageRows(rows []hostTreeRow) []hostTreeRow
 			indexes = append(indexes, index)
 		}
 	}
+	page.count = len(indexes)
 	sort.SliceStable(indexes, func(left, right int) bool {
 		first, second := state.database.profiles[indexes[left]], state.database.profiles[indexes[right]]
 		firstGroup, secondGroup := databaseSidebarGroupName(first), databaseSidebarGroupName(second)
@@ -174,16 +178,10 @@ func (state *State) declareDatabaseHostPageRow(d *hostRowDrawer, i, left int, ro
 		if page.expanded {
 			folder = lucideIcons[iconFolderSolidOpen]
 		}
-		count := 0
-		for _, r := range page.rows {
-			if r.profile >= 0 {
-				count++
-			}
-		}
 		ui.Row().Fill().Height(hostGroupRowHeight).Gap(6).Items(ui.Center).Children(func() {
 			ui.Icon(folder).Size(16, 16).Shrink(0)
 			ui.Text(m.SidebarGroup).FontSize(metrics.FontSizeM).Weight(gfx.WeightSemibold).Color(pal.text).Ellipsis().Shrink(1)
-			ui.Text(strconv.Itoa(count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
+			ui.Text(strconv.Itoa(page.count)).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.faint).Shrink(0)
 			ui.Spacer()
 			state.declareDatabaseHostPageAdd()
 		})

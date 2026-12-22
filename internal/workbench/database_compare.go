@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -22,15 +23,35 @@ type databaseCompareDiff struct {
 }
 
 type databaseCompareDialog struct {
-	open     bool
-	database string
-	table    string
-	other    string
-	tables   []string
-	loading  bool
-	error    string
-	fields   []databaseCompareDiff
-	indexes  []databaseCompareDiff
+	open            bool
+	database        string
+	table           string
+	structureSerial uint64
+	leftFields      [][]string
+	leftIndexes     [][]string
+	other           string
+	tables          []string
+	loading         bool
+	error           string
+	fields          []databaseCompareDiff
+	indexes         []databaseCompareDiff
+}
+
+func cloneDatabaseStructureRows(rows [][]string) [][]string {
+	if rows == nil {
+		return nil
+	}
+	cloned := make([][]string, len(rows))
+	for index, row := range rows {
+		cloned[index] = slices.Clone(row)
+	}
+	return cloned
+}
+
+func (w *databaseWindow) compareTargetCurrent() bool {
+	return w.compare.open && w.structureTargetCurrent() &&
+		w.structureDatabase == w.compare.database && w.structureTable == w.compare.table &&
+		w.compare.structureSerial == w.structureSerial
 }
 
 // databaseCompareRows diffs two structure snapshots keyed by the first cell.
@@ -87,10 +108,10 @@ const (
 )
 
 func (w *databaseWindow) openCompareTable() {
-	database, table := w.structureDatabase, w.structureTable
-	if database == "" || table == "" {
+	if !w.structureTargetCurrent() {
 		return
 	}
+	database, table := w.structureDatabase, w.structureTable
 	others := make([]string, 0, len(w.schemaTables[database]))
 	for _, name := range w.schemaTables[database] {
 		if name != table {
@@ -99,7 +120,13 @@ func (w *databaseWindow) openCompareTable() {
 	}
 	slices.Sort(others)
 	w.compareSerial++
-	w.compare = databaseCompareDialog{open: true, database: database, table: table, tables: others}
+	w.compare = databaseCompareDialog{
+		open: true, database: database, table: table,
+		structureSerial: w.structureSerial,
+		leftFields:      cloneDatabaseStructureRows(w.structureFieldRows),
+		leftIndexes:     cloneDatabaseStructureRows(w.structureIndexRows),
+		tables:          others,
+	}
 	if len(others) > 0 {
 		w.compare.other = others[0]
 		w.loadCompareTable()
@@ -109,6 +136,10 @@ func (w *databaseWindow) openCompareTable() {
 
 func (w *databaseWindow) closeCompareTable() {
 	w.compareSerial++
+	if w.compareCancel != nil {
+		w.compareCancel()
+		w.compareCancel = nil
+	}
 	w.compare = databaseCompareDialog{}
 	w.invalidate()
 }
@@ -118,20 +149,30 @@ func (w *databaseWindow) loadCompareTable() {
 	if !compare.open || compare.other == "" || w.client == nil {
 		return
 	}
+	if !w.compareTargetCurrent() {
+		w.closeCompareTable()
+		return
+	}
 	client, generation := w.client, w.generation
 	m := w.owner.messages.Database
 	w.compareSerial++
 	serial := w.compareSerial
 	database, table := compare.database, compare.other
+	// 左侧基准在发起时捕获：回调期间结构状态被刷新也不与目标表混排。
+	leftFields := cloneDatabaseStructureRows(compare.leftFields)
+	leftIndexes := cloneDatabaseStructureRows(compare.leftIndexes)
 	compare.loading, compare.error, compare.fields, compare.indexes = true, "", nil, nil
 	w.invalidate()
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.compareCancel = cancel
 	go func() {
+		defer cancel()
 		qualified := databaseQualifiedMySQLTable(database, table)
-		columns, err := runDatabaseCommand(w.ctx, client, dbclient.MySQL, "SHOW FULL COLUMNS FROM "+qualified, databaseResultLimit)
+		columns, err := runDatabaseCommand(ctx, client, dbclient.MySQL, "SHOW FULL COLUMNS FROM "+qualified, databaseResultLimit)
 		var fieldRows, indexRows [][]string
 		if err == nil {
 			var indexes dbclient.Result
-			indexes, err = runDatabaseCommand(w.ctx, client, dbclient.MySQL, "SHOW INDEX FROM "+qualified, databaseResultLimit)
+			indexes, err = runDatabaseCommand(ctx, client, dbclient.MySQL, "SHOW INDEX FROM "+qualified, databaseResultLimit)
 			if err == nil {
 				indexRows, err = databaseStructureIndexRows(indexes, m.Yes, m.No)
 			}
@@ -143,15 +184,28 @@ func (w *databaseWindow) loadCompareTable() {
 			if serial != w.compareSerial {
 				return
 			}
+			if !w.compareTargetCurrent() {
+				w.closeCompareTable()
+				return
+			}
 			w.compare.loading = false
 			if err != nil {
 				w.compare.error = w.databaseErrorText(err)
 			} else {
-				w.compare.fields = databaseCompareRows(w.structureFieldRows, fieldRows)
-				w.compare.indexes = databaseCompareRows(w.structureIndexRows, indexRows)
+				w.compare.fields = databaseCompareRows(leftFields, fieldRows)
+				w.compare.indexes = databaseCompareRows(leftIndexes, indexRows)
 			}
 			w.invalidate()
-		}, nil)
+		}, func() {
+			if serial != w.compareSerial || !w.compare.open {
+				return
+			}
+			w.compare.loading = false
+			if w.compare.error == "" {
+				w.compare.error = w.owner.messages.Database.AISQLInterrupted
+			}
+			w.invalidate()
+		})
 	}()
 }
 

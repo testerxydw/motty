@@ -2,6 +2,21 @@ package workbench
 
 import "github.com/vivaui/viva/gfx"
 
+type databaseGateToggle struct {
+	profileID string
+	kind      string
+	on        bool
+}
+
+type databaseGateConfirm struct {
+	pending databaseGateToggle
+	ack     bool
+}
+
+func (confirm *databaseGateConfirm) clear() {
+	*confirm = databaseGateConfirm{}
+}
+
 // databaseState is the database browser's share of a window: the saved library
 // this computer keeps and the tabs open on it. State holds it as one field, so
 // adding or moving one of these never rewrites the lines upstream also edits.
@@ -23,7 +38,6 @@ type databaseState struct {
 	deleteAck     bool
 	tabDrag       databaseTabDrag
 	tabMenu       databaseTabMenu
-	// 目录行开关去保护的待确认意图：弹窗期间保留要关哪个连接的哪个门禁。
-	pendingCatalogToggle databaseCatalogToggle
-	catalogSecurityAck   bool
+	// 门禁去保护确认：目录行与安全面板共用同一份待确认意图与勾选状态。
+	gateConfirm databaseGateConfirm
 }

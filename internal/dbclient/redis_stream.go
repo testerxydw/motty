@@ -88,8 +88,18 @@ func (c *Client) Subscribe(ctx context.Context, channel string, handler func(lin
 	if channel == "" {
 		return errors.New("dbclient: empty Redis channel")
 	}
-	pubsub := c.redis.Subscribe(ctx, channel)
+	pubsub, closeClient := c.redisSubscription(ctx, channel)
+	defer closeClient()
 	defer pubsub.Close()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = pubsub.Close()
+		case <-done:
+		}
+	}()
 	if _, err := pubsub.Receive(ctx); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -110,10 +120,36 @@ func (c *Client) Subscribe(ctx context.Context, channel string, handler func(lin
 	}
 }
 
-func (c *Client) openRedisStream(ctx context.Context) (net.Conn, error) {
+func (c *Client) redisSubscription(ctx context.Context, channel string) (*redis.PubSub, func()) {
+	if dialer := c.redisStreamDialer(); c.redisConns != nil && dialer != nil && c.redisOptions != nil {
+		options := *c.redisOptions
+		options.Dialer = dialer
+		streamClient := redis.NewClient(&options)
+		return streamClient.Subscribe(ctx, channel), func() { _ = streamClient.Close() }
+	}
+	return c.redis.Subscribe(ctx, channel), func() {}
+}
+
+func (c *Client) redisStreamDialer() func(context.Context, string, string) (net.Conn, error) {
+	if c.redisConns != nil {
+		if dialer := c.redisConns.streamDialer(); dialer != nil {
+			return dialer
+		}
+	}
+	if c.redisOptions == nil {
+		return nil
+	}
 	dialer := c.redisOptions.Dialer
 	if dialer == nil {
 		dialer = c.redisOptions.NewDialer()
+	}
+	return dialer
+}
+
+func (c *Client) openRedisStream(ctx context.Context) (net.Conn, error) {
+	dialer := c.redisStreamDialer()
+	if dialer == nil {
+		return nil, fmt.Errorf("dbclient: Redis stream dial: missing dialer")
 	}
 	conn, err := dialer(ctx, "tcp", c.redisOptions.Addr)
 	if err != nil {

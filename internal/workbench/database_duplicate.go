@@ -28,7 +28,7 @@ type databaseDuplicateTable struct {
 func (w *databaseWindow) duplicateSource() (string, string) {
 	database, table := w.structureDatabase, w.structureTable
 	if table == "" {
-		database, table = w.browseDatabase, w.browseTable
+		database, table = w.dataBrowseTarget()
 	}
 	return database, table
 }
@@ -72,8 +72,8 @@ func (w *databaseWindow) generateDuplicateSQL() {
 		w.invalidate()
 		return
 	}
-	w.setQuery(statement)
-	w.browserTab = databaseBrowserSQL
+	w.stageQueryStatement(statement)
+	w.setBrowserTab(databaseBrowserSQL)
 	w.closeDuplicateTable()
 }
 

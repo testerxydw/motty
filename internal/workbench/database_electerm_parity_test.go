@@ -102,27 +102,35 @@ func TestDatabaseHeaderClickCyclesSort(t *testing.T) {
 		t.Fatal(err)
 	}
 	drainDatabasePosts(t, posted, func() bool { return !w.running })
+	lastDataQuery := func() string {
+		for index := len(client.queries) - 1; index >= 0; index-- {
+			if strings.HasPrefix(client.queries[index], "SELECT * FROM") {
+				return client.queries[index]
+			}
+		}
+		return ""
+	}
 
 	if len(w.appliedSorts) != 1 || w.appliedSorts[0].column != "name" || w.appliedSorts[0].descending {
 		t.Fatalf("header click sorts = %+v, want name ascending", w.appliedSorts)
 	}
-	if got := client.queries[len(client.queries)-1]; !strings.Contains(got, "ORDER BY `name` ASC") {
-		t.Fatalf("last query missing ORDER BY ASC: %s", got)
+	if got := lastDataQuery(); !strings.Contains(got, "ORDER BY `name` ASC") {
+		t.Fatalf("last data query missing ORDER BY ASC: %s", got)
 	}
 
 	// 降序与取消沿用既有状态机：同一列再次点击的第三态由 resetBrowserSorts 落地。
 	w.applyHeaderSort("name", true)
 	drainDatabasePosts(t, posted, func() bool { return !w.running })
-	if got := client.queries[len(client.queries)-1]; !strings.Contains(got, "ORDER BY `name` DESC") {
-		t.Fatalf("last query missing ORDER BY DESC: %s", got)
+	if got := lastDataQuery(); !strings.Contains(got, "ORDER BY `name` DESC") {
+		t.Fatalf("last data query missing ORDER BY DESC: %s", got)
 	}
 	w.resetBrowserSorts()
 	drainDatabasePosts(t, posted, func() bool { return !w.running })
 	if len(w.appliedSorts) != 0 {
 		t.Fatalf("reset kept sorts: %+v", w.appliedSorts)
 	}
-	if got := client.queries[len(client.queries)-1]; strings.Contains(got, "ORDER BY") {
-		t.Fatalf("reset query still ordered: %s", got)
+	if got := lastDataQuery(); strings.Contains(got, "ORDER BY") {
+		t.Fatalf("reset data query still ordered: %s", got)
 	}
 }
 

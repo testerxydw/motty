@@ -666,7 +666,8 @@ func (state *State) declareDatabaseDeleteDialog() {
 // keeps the dangerous direction deliberate.
 func (state *State) declareDatabaseSecurityDialog() {
 	m := state.messages.Database
-	pending := state.database.pendingCatalogToggle
+	confirm := &state.database.gateConfirm
+	pending := confirm.pending
 	profile, ok := state.databaseProfileByID(pending.profileID)
 	if !ok {
 		state.closeModal()
@@ -674,22 +675,24 @@ func (state *State) declareDatabaseSecurityDialog() {
 	}
 	title := m.ReadOnlyDisable
 	message := fmt.Sprintf(m.ReadOnlyCatalogOffMessage, profile.Name)
+	ackLabel := m.ReadOnlyDisableAck
 	if pending.kind == "production" {
-		title = m.ProductionUnlockAction
+		title = m.ProductionDisable
 		message = fmt.Sprintf(m.ProductionCatalogOffMessage, profile.Name)
+		ackLabel = m.ProductionDisableAck
 	}
 	dialog := ui.Dialog(ui.DialogSpec{Title: title, Width: 480, Layer: dialogLayer, Scope: dialogScope, CloseID: hitDatabaseClose})
 	dialog.Body(func() {
 		ui.Column().FillWidth().Gap(10).Children(func() {
 			ui.Paragraph(message, 0).FontSize(metrics.FontSizeM).Color(ui.PageTheme().Foreground).LineHeight(22)
-			ui.Checkbox(&state.database.catalogSecurityAck, m.ReadOnlyDisableAck)
+			ui.Checkbox(&confirm.ack, ackLabel)
 		})
 	})
 	dialog.Footer(func() {
 		if dialogButton(state.messages.Cancel, components.ButtonSecondary, false).Clicked() {
 			ui.After(func() { state.clickDatabaseLibrary(hitDatabaseCancel) })
 		}
-		if dialogButton(title, components.ButtonDanger, false).Disabled(!state.database.catalogSecurityAck).Clicked() {
+		if dialogButton(title, components.ButtonDanger, false).Disabled(!confirm.ack).Clicked() {
 			ui.After(func() { state.clickDatabaseLibrary(hitDatabaseSecurityAccept) })
 		}
 	})

@@ -222,6 +222,28 @@ func (client *fakeDatabaseClient) ExecParams(_ context.Context, statement string
 	return client.result, client.err
 }
 
+func (client *fakeDatabaseClient) ExecTransaction(_ context.Context, statements []dbclient.Statement, validate func(int, dbclient.Result) error) ([]dbclient.Result, error) {
+	results := make([]dbclient.Result, 0, len(statements))
+	for index, statement := range statements {
+		client.execs = append(client.execs, statement.Statement)
+		client.params = append(client.params, slices.Clone(statement.Args))
+		result := client.result
+		if client.onExec != nil {
+			result = client.onExec(statement.Statement)
+		}
+		if client.err != nil {
+			return nil, &dbclient.StatementError{Index: index, Err: client.err}
+		}
+		results = append(results, result)
+		if validate != nil {
+			if err := validate(index, result); err != nil {
+				return nil, &dbclient.StatementError{Index: index, Err: err, RolledBack: true}
+			}
+		}
+	}
+	return results, nil
+}
+
 func (client *fakeDatabaseClient) Close() error        { client.closed = true; return nil }
 func (client *fakeDatabaseClient) Kind() dbclient.Kind { return client.kind }
 
