@@ -1069,6 +1069,7 @@ type ToolsMessages struct {
 	S3ErrFields                     string
 	GistDialogTitle                 string
 	GistDialogDescription           string
+	GistWebDialogDescription        string
 	GistToken                       string
 	GistID                          string
 	GistFile                        string
@@ -1170,7 +1171,7 @@ type ToolsMessages struct {
 	RemoteEmptyNetworks             string
 	RemoteConfirmRemoveImageTitle   string
 	RemoteConfirmRemoveImageFmt     string
-	RemoteConfirmRemoveImageCRIOFmt string
+	RemoteConfirmRemoveImageCRIFmt  string
 	RemoteConfirmRemoveVolumeTitle  string
 	RemoteConfirmRemoveVolumeFmt    string
 	RemoteConfirmRemoveNetworkTitle string

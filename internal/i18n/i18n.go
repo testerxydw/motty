@@ -514,6 +514,8 @@ type Messages struct {
 	SettingsTerminalFontClassic              string
 	SettingsTerminalScrollback               string
 	SettingsTerminalScrollbackDescription    string
+	ScrollbackUnlimited                      string
+	ScrollbackUnlimitedDescription           string
 	SettingsWorkspaceMaxPanes                string
 	SettingsWorkspaceMaxPanesDescription     string
 	SettingsConnectionTimeout                string
@@ -1844,6 +1846,7 @@ type Messages struct {
 	ConnClose                  string
 	ConnRetry                  string
 	ConnLegacyTLS              string
+	ConnCompatibleAlgorithms   string
 	ConnStandardSecurity       string
 	ConnStandardSecurityOnly   string
 	ConnCancelReconnect        string
