@@ -190,10 +190,15 @@ An RDP link can also request the remote resolution with
 opens at that size instead of following the pane. This matters for bastion
 tickets whose one-time password cannot be reused to reconnect after changing
 the resolution. Both sides are required, each within what the RDP display
-channel accepts, and the two forms cannot be combined. Like `shell`, the
-resolution applies to that connection only and is not saved with the host.
-Unknown query parameters, an empty or multi-line shell, and a shell longer than 32767
-characters are refused rather than silently ignored.
+channel accepts, and the two forms cannot be combined. A link can instead ask
+for the content size of its temporary window with `?size=1920x1080`: the link
+cannot also carry a resolution, the window opens at that size (at least the
+minimum window size, 720 × 465, and within what an RDP desktop accepts) in a
+window of its own unless it is the window being opened for that link, and the
+host's desktop stays automatic and follows the pane. Like `shell`, a
+resolution and a window size apply to that connection only and are not saved
+with the host. Unknown query parameters, an empty or multi-line shell, and a
+shell longer than 32767 characters are refused rather than silently ignored.
 
 To add a backend: implement `Session`, add a protocol to the host model
 (`protocol.go`: `protocolRDP`, saved transport, default port) and the editor,
@@ -273,8 +278,10 @@ DesktopSize and ExtendedDesktopSize; pointer, key and cut-text messages.
   pseudo-encoding is not requested). The local pointer over the picture is a
   crosshair.
 * Clipboard sharing is per host and carries text only. Only the selected
-  VNC pane in the active, visible window shares text. The system paste
-  shortcut types the text directly on the remote desktop.
+  VNC pane in the active, visible window shares text. With sharing on, the
+  system paste shortcut gives the text to the remote clipboard and presses the
+  remote's paste chord (Command+V on a macOS desktop, Ctrl+V elsewhere); with
+  sharing off it types the text directly on the remote desktop.
   When you turn sharing back on or go directly from a desktop with
   sharing turned off to another desktop, the current text stays local.
   While it is protected, Motty waits for a new remote copy. Switching
@@ -485,7 +492,10 @@ in Fit mode, including fullscreen transitions; otherwise the picture is scaled.
 
 The host's **Use all my monitors for the remote session** switch (RDP only, off
 by default) makes a fullscreen session cover every monitor of this computer,
-as the Windows client's switch of the same name does. Entering fullscreen
+as the Windows client's switch of the same name does. The host's **Open in
+fullscreen** switch (RDP only, off by default) enters fullscreen as soon as a
+user-started connection's desktop opens, after any sign-in or certificate
+dialog closes; restored tabs and automatic retries do not. Entering fullscreen
 (`Ctrl+Alt+Enter` or the toolbar button) asks Viva for a window over the box
 around all monitors (`Window.SetFullscreenAllMonitors`, `Window.Monitors`) and
 gives the server the monitors through the RDPEDISP monitor layout
@@ -559,7 +569,9 @@ Command+V is not translated like the others. Pressing the remote's Ctrl+V alone
 would paste what the remote already held, which is not what is on this computer's
 clipboard unless the two are shared. So the chord takes the path of the
 application's Edit -> Paste entry instead: it gives the remote the clipboard
-first, and types the text when it cannot.
+first, then presses the remote's paste chord (Command+V on a macOS Screen
+Sharing desktop, Ctrl+V elsewhere). A VNC desktop whose sharing is off types the
+text as key events instead.
 
 The Windows key is let go of before the Ctrl chord is sent, masked by a Ctrl
 press of its own, and that mask is a whole press and release: on an RDP server a

@@ -598,7 +598,7 @@ func preferenceMutation(s *State, row aiPreference, value any, idx int) (func() 
 		if int(normalizeTerminalFontSize(float32(num))) != num {
 			return nil, fmt.Errorf("font size must be %g-%g", terminalFontSizeMin, terminalFontSizeMax)
 		}
-		change = func() { s.setTerminalFontSize(float32(num)) }
+		change = func() { s.setTerminalFontSizeSetting(float32(num)) }
 	case "terminal_command_blocks":
 		change = func() { s.applyTerminalCommandBlocks(on) }
 	case "terminal_intense":
@@ -612,12 +612,44 @@ func preferenceMutation(s *State, row aiPreference, value any, idx int) (func() 
 		change = func() { s.terminalCursorStyle = settingsCursorStyleChoices[idx]; s.applyTerminalCursorStyle() }
 	case "terminal_cursor_thickness":
 		change = func() { s.terminalCursorThickness = settingsCursorThicknessChoices[idx] }
+	case "terminal_cursor_trail":
+		change = func() { s.setTerminalCursorTrail(settingsCursorTrailChoices[idx]) }
+	case "terminal_cursor_trail_dwell_ms":
+		if num < cursorTrailDwellMinMS || num > cursorTrailDwellMaxMS {
+			return nil, invalid
+		}
+		change = func() { s.terminalCursorTrailDwell.Value = float32(num) }
+	case "terminal_cursor_trail_threshold":
+		if num < cursorTrailThresholdMin || num > cursorTrailThresholdMax {
+			return nil, invalid
+		}
+		change = func() { s.terminalCursorTrailThreshold.Value = float32(num) }
+	case "terminal_cursor_trail_fast_ms":
+		if num < cursorTrailFastMinMS || num > cursorTrailFastMaxMS || num%cursorTrailDecayStepMS != 0 {
+			return nil, invalid
+		}
+		change = func() {
+			s.terminalCursorTrailFast.Value = float32(num)
+			if int(s.terminalCursorTrailSlow.Value) < num {
+				s.terminalCursorTrailSlow.Value = float32(num)
+			}
+		}
+	case "terminal_cursor_trail_slow_ms":
+		if num < cursorTrailSlowMinMS || num > cursorTrailSlowMaxMS || num%cursorTrailDecayStepMS != 0 {
+			return nil, invalid
+		}
+		change = func() {
+			fast := normalizeCursorTrailFastMS(int(s.terminalCursorTrailFast.Value))
+			s.terminalCursorTrailSlow.Value = float32(max(num, fast))
+		}
 	case "terminal_cursor_override":
 		change = func() { s.terminalCursorProgram = !on; s.applyTerminalCursorStyle() }
 	case "terminal_padding":
 		change = func() { s.terminalPad = settingsPaddingChoices[idx]; s.applyTerminalPadding() }
 	case "terminal_gutter":
-		change = func() { s.terminalGutter = settingsGutterChoices[idx]; s.applyTerminalGutter() }
+		change = func() { s.setTerminalGutter(settingsGutterChoices[idx]) }
+	case "terminal_gutter_millis":
+		change = func() { s.setTerminalGutterMillis(on) }
 	case "terminal_scrollbar_size":
 		change = func() { s.terminalScrollbarSize = settingsScrollbarSizeChoices[idx] }
 	case "terminal_word_wrap":

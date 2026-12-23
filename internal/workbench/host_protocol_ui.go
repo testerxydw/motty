@@ -29,6 +29,8 @@ var (
 	hitDialogRemoteAudio          = tree.ID(hostProtocolUiHits, "dialog-remote-audio")
 	hitDialogMicrophone           = tree.ID(hostProtocolUiHits, "dialog-microphone")
 	hitDialogAllMonitors          = tree.ID(hostProtocolUiHits, "dialog-all-monitors")
+	hitDialogAllMonitorsHelp      = tree.ID(hostProtocolUiHits, "dialog-all-monitors-help")
+	hitDialogAutoFullscreen       = tree.ID(hostProtocolUiHits, "dialog-auto-fullscreen")
 	hitDialogStandardSecurity     = tree.ID(hostProtocolUiHits, "dialog-standard-security")
 	hitDialogStandardSecurityHelp = tree.ID(hostProtocolUiHits, "dialog-standard-security-help")
 	hitDialogSpiceTLS             = tree.ID(hostProtocolUiHits, "dialog-spice-tls")
@@ -398,6 +400,12 @@ func (state *State) declareHostEndpointSlots(parent ui.Box, rowHeight float32) {
 				state.declareHostTextField(slots.address, &form.fieldAddress, hitDialogAddress, &editor.address, m.FieldAddress, m.FieldAddressPlaceholder, false, rowHeight)
 				slots.third = ui.Slot().Width(hostPortWidth).Shrink(0)
 				state.declareHostTextField(slots.third, &form.fieldPort, hitDialogPort, &editor.port, m.FieldPort, "", false, rowHeight)
+			})
+			ui.Row().Height(rowHeight).Gap(8).Children(func() {
+				slots.second = ui.Slot().Grow(1)
+				state.declareHostTextField(slots.second, &form.fieldUser, hitDialogUser, &editor.user, m.FieldUser, state.hostUserHint(m.FieldUserPlaceholder), false, rowHeight)
+				slots.password = ui.Slot().Grow(1)
+				state.declareHostPasswordField(slots.password, m.FieldPassword)
 			})
 		case protocolWeb:
 			ui.Row().Height(rowHeight).Gap(8).Children(func() {
@@ -773,6 +781,8 @@ func (state *State) paintHostEndpointRows(canvas *gfx.Canvas) {
 		} else if editor.auth.usesPassword() {
 			state.paintHostPasswordWithCredential(canvas, password, m.FieldPassword, state.hostPasswordHint())
 		}
+	case protocolTelnet:
+		state.paintHostPasswordWithCredential(canvas, password, m.FieldPassword, state.hostPasswordHint())
 	case protocolVNC:
 		state.paintHostPasswordWithCredential(canvas, password, m.FieldVNCPassword, state.hostPasswordHint())
 	case protocolRDP, protocolSPICE:
@@ -832,6 +842,8 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 		editor.microphone = !editor.microphone
 	case id == hitDialogAllMonitors:
 		editor.allMonitors = !editor.allMonitors
+	case id == hitDialogAutoFullscreen:
+		editor.autoFullscreen = !editor.autoFullscreen
 	case id == hitSharedFolderBrowse && editor.protocol == protocolRDP:
 		state.chooseSharedFolder()
 		return true
@@ -934,14 +946,14 @@ const hostPortWidth = 84
 // hostEndpointRows is how many labelled rows the endpoint block of the form
 // takes: the address with the port and, under it, the credentials. A serial
 // port takes three (its device, its line, and the flow control beside the
-// Backspace key) and Telnet two: it has no credentials in the form, only the
-// Backspace key under its address.
+// Backspace key) and Telnet three: its address, its login, and the Backspace
+// key under them.
 func (state *State) hostEndpointRows() int {
 	switch state.editor.protocol {
 	case protocolSerial:
 		return 3
 	case protocolTelnet:
-		return 2
+		return 3
 	case protocolADB:
 		return 3
 	case protocolWeb:
@@ -1062,7 +1074,7 @@ func (state *State) sshAdvancedRowsHeight() float32 {
 	if state.editor.algoMode == algoCustom {
 		rows++
 	}
-	height := (rows+2)*hostFormRowHeight + loginCommandAreaHeight + state.sshSwitchRowsHeight()
+	height := (rows+3)*hostFormRowHeight + loginCommandAreaHeight + state.sshSwitchRowsHeight()
 	if state.editor.algoMode == algoCustom {
 		height += state.editor.form.algoPicker.height()
 	}
@@ -1218,8 +1230,8 @@ const (
 
 // hostVNCRowsBody is where the desktop switches' body put each checkbox row.
 type hostVNCRowsBody struct {
-	standardSecurityHelp, tlsOnlyHelp, legacyTLSHelp, rawNTLMHelp, h264Help ui.Box
-	sharedBrowse                                                            ui.Box
+	standardSecurityHelp, tlsOnlyHelp, legacyTLSHelp, rawNTLMHelp, h264Help, allMonitorsHelp ui.Box
+	sharedBrowse                                                                             ui.Box
 }
 
 // hostAlgoRowsBody is where the SSH algorithm rows put each control.
@@ -1306,6 +1318,17 @@ func (state *State) declareHostAlgoRows() {
 		} else {
 			state.declareHostEnterKey()
 		}
+		hostFormChoice(state.messages.FieldContainerTool, rowHeight, &editor.containerTool, hostContainerTools(editor.system), func(tool string) string {
+			switch tool {
+			case "":
+				return state.messages.IconAuto
+			case "docker":
+				return "Docker"
+			case "podman":
+				return "Podman"
+			}
+			return tool
+		})
 		choice := hostFormChoice(state.messages.HostSixel, rowHeight, &editor.sixelMode, hostSixelChoices[:], state.hostSixelChoiceLabel)
 		if choice.Changed() {
 			state.dialogError = ""
@@ -1413,7 +1436,8 @@ var rdpSwitches = [...]rdpSwitch{
 	{hitDialogRemoteAudio, func(m i18n.DesktopMessages) string { return m.RemoteAudio }, func(e *hostEditor) bool { return !e.noAudio }, nil},
 	{hitDialogH264, func(m i18n.DesktopMessages) string { return m.H264 }, func(e *hostEditor) bool { return !e.noH264 }, func(b *hostVNCRowsBody) *ui.Box { return &b.h264Help }},
 	{hitDialogMicrophone, func(m i18n.DesktopMessages) string { return m.Microphone }, func(e *hostEditor) bool { return e.microphone }, nil},
-	{hitDialogAllMonitors, func(m i18n.DesktopMessages) string { return m.AllMonitors }, func(e *hostEditor) bool { return e.allMonitors }, nil},
+	{hitDialogAllMonitors, func(m i18n.DesktopMessages) string { return m.AllMonitors }, func(e *hostEditor) bool { return e.allMonitors }, func(b *hostVNCRowsBody) *ui.Box { return &b.allMonitorsHelp }},
+	{hitDialogAutoFullscreen, func(m i18n.DesktopMessages) string { return m.FullscreenOnConnect }, func(e *hostEditor) bool { return e.autoFullscreen }, nil},
 	{},
 	{hitDialogTLSOnly, func(m i18n.DesktopMessages) string { return m.TLSOnly }, func(e *hostEditor) bool { return e.tlsOnly }, func(b *hostVNCRowsBody) *ui.Box { return &b.tlsOnlyHelp }},
 	{hitDialogRawNTLM, func(m i18n.DesktopMessages) string { return m.RawNTLM }, func(e *hostEditor) bool { return e.rawNTLM }, func(b *hostVNCRowsBody) *ui.Box { return &b.rawNTLMHelp }},
@@ -1466,6 +1490,7 @@ func (state *State) paintVNCRows(canvas *gfx.Canvas) {
 		if b.h264Help.Valid() {
 			state.paintHelpIcon(canvas, hitDialogH264Help, m.H264Note, b.h264Help.Rect())
 		}
+		state.paintHelpIcon(canvas, hitDialogAllMonitorsHelp, m.AllMonitorsNote, b.allMonitorsHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogRawNTLMHelp, m.RawNTLMNote, b.rawNTLMHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogLegacyTLSHelp, m.LegacyTLSNote, b.legacyTLSHelp.Rect())
 		state.paintHelpIcon(canvas, hitDialogTLSOnlyHelp, m.TLSOnlyNote, b.tlsOnlyHelp.Rect())
@@ -1533,4 +1558,12 @@ func (state *State) declareHostVNCRows() {
 			state.declareDesktopQualityRows()
 		}
 	})
+}
+
+func hostContainerTools(system sshconn.RemoteSystem) []string {
+	tools := []string{"", "docker", "podman", "nerdctl", "crictl"}
+	if system == sshconn.SystemWindows {
+		return tools[:len(tools)-1]
+	}
+	return tools
 }

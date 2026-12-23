@@ -210,7 +210,7 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	section = t.SchemeGroup
 	add("terminal_scheme", t.SchemeGroup, map[string]string{"dark": s.terminalSchemes[appearanceDark], "light": s.terminalSchemes[appearanceLight]}, map[string]string{"dark": cmp.Or(p.TerminalSchemeDark, defaultSchemeID), "light": cmp.Or(p.TerminalSchemeLight, defaultSchemeID)})
 	section = m.SettingsSecFont
-	add("terminal_font_size", m.SettingsTerminalFontSize, int(s.terminalFontSize), int(normalizeTerminalFontSize(float32(p.TerminalFontSize))))
+	add("terminal_font_size", m.SettingsTerminalFontSize, int(s.terminalFontSizeBase), int(normalizeTerminalFontSize(float32(p.TerminalFontSize))))
 	font := "system"
 	if terminalFontFaceFromString(p.TerminalFontFace) == gfx.MonoClassic {
 		font = "classic"
@@ -236,10 +236,18 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	addBool("terminal_cursor_blink", t.CursorRow, &s.terminalCursorSteady, !p.TerminalCursorSteady, true)
 	add("terminal_cursor", t.CursorShapeRow, s.settingsCursorStyleLabel(s.terminalCursorStyle), s.settingsCursorStyleLabel(terminalCursorStyleFromString(p.TerminalCursor)), aiChoiceLabels(settingsCursorStyleChoices[:], s.settingsCursorStyleLabel))
 	add("terminal_cursor_thickness", t.CursorThicknessRow, s.settingsCursorThicknessLabel(s.terminalCursorThickness), s.settingsCursorThicknessLabel(cursorThicknessFromString(p.TerminalCursorThickness)), aiChoiceLabels(settingsCursorThicknessChoices[:], s.settingsCursorThicknessLabel))
+	add("terminal_cursor_trail", t.CursorTrailRow, s.settingsCursorTrailLabel(s.terminalCursorTrail), s.settingsCursorTrailLabel(cursorTrailModeFromString(p.TerminalCursorTrail)), aiChoiceLabels(settingsCursorTrailChoices[:], s.settingsCursorTrailLabel))
+	trailFast := normalizeCursorTrailFastMS(p.TerminalCursorTrailFastMS)
+	trailSlow := normalizeCursorTrailSlowMS(p.TerminalCursorTrailSlowMS, trailFast)
+	add("terminal_cursor_trail_dwell_ms", t.CursorTrailDwellRow, normalizeCursorTrailDwellMS(int(s.terminalCursorTrailDwell.Value)), normalizeCursorTrailDwellMS(p.TerminalCursorTrailDwellMS))
+	add("terminal_cursor_trail_threshold", t.CursorTrailThresholdRow, normalizeCursorTrailThreshold(int(s.terminalCursorTrailThreshold.Value)), normalizeCursorTrailThreshold(p.TerminalCursorTrailThreshold))
+	add("terminal_cursor_trail_fast_ms", t.CursorTrailFastRow, normalizeCursorTrailFastMS(int(s.terminalCursorTrailFast.Value)), trailFast)
+	add("terminal_cursor_trail_slow_ms", t.CursorTrailSlowRow, normalizeCursorTrailSlowMS(int(s.terminalCursorTrailSlow.Value), normalizeCursorTrailFastMS(int(s.terminalCursorTrailFast.Value))), trailSlow)
 	add("terminal_cursor_override", t.CursorProgramRow, !s.terminalCursorProgram, !p.TerminalCursorProgram)
 	section = m.SettingsSecLayout
 	add("terminal_padding", t.PaddingRow, s.settingsPaddingLabel(s.terminalPad), s.settingsPaddingLabel(terminalPadFromString(p.TerminalPadding)), aiChoiceLabels(settingsPaddingChoices[:], s.settingsPaddingLabel))
 	add("terminal_gutter", t.GutterRow, s.settingsGutterLabel(s.terminalGutter), s.settingsGutterLabel(terminalGutterFromString(p.TerminalGutter)), aiChoiceLabels(settingsGutterChoices[:], s.settingsGutterLabel))
+	add("terminal_gutter_millis", t.GutterMillis, s.terminalGutterMillis, p.TerminalGutterMillis)
 	add("terminal_scrollback", m.SettingsTerminalScrollback, s.terminalScrollback, normalizeTerminalScrollback(p.TerminalScrollback))
 	add("terminal_scrollbar_size", m.SettingsTerminalScrollbarSize, s.settingsScrollbarSizeLabel(s.terminalScrollbarSize), s.settingsScrollbarSizeLabel(scrollbarSizeFromString(p.TerminalScrollbarSize)), aiChoiceLabels(settingsScrollbarSizeChoices[:], s.settingsScrollbarSizeLabel))
 	add("terminal_word_wrap", t.MenuWordWrap, !s.terminalWordWrapOff, !p.TerminalWordWrapOff)
@@ -429,6 +437,7 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	}
 	add("sftp_parallel", t.FilesParallel, s.sftpParallel, parallel, settingsParallelChoices[:])
 	add("sftp_keep_times", t.FilesKeepTimes, !s.sftpKeepTimesOff, p.SFTPKeepTimes != "off")
+	addBool("sftp_compress_folders", t.FilesCompressFolders, &s.sftpCompressFolders, p.SFTPCompressFolders, false)
 	addBool("sftp_drop_rz", t.FilesDropRZ, &s.sftpDropRZOff, !p.SFTPDropRZOff, true)
 	section = m.SettingsSecDownload
 	add("terminal_receive_quiet", t.FilesReceiveQuiet, s.terminalReceiveQuiet, p.TerminalReceiveQuiet && p.SFTPDownloadDirectory != sftpDownloadAsk)

@@ -71,10 +71,11 @@ type hostEditor struct {
 	tags         text.Editor
 	tagPicker    hostTagPicker
 	// encoding is the remote charset the host's shells use: empty is UTF-8.
-	encoding string
-	icon     hostIcon
-	color    text.Editor
-	form     hostFormScroll
+	encoding      string
+	containerTool string
+	icon          hostIcon
+	color         text.Editor
+	form          hostFormScroll
 	// system is the system the host was last detected to run, whose badge the
 	// automatic icon shows.
 	system sshconn.RemoteSystem
@@ -192,13 +193,14 @@ type hostEditor struct {
 	enterCRLF bool
 	// viaSSH, clipboard, readOnly and chromeless are the switches of a VNC or
 	// RDP host; readOnly is VNC's alone;
-	// console, noAudio, microphone, allMonitors and the security switches
-	// are RDP's own: the server's console (administrative) session, muting
-	// remote sound, forwarding the local microphone, covering every monitor
-	// when fullscreen, Standard RDP Security, TLS without NLA, raw NTLM tokens
-	// for a server that mishandles SPNEGO, and the legacy TLS suites an old
-	// server needs.
+	// console, noAudio, microphone, allMonitors, autoFullscreen and the security
+	// switches are RDP's own: the server's console (administrative) session,
+	// muting remote sound, forwarding the local microphone, covering every
+	// monitor when fullscreen, starting fullscreen when the desktop opens,
+	// Standard RDP Security, TLS without NLA, raw NTLM tokens for a server that
+	// mishandles SPNEGO, and the legacy TLS suites an old server needs.
 	reconnectOnResize                                                                                                                         bool
+	autoFullscreen                                                                                                                            bool
 	viaSSH, clipboard, readOnly, console, noAudio, microphone, allMonitors, standardSecurity, tlsOnly, legacyTLS, rawNTLM, noH264, chromeless bool
 	// spiceTLS is a SPICE host's switch to connect to the server's TLS port.
 	spiceTLS bool
@@ -551,6 +553,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.tagPicker = hostTagPicker{}
 	editor.groupPicker = hostGroupPicker{}
 	editor.encoding = host.Encoding
+	editor.containerTool = host.ContainerTool
 	editor.icon = hostIconAuto
 	editor.port = text.Editor{}
 	editor.portDrafts = nil
@@ -599,6 +602,9 @@ func (editor *hostEditor) load(host Host) {
 	}
 	editor.remoteStart.Insert(host.SFTPRemoteStart)
 	editor.advancedOpen = host.isSSH() && (host.Algo != nil || host.ForwardX11 || host.AgentForward || host.ShareTabs || host.interactiveOnly() || host.NoHistory || host.NoShellIntegration || host.SixelMode != hostSixelDefault || host.AutoRecord || host.IdentitiesOnly || host.LoginCommand != "" || host.LoginPrompt != "" || host.SetEnv != "" || host.LoginCommandPolicy != loginFailureStop)
+	if host.isSSH() && host.ContainerTool != "" {
+		editor.advancedOpen = true
+	}
 	if idleKeepAliveProtocol(host.Protocol) && (host.IdleKeepAlive > 0 || host.IdleInput != idleInputProtocolDefault) {
 		editor.advancedOpen = true
 	}
@@ -628,6 +634,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.noAudio = host.Protocol == protocolRDP && host.NoAudio
 	editor.microphone = host.Protocol == protocolRDP && host.Microphone
 	editor.allMonitors = host.Protocol == protocolRDP && host.AllMonitors
+	editor.autoFullscreen = host.Protocol == protocolRDP && host.AutoFullscreen
 	editor.tlsOnly = host.Protocol == protocolRDP && host.TLSOnly
 	editor.spiceTLS = host.Protocol == protocolSPICE && host.SpiceTLS
 	editor.standardSecurity = host.Protocol == protocolRDP && host.StandardSecurity && !editor.tlsOnly
@@ -733,6 +740,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		host.NoAudio = editor.noAudio
 		host.Microphone = editor.microphone
 		host.AllMonitors = editor.allMonitors
+		host.AutoFullscreen = editor.autoFullscreen
 		host.SharedFolder = strings.TrimSpace(editor.sharedFolder.String())
 		host.AlternateShell = strings.TrimSpace(editor.alternateShell.String())
 		host.StandardSecurity = editor.standardSecurity
@@ -805,6 +813,9 @@ func (editor *hostEditor) host(id uint32) Host {
 		host.Proxy = cloneOutboundProxy(editor.proxy)
 		host.ProxyProfile, host.ProxyBypass = editor.proxyProfile, editor.proxyBypass
 	}
+	if host.isSSH() {
+		host.ContainerTool = editor.containerTool
+	}
 	if idleKeepAliveProtocol(editor.protocol) {
 		host.IdleKeepAlive, _ = editor.idleKeepAliveDuration()
 		host.IdleInput = editor.idleInputModeForSave()
@@ -816,7 +827,7 @@ func (editor *hostEditor) host(id uint32) Host {
 	// identity shares its password, a key identity shares its key and login
 	// name. A private-key host pinned to a raw key keeps no identity.
 	switch {
-	case editor.protocol == protocolVNC, editor.protocol == protocolRDP, editor.protocol == protocolSPICE:
+	case editor.protocol == protocolTelnet, editor.protocol == protocolVNC, editor.protocol == protocolRDP, editor.protocol == protocolSPICE:
 		host.Credential = editor.credential
 	case editor.protocol == protocolSSH && (editor.auth.usesPassword() || editor.auth == authPrivateKey):
 		host.Credential = editor.credential
@@ -852,6 +863,7 @@ func (editor *hostEditor) reset() {
 	editor.tagPicker = hostTagPicker{}
 	editor.groupPicker = hostGroupPicker{}
 	editor.encoding = ""
+	editor.containerTool = ""
 	editor.icon, editor.iconChosen, editor.system = hostIconAuto, false, sshconn.SystemUnknown
 	editor.port = text.Editor{}
 	editor.portDrafts = nil
@@ -894,6 +906,7 @@ func (editor *hostEditor) reset() {
 	// choice is only read for a VNC or RDP host, so a terminal form keeps it too.
 	editor.clipboard = true
 	editor.reconnectOnResize = false
+	editor.autoFullscreen = false
 	editor.standardSecurity, editor.tlsOnly, editor.legacyTLS, editor.rawNTLM, editor.noH264 = false, false, false, false, false
 	editor.spiceTLS = false
 	editor.standardFallback = false

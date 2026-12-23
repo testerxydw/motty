@@ -16,18 +16,19 @@ import (
 // Host is one saved destination: an SSH server unless Protocol says otherwise. CatalogID is stable across restarts and
 // exports; ID is the run-local hit identity and target is derived.
 type Host struct {
-	ID        uint32
-	CatalogID string
-	Label     string
-	Group     string
-	Tags      string
-	Notes     string
-	Icon      hostIcon
-	Color     string // optional #RRGGBB connection accent
-	Address   string
-	User      string
-	Port      uint16
-	System    sshconn.RemoteSystem
+	ContainerTool string // Empty selects automatic discovery on SSH hosts.
+	ID            uint32
+	CatalogID     string
+	Label         string
+	Group         string
+	Tags          string
+	Notes         string
+	Icon          hostIcon
+	Color         string // optional #RRGGBB connection accent
+	Address       string
+	User          string
+	Port          uint16
+	System        sshconn.RemoteSystem
 	// Protocol says how the host is reached. A serial host keeps its device in
 	// Address and its line settings in Line; it has no user or port.
 	Protocol hostProtocol
@@ -194,7 +195,8 @@ type Host struct {
 	// RawNTLM is an RDP host's too: CredSSP starts with unwrapped NTLM tokens
 	// for a server whose SPNEGO support is broken. NoH264 is an RDP host's
 	// too: the connection does not offer H.264, and the server paints with
-	// RemoteFX or ClearCodec.
+	// RemoteFX or ClearCodec. AutoFullscreen is an RDP host's too: a desktop
+	// opened by the user starts in fullscreen.
 	// SharedFolder is an RDP host's too: a directory on this computer the
 	// remote system sees as a drive while the session lasts; empty shares
 	// nothing.
@@ -220,6 +222,7 @@ type Host struct {
 	LegacyTLS         bool
 	RawNTLM           bool
 	NoH264            bool
+	AutoFullscreen    bool
 	SharedFolder      string
 	AlternateShell    string
 	ReconnectOnResize bool
@@ -378,6 +381,8 @@ type Session struct {
 	loginResults     []LoginCommandResult // results of post-login commands executed in this session
 	loginAborted     string               // reason remaining post-login commands were aborted
 	outputAlert      terminalOutputAlert  // runtime only; connection status stays independent
+	programStatus    term.ProgramStatus   // most urgent OSC 7501 record, runtime only
+	programStatusOK  bool
 
 	ID          uint32
 	HostID      uint32
@@ -403,7 +408,13 @@ type Session struct {
 	tabDetailTags     string
 	tabDetailNotes    string
 	tabDetailLabel    string
+	tabDetailProgram  string
 	tabDetailValid    bool
+	// tabProgram caches the OSC 7501 status line in the same detail block.
+	tabProgram      term.ProgramStatus
+	tabProgramOK    bool
+	tabProgramLine  string
+	tabProgramValid bool
 	// tabLead caches the identity line followed by tabDetail, for the same
 	// reason: joining them every frame would allocate on a steady strip.
 	tabLead           string
@@ -427,8 +438,12 @@ type Session struct {
 	// value is copied when a tab moves between windows.
 	pathCompletion *pathCompletion
 
-	host            Host // current host settings, used on the next dial
-	mirrorOpened    bool // this session already started its automatic mirror
+	host         Host // current host settings, used on the next dial
+	mirrorOpened bool // this session already started its automatic mirror
+	// autoFullscreen arms entering fullscreen when this connection's desktop
+	// becomes visible. A user-started dial arms it from the host's
+	// AutoFullscreen; automatic retries and restored connections do not.
+	autoFullscreen  bool
 	dialedProtocol  hostProtocol
 	dialedTerminal  hostTerminal
 	jumpPath        string
@@ -497,8 +512,9 @@ type Session struct {
 	// containerName is the container a container shell tab runs in, shown
 	// under its terminal. containerTools is the tools window it was opened
 	// from, brought back when the shell ends and the tab closes with it.
-	containerName  string
-	containerTools *remoteToolsWindow
+	containerName    string
+	containerTools   *remoteToolsWindow
+	initialContainer *sftpContainerTarget // consumed on first open of the file panel
 	// commandSeesHostFiles marks a containerCommand whose shell runs on the
 	// host itself, as a tmux or screen attach does, so a file uploaded to the
 	// host is one the shell can open. A container's shell sees another file
