@@ -25,7 +25,7 @@ permissions:
 env:
   # Keep the framework pin in lockstep with tests.yml: a package is only a
   # faithful test candidate if it was built against the Viva the tests used.
-  VIVA_REF: 59d14dee82c28256de3196435203a30e0841ba5d
+  VIVA_REF: a6c64266bb2b6653065ed8bc259b6c6d954b6986
 
 jobs:
   build:
