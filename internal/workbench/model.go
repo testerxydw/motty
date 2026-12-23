@@ -110,6 +110,9 @@ type Host struct {
 	// NoShellIntegration keeps Motty from injecting its integration script into
 	// this host's shell, whatever the global switch says.
 	NoShellIntegration bool
+	// SixelMode overrides the global Sixel compatibility mode for this host:
+	// default follows it, off hides Sixel, and on advertises it.
+	SixelMode hostSixelMode
 	// AutoRecord starts a terminal recording automatically when a new tab opens
 	// for this host.
 	AutoRecord bool
@@ -201,8 +204,11 @@ type Host struct {
 	// for the normal desktop.
 	// Chromeless is a desktop host's: its page shows the picture alone,
 	// without the bar above it and the status line under it.
+	// ReadOnly is a VNC host's: the session shows the remote picture but sends
+	// no keyboard, pointer or clipboard input to the server.
 	ViaSSH            bool
 	Clipboard         bool
+	ReadOnly          bool
 	Console           bool
 	NoAudio           bool
 	Microphone        bool
@@ -294,7 +300,7 @@ type reuseHostPolicy struct {
 
 func reusePolicyFor(host Host) reuseHostPolicy {
 	policy := reuseHostPolicy{line: host.Line, backspace: host.Backspace, enterCRLF: host.EnterCRLF, setEnv: host.SetEnv, encoding: host.Encoding, user: host.User,
-		localShell: host.localShell, viaSSH: host.ViaSSH, clipboard: host.Clipboard,
+		localShell: host.localShell, viaSSH: host.ViaSSH, clipboard: host.Clipboard && !host.desktopReadOnly(),
 		console: host.Console, noAudio: host.NoAudio, microphone: host.Microphone, allMonitors: host.AllMonitors, standardSecurity: host.StandardSecurity,
 		standardFallback: host.StandardFallback, tlsOnly: host.TLSOnly, spiceTLS: host.SpiceTLS, legacyTLS: host.LegacyTLS, rawNTLM: host.RawNTLM, noH264: host.NoH264, sharedFolder: host.SharedFolder, alternateShell: host.AlternateShell, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
 		reconnectOnResize: host.ReconnectOnResize,

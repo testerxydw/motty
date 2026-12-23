@@ -246,15 +246,6 @@ type terminal struct {
 	// wheelX and wheelY, so half a step in one pane does not complete in another.
 	zoomWheel float32
 
-	// wheelTurnedAt is this pane's clock when the wheel last turned and
-	// wheelZoomGesture whether the gesture that notch belongs to may resize the
-	// font; see terminalWheelZoomGesture. wheelTurned tells a gesture's first
-	// notch from its next one: the clock may read zero, as it does in a window
-	// that has none.
-	wheelTurnedAt    time.Duration
-	wheelTurned      bool
-	wheelZoomGesture bool
-
 	// gutterDigits is the high-water digit width reserved for this terminal's
 	// line numbers; see gutterNumberChars.
 	gutterDigits int
@@ -728,7 +719,44 @@ func (t *terminal) syncRemaining() time.Duration {
 	return max(terminalSyncTimeout-(t.recordingNow()-t.syncAt), 0)
 }
 
+func (state *State) setTerminalSixelCompatMode(enabled bool) {
+	if state.applyTerminalSixelCompatMode(enabled) {
+		state.save()
+	}
+}
+
+func (state *State) applyTerminalSixelCompatMode(enabled bool) bool {
+	if state.terminalSixelCompatMode == enabled {
+		return false
+	}
+	state.terminalSixelCompatMode = enabled
+	for index := range state.sessions {
+		session := &state.sessions[index]
+		if session.term != nil {
+			session.term.screen.SetAdvertiseSixel(state.hostAdvertisesSixel(session.host))
+		}
+	}
+	return true
+}
+
+func (state *State) hostAdvertisesSixel(host Host) bool {
+	mode := host.SixelMode
+	// A catalog edit in another window changes this preference without
+	// changing the destination or credentials of an existing tab.
+	if saved, ok := state.hostByCatalogID(host.CatalogID); ok && saved.ID == host.ID && saved.isSSH() && host.isSSH() {
+		mode = saved.SixelMode
+	}
+	switch mode {
+	case hostSixelOn:
+		return true
+	case hostSixelOff:
+		return false
+	}
+	return !state.terminalSixelCompatMode
+}
+
 func (state *State) configureTerminal(session *Session) {
+	session.term.screen.SetAdvertiseSixel(state.hostAdvertisesSixel(session.host))
 	session.outputAlert.commandRunning = false
 	session.outputAlert.completionKnown = false
 	session.outputAlert.promptSeen = false
@@ -3814,7 +3842,7 @@ func (state *State) terminalScroll(session *Session, event gfx.ScrollEvent) gfx.
 	t := session.term
 	modes := t.screen.Modes()
 	session.term.pageIdentity(session.ID)
-	zoom := state.terminalWheelZoomGesture(session, event)
+	zoom := state.terminalWheelZoomGesture(event)
 	// When a program asks for the mouse, the wheel is its to read: the report is
 	// forwarded with the pointer's modifiers, so a primary-modifier wheel reaches
 	// vim or tmux as an xterm-encoded gesture instead of being spent here. Only
@@ -3896,7 +3924,7 @@ func (state *State) terminalWheelZoomAllowed(deltaY float32) bool {
 	return false
 }
 
-// terminalWheelZoomGesture takes the notch the wheel just turned in this pane
+// terminalWheelZoomGesture takes the notch the wheel just turned in the window
 // and reports whether it may resize the font. A gesture is a zoom one only while
 // every notch of it so far, this one included, came with the primary modifier
 // held and Shift not: the modifier was down before the wheel started turning
@@ -3907,15 +3935,18 @@ func (state *State) terminalWheelZoomAllowed(deltaY float32) bool {
 // end of its range and saved it (issue #3419). Those notches scroll like a bare
 // wheel's, and the next gesture decides again from its own first notch. A
 // gesture ends once the wheel has been still for as long as it takes to settle.
-func (state *State) terminalWheelZoomGesture(session *Session, event gfx.ScrollEvent) bool {
+// The gesture belongs to the window, not the pane the wheel started over:
+// momentum notches keep arriving after switching tabs or panes, and the new
+// terminal would otherwise take a notch with the modifier held for a new zoom
+// (issue #3839).
+func (state *State) terminalWheelZoomGesture(event gfx.ScrollEvent) bool {
 	zoom := event.Modifiers&keymap.Primary != 0 && event.Modifiers&gfx.ModifierShift == 0
-	t := session.term
 	now := state.now()
-	if !t.wheelTurned || now-t.wheelTurnedAt > terminalZoomSaveDelay || !zoom {
-		t.wheelZoomGesture = zoom
+	if !state.wheelTurned || now-state.wheelTurnedAt > terminalZoomSaveDelay || !zoom {
+		state.wheelZoomGesture = zoom
 	}
-	t.wheelTurned, t.wheelTurnedAt = true, now
-	return t.wheelZoomGesture
+	state.wheelTurned, state.wheelTurnedAt = true, now
+	return state.wheelZoomGesture
 }
 
 // terminalZoomScroll turns a primary-modifier wheel into a font-size step, the

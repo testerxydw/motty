@@ -285,6 +285,7 @@ var (
 	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
 	hitSettingsLigatures                = tree.ID(settingsHits, "settings-ligatures")
 	hitSettingsCommandBlocks            = tree.ID(settingsHits, "settings-command-blocks")
+	hitSettingsSixelCompatMode          = tree.ID(settingsHits, "settings-sixel-compat-mode")
 	hitSettingsShellIntegration         = tree.ID(settingsHits, "settings-shell-integration")
 	hitSettingsWordWrap                 = tree.ID(settingsHits, "settings-word-wrap")
 	hitSettingsLatencyToggle            = tree.ID(settingsHits, "settings-latency")
@@ -1047,6 +1048,17 @@ type State struct {
 	// terminalZoomSaveTimer coalesces a primary+wheel burst into one save once the
 	// gesture settles; see scheduleTerminalZoomSave.
 	terminalZoomSaveTimer *time.Timer
+	// wheelTurnedAt is the window's clock when the wheel last turned, and
+	// wheelZoomGesture whether the gesture that notch belongs to may resize the
+	// font; see terminalWheelZoomGesture. They belong to the window, not a pane:
+	// momentum notches keep arriving after a tab or pane switch, and the
+	// terminal there would otherwise take its first notch with the primary
+	// modifier held for the start of a zoom gesture (issue #3839). wheelTurned
+	// tells a gesture's first notch from its next one: the clock may read zero,
+	// as it does in a window that has none.
+	wheelTurnedAt    time.Duration
+	wheelTurned      bool
+	wheelZoomGesture bool
 	// interfaceTextSize is the body text size the user chose, in logical pixels:
 	// the size the whole window's text is drawn at, apart from the terminal's own
 	// font size.
@@ -1266,6 +1278,9 @@ type State struct {
 	// It is off in existing and new profiles so shells without Motty's marker
 	// integration retain the ordinary terminal appearance.
 	terminalCommandBlocks bool
+	// terminalSixelCompatMode hides Sixel from hosts that do not override it
+	// with their own SixelMode. It is off by default.
+	terminalSixelCompatMode bool
 	// shellIntegrationOff keeps Motty from writing its integration script into
 	// the remote shell of an SSH session. The script reports the folder and
 	// the prompt, which the folder following, the command blocks and the
@@ -1657,6 +1672,7 @@ func (state *State) Close() {
 	for id := range state.noteSidebars {
 		state.closeNoteSidebar(id)
 	}
+	clear(state.ai.openWorkspaces)
 	state.callbacksClosed.Store(true)
 	state.stopVaultSSHAgent()
 	state.vaultSSHAgentEnabled = false
@@ -3206,6 +3222,7 @@ func (state *State) endSession(id uint32, keepPane bool) {
 			_, _ = state.deck.RemoveWorkspace(workspaceID, nil)
 			delete(state.temporaryWorkspaceLayouts, workspaceID)
 			delete(state.managedWorkspaceLayouts, workspaceID)
+			delete(state.ai.openWorkspaces, workspaceID)
 			state.clearWorkspaceBroadcast(workspaceID)
 		} else if remaining < 2 {
 			state.setTabBroadcast(workspaceID, false)
@@ -3369,6 +3386,7 @@ func (state *State) closeWorkspaceNow(id layoutcore.WorkspaceID) {
 		return
 	}
 	state.closeNoteSidebar(id)
+	delete(state.ai.openWorkspaces, id)
 	delete(state.temporaryWorkspaceLayouts, id)
 	delete(state.managedWorkspaceLayouts, id)
 	state.clearWorkspaceBroadcast(id)
@@ -3648,6 +3666,9 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		if parsed.alternateShell != "" {
 			chosen.AlternateShell = parsed.alternateShell
 		}
+		if parsed.desktopSize != (desktopSize{}) {
+			chosen.DesktopWidth, chosen.DesktopHeight = parsed.desktopSize.width, parsed.desktopSize.height
+		}
 		if parsed.interactiveOnly {
 			chosen.InteractiveOnly = true
 		}
@@ -3690,7 +3711,8 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 	adhoc := Host{
 		Label: parsed.host, Address: parsed.host, User: user, Port: port,
 		Protocol: parsed.protocol, Terminal: parsed.terminal, ViaSSH: parsed.viaSSH,
-		AlternateShell:  parsed.alternateShell,
+		AlternateShell: parsed.alternateShell,
+		DesktopWidth:   parsed.desktopSize.width, DesktopHeight: parsed.desktopSize.height,
 		InteractiveOnly: parsed.interactiveOnly, quickConnect: parsed.quickConnect,
 	}
 	state.setLinkPassword(&adhoc, parsed.password)

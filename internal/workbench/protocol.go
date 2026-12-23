@@ -160,6 +160,11 @@ func (host Host) isDesktop() bool {
 	return host.Protocol.isDesktop()
 }
 
+// desktopReadOnly reports whether the host opens a read-only VNC desktop.
+func (host Host) desktopReadOnly() bool {
+	return host.Protocol == protocolVNC && host.ReadOnly
+}
+
 // supportsPasswordTOTP reports whether the host authenticates with a password
 // that can carry a TOTP suffix.
 func (host Host) supportsPasswordTOTP() bool {
@@ -199,6 +204,36 @@ func (session *Session) hasServer() bool {
 // through adb.
 func (session *Session) canBrowseFiles() bool {
 	return session.isLocal() || session.hasServer() || session.host.Protocol == protocolADB
+}
+
+// hostSixelMode is a host's Sixel advertisement override: default follows the
+// global compatibility mode, off hides Sixel, and on advertises it.
+type hostSixelMode uint8
+
+const (
+	hostSixelDefault hostSixelMode = iota
+	hostSixelOff
+	hostSixelOn
+)
+
+func (mode hostSixelMode) saved() string {
+	switch mode {
+	case hostSixelOff:
+		return "off"
+	case hostSixelOn:
+		return "on"
+	}
+	return ""
+}
+
+func parseHostSixelMode(value string) hostSixelMode {
+	switch value {
+	case "off":
+		return hostSixelOff
+	case "on":
+		return hostSixelOn
+	}
+	return hostSixelDefault
 }
 
 // savedTransport is how a host that is not SSH is reached, in the state file and
@@ -268,6 +303,9 @@ type savedTransport struct {
 	NoHistory bool `json:"no_history,omitempty"`
 	// NoShellIntegration is set for an SSH host whose shell gets no script.
 	NoShellIntegration bool `json:"no_shell_integration,omitempty"`
+	// Sixel is "off" to hide Sixel from this host's terminal capability query,
+	// or "on" to advertise it even when the global compatibility mode is on.
+	Sixel string `json:"sixel,omitempty"`
 	// AutoRecord starts recording automatically when a new tab opens for this host.
 	AutoRecord bool `json:"auto_record,omitempty"`
 	// LoginCommand is the command lines an SSH host types into its shell after login.
@@ -304,11 +342,12 @@ type savedTransport struct {
 	// an RDP host's too: the program the server starts instead of its default
 	// desktop shell.
 	// Chromeless is a desktop host's: its page shows the picture without the
-	// bars around it.
+	// bars around it. ReadOnly is a VNC host's: it sends no input to the server.
 	// The password is never here: it is asked for, and kept in the vault only if
 	// the user says so.
 	ViaSSH            bool   `json:"via_ssh,omitempty"`
 	Clipboard         bool   `json:"clipboard,omitempty"`
+	ReadOnly          bool   `json:"read_only,omitempty"`
 	Console           bool   `json:"console,omitempty"`
 	NoAudio           bool   `json:"no_audio,omitempty"`
 	Microphone        bool   `json:"microphone,omitempty"`
@@ -382,7 +421,7 @@ func (host Host) transport() savedTransport {
 		}
 		return transport
 	case protocolVNC:
-		transport.Protocol, transport.ViaSSH, transport.Clipboard, transport.Chromeless = "vnc", host.ViaSSH, host.Clipboard, host.Chromeless
+		transport.Protocol, transport.ViaSSH, transport.Clipboard, transport.Chromeless, transport.ReadOnly = "vnc", host.ViaSSH, host.Clipboard, host.Chromeless, host.ReadOnly
 		transport.ColorDepth, transport.DesktopEncoding = host.ColorDepth, host.PreferredEncoding
 		transport.DesktopScreen = host.DesktopScreen
 		if region := host.DesktopRegion; !region.Empty() {
@@ -450,6 +489,7 @@ func (host Host) transport() savedTransport {
 	transport.SFTPLocalStart, transport.SFTPRemoteStart = host.SFTPLocalStart, host.SFTPRemoteStart
 	transport.ShareTabs = host.ShareTabs && !host.bootTerminal()
 	transport.ForwardX11, transport.AgentForward, transport.NoHistory, transport.AutoRecord, transport.Transfer = host.ForwardX11, host.AgentForward, host.NoHistory, host.AutoRecord, host.savedTransfer()
+	transport.Sixel = host.SixelMode.saved()
 	transport.InteractiveOnly, transport.DeviceConsole = host.InteractiveOnly, host.DeviceConsole
 	transport.LoginCommand = host.LoginCommand
 	transport.SetEnv = host.SetEnv
@@ -510,6 +550,7 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 		host.DeviceConsole = transport.DeviceConsole
 		host.NoHistory = transport.NoHistory
 		host.AutoRecord = transport.AutoRecord
+		host.SixelMode = parseHostSixelMode(transport.Sixel)
 		host.LoginCommand = restoredLoginCommand(transport.LoginCommand)
 		host.applyLoginCommandPolicy(transport.LoginCommandPolicy)
 		host.LoginPrompt = restoredLoginPrompt(transport.LoginPrompt)
@@ -554,7 +595,7 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 		host.EnterCRLF = transport.EnterCRLF
 		host.Backspace = restoredBackspace(transport.Backspace)
 	case "vnc":
-		host.Protocol, host.ViaSSH, host.Clipboard, host.Chromeless = protocolVNC, transport.ViaSSH, transport.Clipboard, transport.Chromeless
+		host.Protocol, host.ViaSSH, host.Clipboard, host.Chromeless, host.ReadOnly = protocolVNC, transport.ViaSSH, transport.Clipboard, transport.Chromeless, transport.ReadOnly
 		host.ColorDepth, host.PreferredEncoding = vncColorDepth(transport.ColorDepth), transport.DesktopEncoding
 		if !host.PreferredEncoding.ValidVNC() {
 			host.PreferredEncoding = desktop.EncodingAuto
