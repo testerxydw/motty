@@ -1,0 +1,168 @@
+{
+  "captured_at": "2026-12-23",
+  "source": "t8y2/motty open issues (unassigned)",
+  "note": "2026-12-23 复核：#3890 已被 DeanCen 认领，其余 20 个仍未认领，按难度从低到高排列",
+  "candidates": [
+    {
+      "issue": 3890,
+      "title": "[Bug] 全局隐藏/显示快捷键重置窗口最大化状态",
+      "labels": [
+        "bug"
+      ],
+      "comments": 0,
+      "priority": "now",
+      "claimed_by": "DeanCen",
+      "note": "2026-12-23 已被 DeanCen 认领，跳过；我们的调查记录保留（修复方案在 Viva 层）"
+    },
+    {
+      "issue": 3549,
+      "title": "[Feature] 点击路径框时默认全选路径文字",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 1393,
+      "title": "[Feature] 会话管理左侧文件夹分组贴边过近",
+      "labels": [
+        "enhancement"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3332,
+      "title": "希望笔记里的文件夹可以支持双击收起展开",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3411,
+      "title": "[Feature] 关闭文件传输窗口时不再弹窗确认，复用退出保留窗口选项",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3079,
+      "title": "sz下载文件保存位置建议记住最后一次的选项",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3725,
+      "title": "[Feature] 改进激活标签页的颜色对比度",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3710,
+      "title": "优化标签tooltip的展示效果",
+      "labels": [],
+      "comments": 1
+    },
+    {
+      "issue": 2878,
+      "title": "[Bug] 复制历史命令时多行格式错误",
+      "labels": [
+        "bug",
+        "qq-feedback"
+      ],
+      "comments": 1
+    },
+    {
+      "issue": 3318,
+      "title": "[Feature] 历史命令提示显示完整命令而非省略中间部分",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3461,
+      "title": "[Feature] 命令补全列表，高亮匹配的字符串，列表条目前面或后面增加删除图标按钮",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3050,
+      "title": "[Feature] 文件浏览器增加返回上一级功能",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3529,
+      "title": "功能建议：被修改的设置突出显示",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 1466,
+      "title": "[Feature] 快捷命令栏：分组和命令支持拖拽自由排序",
+      "labels": [
+        "enhancement"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3693,
+      "title": "[Feature] 增加终端文本选中即复制功能并可设置开关",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 2
+    },
+    {
+      "issue": 3692,
+      "title": "新建主机可以新建本地终端",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3470,
+      "title": "[Feature] 增加右键菜单从此处打开 Motty 本地终端",
+      "labels": [
+        "enhancement",
+        "qq-feedback"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 1023,
+      "title": "[Feature] 右键文件夹支持在当前目录打开终端",
+      "labels": [
+        "enhancement"
+      ],
+      "comments": 0
+    },
+    {
+      "issue": 3879,
+      "title": "[Feature] 终端命令块右键菜单支持「复制命令及其输出」",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3145,
+      "title": "[Feature] 建议连接页面下的 资源监控面板 增加 “精简”选项，仅显示CPU/内存/磁盘/网络 信息即可（方便缩小监控区域）",
+      "labels": [],
+      "comments": 0
+    },
+    {
+      "issue": 3394,
+      "title": "优化容器管理的列宽调整",
+      "labels": [],
+      "comments": 0
+    }
+  ]
+}
