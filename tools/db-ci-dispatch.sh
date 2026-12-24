@@ -1,31 +1,40 @@
 #!/usr/bin/env bash
-# Push the current branch through a GitHub mirror, wait for the Test deb CI run
-# it triggers, and download the built Debian package for local testing.
+# The fixed delivery loop for the database branch: local checks, push through a
+# GitHub mirror, wait for the Test deb CI run the push triggers, download the
+# built Debian package with aria2c multi-connection, verify it and optionally
+# install it.
 #
-# Pushing straight to github.com stalls on this machine (GnuTLS timeouts), so the
-# push goes through ghfast.top with the gh token in the URL. The action artifact
-# is downloaded with aria2c multi-connection instead of `gh run download`, which
-# is single-connection and crawls on this link. The artifact's SAS URL already
-# carries its own auth, so no token header is sent to Azure.
+# Pushing straight to github.com stalls on this machine (GnuTLS timeouts), so
+# the push goes through the first reachable mirror with the gh token in the
+# URL; mirrors drift, so the list is probed, never trusted. The action artifact
+# is downloaded with aria2c multi-connection instead of `gh run download`,
+# which is single-connection and crawls on this link. The artifact's SAS URL
+# already carries its own auth, so no token header is sent to Azure.
 #
-# Usage: tools/db-ci-dispatch.sh [BRANCH] [--keep]
-#   BRANCH   branch to push; defaults to the current one
-#   --keep   keep the artifact zip and work directory after unpacking
+# Usage: tools/db-ci-dispatch.sh [BRANCH] [--install] [--keep]
+#   BRANCH     branch to push; defaults to the current one
+#   --install  install the verified deb with a non-interactive apt install
+#   --keep     keep the artifact zip and work directory after unpacking
 #
 # Needs: gh (authenticated as a pusher to origin), aria2c, sha256sum, unzip.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 branch=$(git -C "$here" branch --show-current)
+install=0
 keep=0
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--install)
+		install=1
+		shift
+		;;
 	--keep)
 		keep=1
 		shift
 		;;
 	-*)
-		echo "usage: tools/db-ci-dispatch.sh [BRANCH] [--keep]" >&2
+		echo "usage: tools/db-ci-dispatch.sh [BRANCH] [--install] [--keep]" >&2
 		exit 2
 		;;
 	*)
@@ -37,28 +46,41 @@ done
 
 remote=$(git -C "$here" remote get-url origin)
 case "$remote" in
-https://github.com/*) ;;
+https://github.com/*) repo=${remote#https://github.com/} ;;
+git@github.com:*) repo=${remote#git@github.com:} ;;
 *)
-	echo "origin must be an https://github.com/ URL, not $remote" >&2
+	echo "origin must be a github.com remote (https or ssh), not $remote" >&2
 	exit 2
 	;;
 esac
-repo=${remote#https://github.com/}
 repo=${repo%.git}
-mirror=https://ghfast.top
-probe_url="$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz"
-reachable=0
-for _ in 1 2 3; do
-	if [ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 30 "$probe_url" 2>/dev/null)" = 200 ]; then
-		reachable=1
+
+echo "==> local checks on $branch"
+if git -C "$here" diff --quiet HEAD 2>/dev/null; then
+	git -C "$here" status --short
+else
+	echo "working tree has uncommitted changes; commit first" >&2
+	exit 1
+fi
+grep -n 'state\.database\.\|messages\.Database' "$here/internal/workbench/hosts_panel.go" && {
+	echo "decoupling self-check failed: hosts_panel.go carries database logic" >&2
+	exit 1
+}
+grep -n 'DatabaseIndex\|hostTreeDatabase' "$here/internal/workbench/host_catalog.go" && {
+	echo "decoupling self-check failed: host_catalog.go carries database logic" >&2
+	exit 1
+}
+
+mirror_url=""
+for mirror in https://gh-proxy.com https://ghproxy.net https://ghfast.top; do
+	probe="$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz"
+	if [ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 30 "$probe" 2>/dev/null)" = 200 ]; then
+		mirror_url="https://x-access-token:$(gh auth token)@$mirror/https://github.com/$repo.git"
+		echo "==> push $branch via $mirror"
 		break
 	fi
 done
-[ "$reachable" = 1 ] || { echo "mirror $mirror not reachable for $repo/$branch" >&2; exit 1; }
-
-token=$(gh auth token)
-mirror_url="https://x-access-token:$token@ghfast.top/https://github.com/$repo.git"
-echo "==> push $branch via $mirror"
+[ -n "$mirror_url" ] || { echo "no reachable mirror for $repo/$branch; try direct push" >&2; exit 1; }
 git -C "$here" push "$mirror_url" "$branch"
 git -C "$here" fetch "$mirror_url" "$branch:refs/remotes/origin/$branch"
 head=$(git -C "$here" rev-parse --short "$branch")
@@ -105,3 +127,16 @@ unzip -q -o "$out/motty-test-deb.zip" -d "$out/motty-test-deb"
 deb=$(find "$out/motty-test-deb" -name '*.deb' | head -1)
 echo "==> package: $deb"
 [ "$keep" = 1 ] || rm -rf "$out/motty-test-deb.zip" "$out/motty-test-deb"
+
+if [ "$install" = 1 ]; then
+	echo "==> install"
+	if [ "$(id -u)" -eq 0 ]; then
+		DEBIAN_FRONTEND=noninteractive apt install -y "$deb"
+	elif sudo -n true 2>/dev/null; then
+		sudo -n env DEBIAN_FRONTEND=noninteractive apt install -y "$deb"
+	else
+		echo "cannot install non-interactively: sudo needs a password; re-run with SUDO_PASSWORD exported" >&2
+		exit 1
+	fi
+	dpkg-query -W -f='${Package} ${Version}\n' motty || true
+fi
