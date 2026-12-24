@@ -358,6 +358,8 @@ type ToolsMessages struct {
 	CtrlVPasteDescription           string
 	InputClickRow                   string
 	InputClickDescription           string
+	LinkDetectRow                   string
+	LinkDetectDescription           string
 	LinkPlainClickRow               string
 	LinkPlainClickDescription       string
 	BellRow                         string
@@ -592,6 +594,14 @@ type ToolsMessages struct {
 	ProtocolSSH            string
 	ProtocolTelnet         string
 	ProtocolSerial         string
+	ProtocolFTP            string
+	FTPEncryption          string
+	FTPExplicit            string
+	FTPImplicit            string
+	FTPPlain               string
+	FTPCertificateError    string
+	FTPTLSUnavailable      string
+	FTPPlaintext           string
 	ProtocolADB            string
 	ProtocolWeb            string
 	ProtocolMosh           string
@@ -877,7 +887,7 @@ type ToolsMessages struct {
 	LaunchDescriptionFmt            string
 	LaunchFilesDescriptionFmt       string // user@host:port
 	LaunchPasswordWarning           string
-	LaunchFTPUnsupported            string
+
 	LaunchJMSUnsupportedFmt         string // protocol name
 	GeneralJMSHandler               string
 	GeneralJMSHandlerThisApp        string
@@ -930,6 +940,13 @@ type ToolsMessages struct {
 	UpdateDialogDescriptionFmt      string
 	UpdateNotesEmpty                string
 	UpdateNotesLabel                string
+	ChangelogTitle                  string
+	ChangelogLoadMore               string
+	ChangelogWebsite                string
+	ChangelogPublishedOn            string
+	ChangelogNew                    string
+	ChangelogImprovements           string
+	ChangelogFixes                  string
 	UpdateLater                     string
 	UpdateSkip                      string
 	UpdateInstall                   string
@@ -985,6 +1002,7 @@ type ToolsMessages struct {
 	PreviousCrashRevealMissing      string
 	CatBackup                       string
 	CatMCP                          string
+	CatUpdates                      string
 	BackupGroupFile                 string
 	BackupGroupSync                 string
 	BackupExportRow                 string
@@ -1529,6 +1547,7 @@ type ToolsMessages struct {
 	BgErrTooLarge                     string
 	BgErrTooManyPixels                string
 	BgErrFormat                       string
+	TabMoveOpening                    string
 	TabMoveBusy                       string
 	OTPSection                        string
 	OTPField                          string

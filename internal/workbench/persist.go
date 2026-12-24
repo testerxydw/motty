@@ -70,6 +70,7 @@ type savedState struct {
 	TerminalOnly               bool                    `json:"terminal_only,omitempty"`
 	HideAppNavigation          bool                    `json:"hide_app_navigation,omitempty"`
 	RDPFloatingHosts           bool                    `json:"rdp_floating_hosts,omitempty"`
+	RDPConfirmFiles            bool                    `json:"rdp_confirm_files,omitempty"`
 	VerticalTabsAutoHide       bool                    `json:"vertical_tabs_auto_hide,omitempty"`
 	VerticalTabsGrouping       bool                    `json:"vertical_tabs_grouping,omitempty"`
 	VerticalTabsWidth          float32                 `json:"vertical_tabs_width,omitempty"`
@@ -194,6 +195,7 @@ type savedState struct {
 	TerminalPasteLineDelayMS     int          `json:"terminal_paste_line_delay_ms,omitempty"`
 	TerminalInputClickOff        bool         `json:"terminal_input_click_off,omitempty"`
 	TerminalLinkPlainClick       bool         `json:"terminal_link_plain_click,omitempty"`
+	TerminalLinkDetectionOff     bool         `json:"terminal_link_detection_off,omitempty"`
 	AIPanelWidth                 float32      `json:"ai_panel_width,omitempty"`
 	AIComposerHeight             float32      `json:"ai_composer_height,omitempty"`
 	MonitorPanelWidth            float32      `json:"monitor_panel_width,omitempty"`
@@ -804,6 +806,7 @@ func (state *State) snapshot() savedState {
 		TerminalOnly:                 state.terminalOnly,
 		HideAppNavigation:            state.appNavigation.hide,
 		RDPFloatingHosts:             state.rdpFloatingHosts,
+		RDPConfirmFiles:              state.rdpConfirmFiles,
 		VerticalTabsAutoHide:         state.verticalTabs.autoHide,
 		VerticalTabsGrouping:         state.verticalTabs.grouping,
 		VerticalTabsWidth:            state.verticalTabs.width,
@@ -904,6 +907,7 @@ func (state *State) snapshot() savedState {
 		TerminalPasteLineDelayMS:     state.pasteLineDelayMS,
 		TerminalInputClickOff:        state.terminalInputClickOff,
 		TerminalLinkPlainClick:       state.terminalLinkPlainClick,
+		TerminalLinkDetectionOff:     state.terminalLinkDetectionOff,
 		AIPanelWidth:                 state.ai.panelWidth,
 		AIComposerHeight:             state.ai.composerHeight,
 		MonitorPanelWidth:            state.monitorWidth,
@@ -1531,6 +1535,7 @@ func (state *State) restoreLocal(saved savedState) {
 		state.appNavigation = appNavigationState{hide: saved.HideAppNavigation}
 	}
 	state.rdpFloatingHosts = saved.RDPFloatingHosts
+	state.rdpConfirmFiles = saved.RDPConfirmFiles
 	state.setVerticalTabsAutoHide(saved.VerticalTabsAutoHide)
 	state.setVerticalTabsGrouping(saved.VerticalTabsGrouping)
 	state.setVerticalTabsWidth(saved.VerticalTabsWidth)
@@ -1791,6 +1796,7 @@ func (state *State) restoreShared(saved savedState) {
 	}
 	state.terminalInputClickOff = saved.TerminalInputClickOff
 	state.terminalLinkPlainClick = saved.TerminalLinkPlainClick
+	state.terminalLinkDetectionOff = saved.TerminalLinkDetectionOff
 	state.restoreCustomSchemes(saved.CustomSchemes)
 	if saved.TerminalSchemeDark == "" && saved.TerminalSchemeLight == "" && saved.TerminalScheme != "" {
 		state.terminalSchemes[appearanceDark], state.terminalSchemes[appearanceLight] = state.migrateTerminalScheme(saved.TerminalScheme)

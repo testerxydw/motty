@@ -656,6 +656,8 @@ func (state *State) paintSettingsCategory(page *settingsPage) {
 		state.paintMCPSettings(page)
 	case settingsShortcuts:
 		state.paintShortcutSettings(page)
+	case settingsUpdates:
+		state.paintUpdatesSettings(page)
 	case settingsAbout:
 		state.paintAboutSettings(page)
 	}
@@ -706,6 +708,7 @@ func (state *State) paintGeneralSettings(page *settingsPage) {
 		page.group(messages.SettingsSecWorkspace, func() {
 			state.paintWorkspacePanesSetting(page)
 			page.toggleRow(messages.SettingsFileRenameOnClick, messages.SettingsFileRenameOnClickDescription, state.sftpRenameOnClick, hitSettingsSFTPRenameOnClick)
+			page.toggleRow(messages.SettingsRDPConfirmFiles, messages.SettingsRDPConfirmFilesDescription, state.rdpConfirmFiles, hitSettingsRDPConfirmFiles)
 			if state.options.D3D11Renderer {
 				page.toggleRow(messages.SettingsD3D11Memory, messages.SettingsD3D11MemoryDescription, state.d3d11LowMemoryUploads, hitD3D11LowMemoryUploads)
 			}
@@ -933,6 +936,7 @@ func (state *State) paintTerminalInputTab(page *settingsPage) {
 	page.group(messages.SettingsSecMouse, func() {
 		page.demoToggleRow(settingsDemoClickMove, state.messages.Tools.InputClickRow, state.messages.Tools.InputClickDescription, !state.terminalInputClickOff, hitSettingsInputClick)
 		page.demoToggleRow(settingsDemoRightPaste, state.messages.Tools.RightClickPasteRow, state.messages.Tools.RightClickPasteDescription, state.terminalRightClickPaste, hitSettingsRightClickPaste)
+		page.toggleRow(messages.Tools.LinkDetectRow, messages.Tools.LinkDetectDescription, !state.terminalLinkDetectionOff, hitSettingsLinkDetect)
 		page.demoToggleRow(settingsDemoLinkClick, state.messages.Tools.LinkPlainClickRow, state.messages.Tools.LinkPlainClickDescription, state.terminalLinkPlainClick, hitSettingsLinkPlainClick)
 		page.demoToggleRow(settingsDemoCopyOnSelect, state.messages.Tools.CopyOnSelectRow, "", state.terminalCopyOnSelect, hitSettingsCopyOnSelect)
 		page.wordSeparatorsRow()

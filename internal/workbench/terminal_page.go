@@ -100,6 +100,7 @@ func (state *State) installTerminalHandlers(session *Session) {
 		return
 	}
 	sessionID := session.ID
+	t.screen.SetLinkDetection(!state.terminalLinkDetectionOff)
 	// A session can move to another window: its handlers and identity must be
 	// the new window's, naming the session's new number.
 	t.controlDraw = func(d *ui.DrawContext) { state.drawTerminalControl(d, sessionID) }
@@ -148,6 +149,10 @@ func (state *State) terminalControlPointer(session *Session, event gfx.PointerEv
 	}
 	if block := session.term.commandFoldTarget(event.Target); block != 0 {
 		switch {
+		case event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonSecondary:
+			state.openTerminalMenu(session)
+			state.terminalMenu.block = block
+			return gfx.EventResult{Handled: true, Repaint: true}
 		case event.Kind == gfx.PointerDown && event.Button == gfx.PointerButtonPrimary:
 			if state.toggleCommandBlock(session, block) {
 				session.term.links.clear()

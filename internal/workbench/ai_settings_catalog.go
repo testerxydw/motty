@@ -139,6 +139,7 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	section = m.SettingsSecWorkspace
 	add("workspace_max_panes", m.SettingsWorkspaceMaxPanes, s.workspaceMaxPanes, normalizeWorkspacePanes(p.WorkspaceMaxPanes))
 	addBool("sftp_rename_on_click", m.SettingsFileRenameOnClick, &s.sftpRenameOnClick, p.SFTPRenameOnClick, false)
+	addBool("rdp_confirm_files", m.SettingsRDPConfirmFiles, &s.rdpConfirmFiles, p.RDPConfirmFiles, false)
 	addBool("d3d11_low_memory_uploads", m.SettingsD3D11Memory, &s.d3d11LowMemoryUploads, p.D3D11LowMemoryUploads, false)
 	section = m.SettingsSecToolbars
 	var bars toolbarPreferences
@@ -275,6 +276,7 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	section = m.SettingsSecMouse
 	addBool("terminal_input_click", t.InputClickRow, &s.terminalInputClickOff, !p.TerminalInputClickOff, true)
 	addBool("terminal_right_click_paste", t.RightClickPasteRow, &s.terminalRightClickPaste, p.TerminalRightClickPaste, false)
+	add("terminal_link_detect", t.LinkDetectRow, !s.terminalLinkDetectionOff, !p.TerminalLinkDetectionOff)
 	addBool("terminal_link_plain_click", t.LinkPlainClickRow, &s.terminalLinkPlainClick, p.TerminalLinkPlainClick, false)
 	addBool("terminal_copy_on_select", t.CopyOnSelectRow, &s.terminalCopyOnSelect, p.TerminalCopyOnSelect, false)
 	add("terminal_word_separators", t.WordSeparatorsRow, s.terminalWordSeparators, p.TerminalWordSeparators)
@@ -484,8 +486,8 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 		title, _ := s.syncCategoryText(key)
 		add("sync_scope_"+strings.ReplaceAll(string(key), "-", "_"), title, s.syncScope.allows(key), scope.allows(key))
 	}
-	category, tab = settingsAbout, settingsTabNone
-	section = m.About.UpdateTitle
+	category, tab = settingsUpdates, settingsTabNone
+	section = ""
 	add("update_source", t.GeneralUpdateSource, s.settingsUpdateSourceLabel(s.update.source), s.settingsUpdateSourceLabel(update.ParseSource(p.UpdateSource)), aiChoiceLabels(settingsUpdateSourceChoices[:], s.settingsUpdateSourceLabel))
 	add("update_at_start", t.GeneralUpdateStartup, s.updateAtStart, p.UpdateCheck != "off")
 	return items

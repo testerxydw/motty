@@ -336,6 +336,7 @@ var syncedSettings = map[string]bool{
 	// keys, not about this computer: a second Mac wants the same choice. Where
 	// Command is not the primary modifier the field is never read.
 	"desktop_command_ctrl_off":     true,
+	"rdp_confirm_files":            true,
 	"terminal_word_separators":     true,
 	"terminal_right_click_paste":   true,
 	"terminal_tab_title":           true, // read legacy shared preference
@@ -345,6 +346,7 @@ var syncedSettings = map[string]bool{
 	"toolbars":                     true,
 	"toast_position":               true,
 	"terminal_bell_off":            true,
+	"terminal_link_detection_off":  true,
 	"terminal_link_plain_click":    true,
 	"terminal_input_click_off":     true,
 	"terminal_scheme":              true,
