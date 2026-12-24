@@ -1460,13 +1460,18 @@ func (t *terminal) deliverLogicalInput(input injectionInput, drain bool) bool {
 		accepted = t.writeShellInput(p)
 	}
 	if accepted {
+		if len(logical) == 1 && (logical[0] == '\r' || logical[0] == '\n' || logical[0] == 3) {
+			t.prediction.forgetInputStart()
+		}
 		if t.promptBlocks {
 			t.promptCommandInput(logical, typing && !unknown)
 		}
 		if typing && !unknown {
-			if (t.inputGuard.active || t.inputGuard.trackChild) && t.inputGuard.known &&
+			if (t.inputGuard.active || t.inputGuard.trackChild) &&
 				(string(logical) == "\r" || string(logical) == "\n") {
-				t.noteManualShellSwitch(t.inputGuard.prefix)
+				if line, ok := t.manualShellSwitchLine(); ok {
+					t.noteManualShellSwitch(line)
+				}
 			}
 			t.prediction.rememberInputStart(t, logical)
 		}
@@ -2714,7 +2719,7 @@ func (state *State) terminalChromeForSession(sessionID uint32) (terminalChrome, 
 	finding := !inactive && session.term != nil && session.term.find.open
 	inSplit := state.paneInSplit(sessionID)
 	var chrome terminalChrome
-	if session.HostID == localHostID || (session.hasServer() && session.host.System.IsLinux()) {
+	if session.HostID == localHostID || session.host.isLocalShell() || (session.hasServer() && session.host.System.IsLinux()) {
 		chrome.bottomRows = state.terminalBottomRows
 	}
 	// The margin is for the prompt, which only the main screen has. The
