@@ -717,6 +717,10 @@ type ToolsMessages struct {
 	FilesFilterPlaceholder                         string
 	FilesFilterClear                               string
 	FilesFilterCountFmt                            string
+	FilesFilterMatchCase                           string
+	FilesFilterWildcard                            string
+	FilesFilterRegexp                              string
+	FilesFilterInvalidRegexpFmt                    string
 	FilesBack                                      string
 	FilesForward                                   string
 	FilesRecent                                    string
@@ -1667,6 +1671,7 @@ type ToolsMessages struct {
 	LoginFailedFmt                    string
 
 	// The file list's configurable columns and default download destination.
+	FilesDisplaySettings                 string
 	FilesColumns                         string
 	FilesColumnsDescription              string
 	FilesColumnsEnabledFmt               string

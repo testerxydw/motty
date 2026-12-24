@@ -508,6 +508,8 @@ type Messages struct {
 	SettingsTerminalFontFamily               string
 	SettingsTerminalLigatures                string
 	SettingsTerminalLigaturesDescription     string
+	SettingsTerminalWheelZoom                string
+	SettingsTerminalWheelZoomDescription     string
 	SettingsTerminalCommandBlocks            string
 	SettingsTerminalCommandBlocksDescription string
 	SettingsSixelCompatMode                  string
