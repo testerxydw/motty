@@ -738,12 +738,13 @@ func (state *State) declareHostsPanelBody(panel *hostsPanel) {
 // selects it and visits its open terminal. Only a double click or Enter starts
 // a connection. Changes to the active pane or the rows wait until after paint.
 func (state *State) hostsPanelChanges(panel *hostsPanel) {
-	if i, ok := panel.tree.Toggled(); ok {
+	fold := treeClickOnce(ui.Canvas())
+	if i, ok := panel.tree.Toggled(); ok && fold {
 		if entry, found := state.hostsPanelEntry(i); found {
-			switch {
-			case entry.Kind == hostTreeDatabase:
+			switch entry.Kind {
+			case hostTreeDatabase:
 				state.databaseSidebarToggled()
-			case entry.Kind == hostTreeGroup:
+			case hostTreeGroup:
 				group := entry.GroupIndex
 				ui.After(func() { state.toggleHostsPanelGroup(group) })
 			}
@@ -751,14 +752,18 @@ func (state *State) hostsPanelChanges(panel *hostsPanel) {
 	}
 	if i, ok := panel.tree.Chosen(); ok {
 		if entry, found := state.hostsPanelEntry(i); found {
-			switch {
-			case entry.Kind == hostTreeDatabase:
+			switch entry.Kind {
+			case hostTreeDatabase:
 				// Selecting a database row never starts a connection and never
 				// joins the host batch; Enter is routed by hostsPanelKeyPress.
-				state.databaseSidebarChosen(i)
-			case entry.Kind == hostTreeGroup:
-				group := entry.GroupIndex
-				ui.After(func() { state.toggleHostsPanelGroup(group) })
+				if fold {
+					state.databaseSidebarChosen(i)
+				}
+			case hostTreeGroup:
+				if fold {
+					group := entry.GroupIndex
+					ui.After(func() { state.toggleHostsPanelGroup(group) })
+				}
 			default:
 				hostID := state.hosts[entry.HostIndex].ID
 				panel.chooseOne(hostID)

@@ -58,6 +58,9 @@ func (state *State) tabHoverAllowed() bool {
 	if doc := state.activeDocumentTabWindow(); doc != nil {
 		return doc.confirm == ""
 	}
+	if state.remoteToolPanelOverlayOpenActive() {
+		return false
+	}
 	return !state.terminalPage() || !state.sftpFileDialogOpen()
 }
 

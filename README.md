@@ -162,7 +162,13 @@ docker run -d --name motty \
 Open `http://localhost:8090`, sign in, and use the workbench in the browser.
 Everything the container saves lives in the `/data` volume. Put TLS in front of
 it and set `MOTTY_SECURE_COOKIES=1` before exposing it. See
-[Docker](https://motty.page/en/docs/guides/docker) for options and limitations.
+[Docker](https://motty.page/en/docs/guides/docker) for a Docker Compose example,
+options and limitations.
+
+With Docker Compose, write the password in mapping form; the quotes in the
+list form `- MOTTY_PASSWORD='change-me'` are part of the value. A
+host directory mounted at `/data` must be owned by uid 1000
+(`chown -R 1000:1000`), which is the user the image runs as.
 
 ### Package managers
 
@@ -440,6 +446,15 @@ All runs them without that approval. They still require an authorized host, and
 normal SSH authentication still applies. The saved profile updates immediately;
 terminals already connected keep their SSH connection. Use the `session_id` returned
 by `terminal_open` once `list_sessions` shows it is ready.
+
+In windowed HTTP MCP, `serial_close` closes the port held by a desktop serial
+console session and releases the device for another program, while the tab and
+its retained screen stay open; `serial_reopen` opens the port again in that tab
+with the tab's current serial settings (saved host edits included). Pass the
+console's `session_id` from `list_sessions`. A command or file transfer using
+the console must finish first.
+`serial_reopen` reports `ready`, `connecting`, or the device error, and leaves an
+already open console unchanged. Both follow the HTTP MCP access level.
 
 Port forwards are available through `forward_list`, `forward_update`,
 `forward_create` and `forward_remove` on both servers. `forward_list` returns each

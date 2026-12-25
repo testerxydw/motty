@@ -584,7 +584,7 @@ type barTab struct {
 	badgeSpec    *tabBadgeSpec
 	badge, light ui.Box
 	box          ui.Box // the tab's place, for a file drag looking for a target
-	pathLabel    string
+	keepLabelEnd bool
 	foreground   gfx.Color
 	title        ui.Box
 	output       outputAlertKind
@@ -957,9 +957,14 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 		}
 		return state.Scroll(event)
 	}
-	// An open file dialog or monitor process details dialog owns the wheel over
-	// its backdrop. Nothing behind the dialog may scroll under it.
-	if state.sftpFileDialogOpen() || state.monitorProcessDetailsOpen() {
+	// An open file dialog, monitor process details dialog, or docked remote-tool
+	// sub-dialog/menu owns the wheel over its backdrop. Nothing behind it may scroll.
+	if state.sftpFileDialogOpen() || state.monitorProcessDetailsOpen() || state.remoteToolPanelOverlayOpenActive() {
+		if state.remoteToolPanelOverlayOpenActive() {
+			if result, handled := state.remoteToolPanelScroll(event); handled {
+				return result
+			}
+		}
 		result := state.windowPage().RouteWheel(event)
 		result.Handled = true
 		return result
@@ -995,6 +1000,7 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 // open over the assistant.
 func (state *State) aiBackgroundScrollBlocked() bool {
 	return state.modal != modalNone || state.monitorProcessDetailsOpen() ||
+		state.remoteToolPanelOverlayOpenActive() ||
 		state.knownHosts.action != knownHostsActionNone ||
 		(state.aiSettingsVisible() && state.ai.cfg.dialog != aiDialogNone)
 }
@@ -1114,6 +1120,7 @@ func (state *State) declareShell() {
 	// The connection monitor's panel is part of this page too: a drawer at
 	// narrow widths, otherwise the region the panes leave beside them.
 	state.declareIndependentMonitor()
+	state.declareDockedRemoteToolsPanels()
 	// The bottom strip and each side rail are containers of this page too, at
 	// the outer bands their reserves keep free. Their tools are painted by the
 	// window after the page, into the slots these declarations leave.
@@ -1531,10 +1538,10 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 			titleColor.Alpha = 0
 		}
 		var title ui.Box
-		if state.tabDirectory(workspace) != "" {
-			// Reserve the same layout space as text, then shorten the path once
-			// the actual width is known. Ordinary names keep tail ellipsis.
-			entry.pathLabel = label
+		if state.tabDirectory(workspace) != "" || state.tabIPSuffix && isTabIPLabel(label) {
+			// Both paths and IP addresses can be shortened from the left once
+			// the actual width is known. Keep the full label for hover and edit.
+			entry.keepLabelEnd = true
 			title = ui.Slot().Size(ui.Canvas().TextWidthWeight(label, metrics.FontSizeS, gfx.WeightMedium), 20).Shrink(1)
 		} else {
 			title = ui.Text(label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(titleColor).LineHeight(20).Ellipsis()
@@ -4409,7 +4416,7 @@ func (state *State) declareHostFormBody(title string) {
 					// icon value and the proxy summary on VNC, RDP and Telnet.
 					b.proxy = state.declareHostProxyRow()
 				}
-				if ssh || vncHost {
+				if ssh || vncHost || editor.protocol == protocolWeb {
 					b.jump = state.declareHostJumpRow()
 				}
 				if editor.showsStartFolders() {
@@ -4595,7 +4602,7 @@ func (state *State) paintHostFormFields(canvas *gfx.Canvas) {
 	if networkHost {
 		state.paintHostProxyRow(canvas)
 	}
-	if ssh || vncHost {
+	if ssh || vncHost || protocol == protocolWeb {
 		state.paintHostJumpRow(canvas)
 	}
 	if vncHost {

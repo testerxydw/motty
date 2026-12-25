@@ -351,6 +351,7 @@ type Messages struct {
 	SettingsTabsVertical                      string
 	SettingsTabNumbers                        string
 	SettingsTabIcons                          string
+	SettingsTabIPSuffix                       string
 	SettingsNumberDuplicateTabs               string
 	SettingsNumberDuplicateTabsDescription    string
 	SettingsTabNumberKeys                     string
@@ -1160,13 +1161,14 @@ type Messages struct {
 	StatusClipboardReadFailedFmt string
 
 	// Connection and session failures. Fmt fields take one %s.
-	ConnShellFailedFmt    string
-	SessionEnded          string
-	SessionEndedStatusFmt string
-	SessionRestoredTitle  string
-	SessionRestoredBody   string
-	SessionReconnect      string
-	SessionReconnectHint  string
+	ConnShellFailedFmt        string
+	ConnLocalShellUnsupported string
+	SessionEnded              string
+	SessionEndedStatusFmt     string
+	SessionRestoredTitle      string
+	SessionRestoredBody       string
+	SessionReconnect          string
+	SessionReconnectHint      string
 	// SessionReconnectHintFmt takes the key that closes the tab, so the ended
 	// screen names the platform's own shortcut instead of asking the reader to
 	// remember it.

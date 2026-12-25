@@ -144,8 +144,12 @@ docker run -d --name motty \
 
 打开 `http://localhost:8090`，登录后即可在浏览器中使用工作台。容器保存的
 所有数据都在 `/data` 卷里。对外提供前请在前面加 TLS，并设置
-`MOTTY_SECURE_COOKIES=1`。参数和限制见
+`MOTTY_SECURE_COOKIES=1`。Docker Compose 示例、参数和限制见
 [Docker](https://motty.page/zh/docs/guides/docker)。
+
+用 Docker Compose 时，password要写成映射形式；列表写法
+`- MOTTY_PASSWORD='change-me'` 里的引号会算进值里。把宿主机目录挂到
+`/data` 时，目录属主需为镜像运行使用的 uid 1000（`chown -R 1000:1000`）。
 
 ### 包管理器
 
@@ -316,6 +320,13 @@ agent 通过 stdio 启动它，它只使用你对 agent 开放的主机，没有
 窗口版 HTTP MCP 与独立 stdio MCP 都不会列出未授权主机。窗口版 `list_sessions` 只列出
 打开的终端会话，其会话 ID 与主机 ID 不同；独立服务的 `list_sessions` 仍以主机 ID
 列出已授权主机，供其命令和文件工具使用。
+
+窗口版 HTTP MCP 还提供 `serial_close` 和 `serial_reopen` 控制桌面上已打开的串口
+控制台：`serial_close` 关闭端口并把设备释放给其他程序，标签页和已保留的屏幕内容
+保持不变；`serial_reopen` 按该标签页当前的串口参数（包含已保存的主机修改）在原标签页里
+重新打开端口。传入 `list_sessions` 给出的会话 `session_id`。正在执行的命令或文件传输须先结束。
+`serial_reopen` 返回 `ready`、`connecting` 或设备错误，对已打开的串口不做改动。
+两个工具都遵循 HTTP MCP 访问级别。
 
 端口转发可通过 `forward_list`、`forward_update`、`forward_create` 和
 `forward_remove` 管理。`forward_list` 返回已保存转发的 id、模式、SSH 主机、监听地址和

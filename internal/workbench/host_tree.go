@@ -595,11 +595,25 @@ func (state *State) applyHostListScroll(canvas *gfx.Canvas, content float32) {
 	}
 }
 
+// treeClickOnce reports whether a click on a Tree row may act. A row that
+// toggles on a click must fold once per gesture: the second press of a double
+// click would immediately undo the first, so a folder double-clicked as in
+// Finder appeared to ignore both clicks. Keyboard activation carries no
+// double-click and still acts.
+func treeClickOnce(canvas *gfx.Canvas) bool {
+	if canvas == nil {
+		return true
+	}
+	info, ok := canvas.ClickInfo()
+	return !ok || !info.DoubleClick()
+}
+
 // hostListChanges applies what the user did to the Tree in this declaration: the
 // changes that rearrange the rows run after the paint that declared them.
 func (state *State) hostListChanges(list *hostCatalogList) {
 	rows := state.hostTreeRows
-	if i, ok := list.tree.Toggled(); ok && i >= 0 && i < len(rows) {
+	fold := treeClickOnce(ui.Canvas())
+	if i, ok := list.tree.Toggled(); ok && fold && i >= 0 && i < len(rows) {
 		switch rows[i].Kind {
 		case hostTreeDatabase:
 			state.databaseHostPageToggled()
@@ -610,12 +624,17 @@ func (state *State) hostListChanges(list *hostCatalogList) {
 	}
 	if i, ok := list.tree.Chosen(); ok && i >= 0 && i < len(rows) {
 		entry := rows[i]
-		if entry.Kind == hostTreeDatabase {
-			state.databaseHostPageChosen(i)
-		} else if entry.Kind == hostTreeGroup {
-			group := entry.GroupIndex
-			ui.After(func() { state.toggleHostGroup(group) })
-		} else {
+		switch entry.Kind {
+		case hostTreeDatabase:
+			if fold {
+				state.databaseHostPageChosen(i)
+			}
+		case hostTreeGroup:
+			if fold {
+				group := entry.GroupIndex
+				ui.After(func() { state.toggleHostGroup(group) })
+			}
+		default:
 			host := state.hosts[entry.HostIndex]
 			state.selectedHostID = host.ID
 			state.status = state.messages.StatusSelected + host.Label
