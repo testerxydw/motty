@@ -253,7 +253,7 @@ func (state *State) navPageLabel(page navPage) string {
 	case navPageSnippets:
 		return m.NavSnippets
 	case navPageNotes:
-		return state.noteText("Notes", "笔记")
+		return state.noteText("Notes", "笔记", "Заметки")
 	case navPageDatabases:
 		return m.Database.Title
 	}

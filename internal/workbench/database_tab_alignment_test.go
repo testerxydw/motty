@@ -168,8 +168,8 @@ func TestDatabaseTabHoverSwitchFromHit(t *testing.T) {
 	state.Pointer(gfx.PointerEvent{
 		Kind: gfx.PointerMove, Device: gfx.PointerMouse, Target: databaseTabID(second.id), X: 4, Y: 4,
 	})
-	if want := (windowTab{kind: windowTabDatabase, id: second.id}); state.tabHover.tab != want || state.tabHover.hit != databaseTabID(second.id) {
-		t.Fatalf("hover state = %+v, want %+v", state.tabHover, want)
+	if want := databaseTabID(second.id); state.tabHover.hit != want || windowTabFromHit(state.tabHover.hit) != (windowTab{kind: windowTabDatabase, id: second.id}) {
+		t.Fatalf("hover state = %+v, want hit %v", state.tabHover, want)
 	}
 	now += 399 * time.Millisecond
 	state.Wake()

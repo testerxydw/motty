@@ -36,6 +36,7 @@ RACE_PACKAGES = \
 	./internal/vault \
 	./internal/webdav \
 	./internal/workbench \
+	./internal/x11 \
 	./internal/x11fwd
 
 # How to spread `make race` over parallel local sessions when full race evidence
