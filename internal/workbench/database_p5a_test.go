@@ -341,10 +341,11 @@ func TestDatabaseSaveCoordinatorSavesSplitHostPortAndSecret(t *testing.T) {
 	if value, found := vaultValue(t, state, databaseSecretName(profile.ID)); !found || value != "probe-secret" {
 		t.Fatalf("vault secret = %q, %v", value, found)
 	}
-	if !slices.ContainsFunc(state.lastSaved.DatabaseProfiles, func(entry savedDatabaseProfile) bool {
+	saved := state.lastSaved()
+	if !slices.ContainsFunc(saved.DatabaseProfiles, func(entry savedDatabaseProfile) bool {
 		return entry.ID == profile.ID && entry.Port == 3307
 	}) {
-		t.Fatalf("the saved snapshot lost the profile: %+v", state.lastSaved.DatabaseProfiles)
+		t.Fatalf("the saved snapshot lost the profile: %+v", saved.DatabaseProfiles)
 	}
 	if state.database.form.password.String() != "" {
 		t.Fatal("the password editor was not cleared after saving")

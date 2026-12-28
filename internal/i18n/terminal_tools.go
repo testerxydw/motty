@@ -186,6 +186,13 @@ type ToolsMessages struct {
 	SnippetBGDoneFmt          string
 	SnippetBGFailedFmt        string
 	SnippetShowBarHint        string
+	GlobalLoginCommand        string
+	GlobalLoginDescription    string
+	UseGlobalLogin            string
+	SnippetHost               string
+	SnippetUnbound            string
+	SnippetMissingHost        string
+	SnippetCancelled          string
 	SnippetLines              string
 	SnippetShortcut           string
 	SnippetShortcutNone       string
@@ -965,6 +972,7 @@ type ToolsMessages struct {
 	UpdateInstall                        string
 	UpdateInstallDescriptionFmt          string
 	UpdateDebDescriptionFmt              string
+	UpdateRPMDescriptionFmt              string
 	UpdateWhyNotUserInstall              string
 	UpdateWhyNotWritable                 string
 	UpdateWhyTranslocated                string

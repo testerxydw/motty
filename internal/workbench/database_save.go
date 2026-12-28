@@ -128,7 +128,7 @@ func (c *databaseSaveCoordinator) run() string {
 		c.rollback()
 		return fmt.Sprintf(m.ErrorSaveFmt, c.state.vaultErrorText(err))
 	}
-	if changes := changedSavedFields(c.before, c.state.lastSaved); len(changes) > 0 {
+	if changes := changedSavedFields(c.before, *c.state.lastSaved()); len(changes) > 0 {
 		c.state.configurationSaved(changes, false, false)
 	}
 	c.state.closeDatabaseWindowsForProfile(c.draft.Profile.ID)

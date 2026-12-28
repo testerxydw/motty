@@ -196,7 +196,7 @@ func (state *State) activateWindowTab(tab windowTab) bool {
 		if !state.activateWorkspace(layoutcore.WorkspaceID(tab.id)) {
 			return false
 		}
-		state.save()
+		state.saveNavigation()
 		return true
 	case windowTabDatabase:
 		return state.activateDatabaseTab(tab.id)

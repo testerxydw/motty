@@ -124,9 +124,8 @@ type commandPalette struct {
 	// saved preference and written back through setLocalShellsExpanded.
 	localShells bool
 	// connectExpanded are the host groups the new-tab picker's tree shows open,
-	// by fold key. It starts empty, so every group begins closed at startup, and
-	// the user's later folds are kept for the rest of the run. It belongs to the
-	// picker, not to the hosts page's own folds.
+	// by fold key. The picker remembers its own folds across restarts,
+	// independently of the hosts page.
 	connectExpanded map[string]bool
 	// snippets makes the list a picker of the saved snippets to send to the
 	// active terminal, opened from the terminal toolbar.
@@ -325,7 +324,7 @@ func (state *State) rebuildCommandPalette() {
 			if !full {
 				break
 			}
-			palette.addDetailed(fmt.Sprintf(messages.Tools.SnippetPaletteFmt, entry.Name), snippetDetail(&entry), hitSnippetSendList.At(index))
+			palette.addDetailed(fmt.Sprintf(messages.Tools.SnippetPaletteFmt, entry.Name), state.snippetTargetDetail(&entry), hitSnippetSendList.At(index))
 			last := &palette.entries[len(palette.entries)-1]
 			last.primary = entry.Name
 			last.pinyin = entry.Name
