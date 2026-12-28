@@ -83,7 +83,7 @@ for mirror in https://gh-proxy.com https://ghfast.top; do
 done
 if [ -n "$mirror_url" ]; then
 	git -C "$here" push "$mirror_url" "$branch" 2>&1 | sed "s/$token/***/g"
-	git -C "$here" fetch "$mirror_url" "$branch:refs/remotes/origin/$branch"
+	git -C "$here" fetch "$mirror_url" "$branch:refs/remotes/origin/$branch" 2>&1 | sed "s/$token/***/g"
 else
 	echo "==> push $branch via origin"
 	git -C "$here" push origin "$branch"
@@ -92,7 +92,12 @@ fi
 head=$(git -C "$here" rev-parse --short "$branch")
 
 echo "==> wait for Test deb run on $head"
-run_id=$(gh run list --repo "$repo" --workflow test-deb.yml --branch "$branch" --limit 1 --json databaseId,headSha,status --jq '.[] | select(.headSha|startswith("'"$head"'")) | .databaseId' | head -1)
+run_id=""
+for _ in $(seq 1 30); do
+	run_id=$(gh run list --repo "$repo" --workflow test-deb.yml --branch "$branch" --limit 5 --json databaseId,headSha,status --jq '.[] | select(.headSha|startswith("'"$head"'")) | .databaseId' | head -1)
+	[ -n "$run_id" ] && break
+	sleep 5
+done
 [ -n "$run_id" ] || { echo "no Test deb run for $head" >&2; exit 1; }
 echo "run $run_id"
 for _ in $(seq 1 120); do
