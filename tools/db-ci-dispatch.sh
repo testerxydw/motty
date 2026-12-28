@@ -75,7 +75,7 @@ mirror_url=""
 for mirror in https://gh-proxy.com https://ghproxy.net https://ghfast.top; do
 	probe="$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz"
 	if [ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 30 "$probe" 2>/dev/null)" = 200 ]; then
-		mirror_url="https://x-access-token:$(gh auth token)@$mirror/https://github.com/$repo.git"
+		mirror_url="$mirror/https://x-access-token:$(gh auth token)@github.com/$repo.git"
 		echo "==> push $branch via $mirror"
 		break
 	fi
