@@ -24,8 +24,9 @@ func TestNestedHostGroupsKeepIndependentViews(t *testing.T) {
 	if got := rowLabels(s); !equalLabels(got, []string{"group:A", "group:A/empty", "group:A/empty/leaf"}) {
 		t.Fatalf("empty folder lost its ancestors: %v", got)
 	}
+	hostRows := len(s.hostTreeRows) - len(s.database.hostPage.rows)
 	s.toggleHostSideGroup(s.hostGroupIndex("A"))
-	if len(s.hostTreeRows) != 3 || len(s.hostSideRows) != 2 || !s.hostSideRows[1].Branch {
+	if len(s.hostTreeRows)-len(s.database.hostPage.rows) != hostRows || len(s.hostSideRows) != 2 || !s.hostSideRows[1].Branch {
 		t.Fatal("navigation fold changed the main tree or lost its disclosure")
 	}
 }

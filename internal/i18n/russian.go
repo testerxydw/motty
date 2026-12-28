@@ -944,6 +944,7 @@ var russianMessages = Messages{
 		SyntaxAuto:             "Авто",
 		SyntaxPlain:            "Обычный текст",
 	},
+	Database: russianDatabase,
 	AIPanel: AIPanelMessages{
 		Target:                      "Целевое подключение",
 		TargetChoose:                "Выбрать подключение",
