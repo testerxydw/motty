@@ -320,6 +320,7 @@ func (state *State) activateDatabaseTab(id uint32) bool {
 func (state *State) requestCloseDatabaseTab(window *databaseWindow) {
 	if window != nil && state.databaseTabIndex(window.id) >= 0 {
 		window.close()
+		state.save()
 	}
 }
 

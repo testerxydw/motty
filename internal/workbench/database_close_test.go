@@ -37,6 +37,34 @@ func TestDatabaseTabsSurviveWindowClose(t *testing.T) {
 	}
 }
 
+// 关闭最后一个数据库标签也是一次用户选择：下一次启动不得再把它恢复出来。
+func TestClosedDatabaseTabStaysClosedAfterReload(t *testing.T) {
+	options := freshOptions(t)
+	options.StatePath = filepath.Join(filepath.Dir(options.KnownHostsPath), "config.db")
+	state := newTestState(t, options)
+	state.database.profiles = []databaseProfile{
+		{ID: "database_redis", Name: "Local", Kind: dbclient.Redis, Address: "127.0.0.1:6379"},
+	}
+	state.setActiveSection(sectionDatabases)
+	state.openDatabaseWindow(state.database.profiles[0])
+	window := state.activeDatabaseWindow()
+	if window == nil {
+		t.Fatal("the database tab did not open")
+	}
+	state.save()
+	state.requestCloseDatabaseTab(window)
+	if got := state.databaseTabCount(); got != 0 {
+		t.Fatalf("open database tabs = %d, want 0", got)
+	}
+	reloaded, _, err := loadState(options.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.DatabaseOpenTabs) != 0 {
+		t.Fatalf("closed database tab restored: %v", reloaded.DatabaseOpenTabs)
+	}
+}
+
 // 正在关闭的窗口不给标签栏换页：拆除时标签的销毁只是释放资源，不能改变前台
 // 标签，也不能因此触发一次保存。
 func TestAfterDatabaseTabClosedIsInertWhileClosing(t *testing.T) {
