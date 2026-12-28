@@ -1953,8 +1953,10 @@ func fromStored(stored store.StoredMessage) llm.Message {
 // running or waiting for approval, or the run could still append messages to
 // the history the edit truncates.
 func (state *State) aiCanTruncate() bool {
-	ai := &state.ai
-	return ai.run == nil && ai.pendingRun == nil && len(ai.approvals) == 0
+	ai := state.ai.aiConversation
+	// A window that never opened the assistant has no conversation yet: no
+	// message can be taken back then, and the pointer path still asks.
+	return ai != nil && ai.run == nil && ai.pendingRun == nil && len(ai.approvals) == 0
 }
 
 // aiCanEdit reports whether the edit action is offered: the conversation must

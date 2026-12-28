@@ -56,7 +56,7 @@ mkdir -p "$GOCACHE" "$GOPATH" "$GOTMPDIR"
 # 远端是依赖唯一来源；本地不播种 HOME 缓存，也不下载 toolchain 模块。
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
 export GOTOOLCHAIN=local
-export PATH="/home/dp25/.local/opt/go1.26.11/bin:$PATH"
+export PATH="${MOTTY_GO_TOOLCHAIN_DIR:-/home/dp25/.local/opt/go1.26.11/bin}:$PATH"
 
 set +e
 "$@"

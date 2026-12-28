@@ -358,6 +358,13 @@ func cleanSnippetLine(value string, limit int) string {
 	return value
 }
 
+// cleanSnippetCommand is cleanSnippetMultiline under the database's own limit,
+// so one bad record cannot make the library or the next save carry an
+// arbitrarily large statement.
+func cleanSnippetCommand(value string, limit int) string {
+	return cleanSnippetMultiline(value, limit)
+}
+
 // snippetFor is the snippet a chord sends, or -1; skip is one that does not count
 // (the one being edited).
 func (state *State) snippetFor(chord keymap.Chord, skip int) int {

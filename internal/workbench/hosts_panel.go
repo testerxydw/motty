@@ -266,6 +266,18 @@ func (state *State) rebuildHostsPanelRows() {
 	state.pruneHostsPanelBatch()
 }
 
+// hostsPanelRowsMatch reports whether the search left any row besides the
+// database placeholder: a host row, a group row or a matched profile.
+func (state *State) hostsPanelRowsMatch() bool {
+	panel := &state.hostsPanel
+	for _, row := range panel.rows {
+		if row.Kind != hostTreeDatabase {
+			return true
+		}
+	}
+	return false
+}
+
 // hostsPanelExpansionActions says which of expand-all and collapse-all would
 // change the panel. A text search keeps its matches visible, so the controls
 // stay disabled there. A protocol filter uses the panel's temporary folded paths
@@ -648,7 +660,6 @@ func (state *State) declareHostsPanelBodyAtDock(floating bool) {
 		searchRow.Children(func() {
 			input := ui.TextField(&panel.search, m.NavSearch, state.databaseSidebarSearchLabel(), ui.WithID(hitHostsPanelSearch)).
 				Icon(lucideIcons[iconSearch]).FontSize(metrics.FontSizeS).Height(28).Grow(1).MinWidth(0)
-				Icon(lucideIcons[iconSearch]).FontSize(metrics.FontSizeS).Height(28).Grow(1).MinWidth(0)
 			if panel.search.Text() != "" {
 				panel.hintOpen = false
 				input = input.Action(lucideIcons[iconClose], m.SearchClear)
@@ -731,6 +742,13 @@ func (state *State) declareHostsPanelBodyAtDock(floating bool) {
 // while the catalog is empty or the search finds nothing.
 func (state *State) declareHostsPanelBody(panel *hostsPanel, preview quickConnectPreview) {
 	m, pal := state.messages, state.pal
+	// A search that names a connectable target but matches no row is only ever
+	// the database placeholder: the catalog keeps its virtual group there. The
+	// quick-connect card is the useful body then, the way it stands in for an
+	// empty catalog.
+	if len(panel.rows) != 0 && preview.isTemporary && !state.hostsPanelRowsMatch() {
+		panel.rows = nil
+	}
 	if len(panel.rows) == 0 {
 		if preview.isTemporary {
 			sub := fmt.Sprintf(m.QuickConnectHint.EmptySubFmt, preview.protocolLabel)
