@@ -71,18 +71,24 @@ grep -n 'DatabaseIndex\|hostTreeDatabase' "$here/internal/workbench/host_catalog
 	exit 1
 }
 
+token=$(gh auth token)
 mirror_url=""
-for mirror in https://gh-proxy.com https://ghproxy.net https://ghfast.top; do
-	probe="$mirror/https://github.com/$repo/archive/refs/heads/$branch.tar.gz"
-	if [ "$(curl -sL -o /dev/null -w '%{http_code}' -r 0-0 --connect-timeout 6 --max-time 30 "$probe" 2>/dev/null)" = 200 ]; then
-		mirror_url="$mirror/https://x-access-token:$(gh auth token)@github.com/$repo.git"
+for mirror in https://gh-proxy.com https://ghfast.top; do
+	candidate="$mirror/https://x-access-token:$token@github.com/$repo.git"
+	if timeout 20 git -C "$here" ls-remote "$candidate" "refs/heads/$branch" >/dev/null 2>&1; then
+		mirror_url=$candidate
 		echo "==> push $branch via $mirror"
 		break
 	fi
 done
-[ -n "$mirror_url" ] || { echo "no reachable mirror for $repo/$branch; try direct push" >&2; exit 1; }
-git -C "$here" push "$mirror_url" "$branch"
-git -C "$here" fetch "$mirror_url" "$branch:refs/remotes/origin/$branch"
+if [ -n "$mirror_url" ]; then
+	git -C "$here" push "$mirror_url" "$branch" 2>&1 | sed "s/$token/***/g"
+	git -C "$here" fetch "$mirror_url" "$branch:refs/remotes/origin/$branch"
+else
+	echo "==> push $branch via origin"
+	git -C "$here" push origin "$branch"
+	git -C "$here" fetch origin "$branch:refs/remotes/origin/$branch"
+fi
 head=$(git -C "$here" rev-parse --short "$branch")
 
 echo "==> wait for Test deb run on $head"
