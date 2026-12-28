@@ -23,6 +23,23 @@ type HostGroupMessages struct {
 	KeepParentFmt, KeepUngrouped                  string
 }
 
+// QuickConnectHintMessages holds copy for the host search bar's quick-connect
+// syntax popover and empty-state direct-connect prompt.
+type QuickConnectHintMessages struct {
+	Trigger        string
+	Title          string
+	Subtitle       string
+	EmptyTitle     string
+	EmptySubFmt    string
+	EmptyActionFmt string
+	DescSSH        string
+	DescSSHPort    string
+	DescSFTP       string
+	DescTelnet     string
+	DescRDP        string
+	DescVNC        string
+}
+
 // Language selects one catalog entry.
 type Language uint8
 
@@ -152,7 +169,10 @@ type Messages struct {
 	NavDebug                  string
 	NavSearch                 string
 	SearchPlaceholder         string
+	SearchPlaceholderCompact  string
 	SearchClear               string
+	ConnectWithProtocolFmt    string
+	QuickConnectHint          QuickConnectHintMessages
 	CommandPaletteTitle       string
 	CommandPalettePlaceholder string
 	CommandPaletteEmpty       string
@@ -675,6 +695,7 @@ type Messages struct {
 	SSHUsernameNeededTitle                   string
 	SSHUsernameNeededBody                    string
 	SSHUsernamePromptDescription             string
+	SSHUsernameOnceDescription               string
 	SSHUsernamePromptTitleFmt                string
 	ErrSSHUsernameRequired                   string
 	TipSFTPClose                             string
@@ -693,6 +714,7 @@ type Messages struct {
 	CopyConnectionName                       string
 	CopyCommandBlock                         string
 	CopySessionID                            string
+	CopySSHConnectionInfo                    string
 	CopyConnectionInfoWithPassword           string
 	CopyPassword                             string
 	CopyInfoFieldName                        string
@@ -870,6 +892,7 @@ type Messages struct {
 	FieldUserPlaceholder    string
 	FieldUserDefaultFmt     string
 	FieldUserAskedOnConnect string
+	HostPromptUsername      string
 	FieldPassword           string
 	FieldPasswordHint       string
 	FieldPasswordKeepHint   string
