@@ -4109,6 +4109,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 	if result, handled := state.paneTitleMenuPointer(event); handled {
 		return result
 	}
+	if result, handled := state.paneTabsDoubleClick(event); handled {
+		return result
+	}
 	if !state.databaseTabMenuOpen() {
 		if result, handled := state.tabMiddlePointer(event); handled {
 			return result
