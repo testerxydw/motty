@@ -634,6 +634,8 @@ type Messages struct {
 	HideSecret                               string
 	SettingsGroupSecurity                    string
 	SettingsVault                            string
+	SettingsVaultContents                    string
+	VaultSSHAgentShellCopied                 string
 	SettingsVaultDescriptionFmt              string
 	SettingsVaultDescriptionLockedFmt        string
 	SettingsVaultEmpty                       string
@@ -681,6 +683,12 @@ type Messages struct {
 	VaultSSHAgentDescription                 string
 	VaultSSHAgentActiveFmt                   string
 	VaultSSHAgentStartFailedFmt              string
+	VaultSSHAgentShellTestReady              string
+	VaultSSHAgentShellTestRunning            string
+	VaultSSHAgentShellTestEmpty              string
+	VaultSSHAgentShellTestButton             string
+	VaultSSHAgentShellCopyButton             string
+	VaultSSHAgentShellSelect                 string
 	VaultSSHAgentConfirmTitle                string
 	VaultSSHAgentConfirmFmt                  string
 	VaultSSHAgentAllow                       string
@@ -1283,6 +1291,7 @@ type Messages struct {
 	PasswordHint                   string
 	PasswordHintUnsaved            string
 	PasswordRetry                  string
+	PasswordRetryAutofill          string
 	PasswordRetryFactor            string
 	StatusConnectedFmt             string
 	StatusConnectFailed            string
@@ -1457,6 +1466,8 @@ type Messages struct {
 	KeyGenerateDescription      string
 	KeyGenerateNamePlaceholder  string
 	KeyGeneratePassphraseLabel  string
+	KeyGenerateSavePassphrase   string
+	KeyGenerateSaveDescription  string
 	KeyGenerateSubmit           string
 	KeyNameRequired             string
 	KeyInvalidTextFmt           string
