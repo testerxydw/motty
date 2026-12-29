@@ -547,8 +547,9 @@ type State struct {
 	// clipboardDirty says the system clipboard changed since the desktop
 	// sessions were last offered it. It is set from any goroutine
 	// (ClipboardChanged) and cleared on the window's thread (Wake).
-	clipboardDirty atomic.Bool
-	clipboardHold  desktopClipboardHold
+	clipboardDirty      atomic.Bool
+	clipboardHold       desktopClipboardHold
+	clipboardImageCache desktopClipboardImageCache
 	// desktopPromise is the clipboard file promise when this window is not in
 	// a group; a grouped window uses the group's copy.
 	desktopPromise desktopPromisedClipboard
@@ -1668,6 +1669,7 @@ type State struct {
 	sshUsernamePrompt           sshUsernamePrompt
 	clipboardRequest            remoteClipboardRequest
 	autofillRules               autofillUI
+	bitwarden                   bitwardenState
 	triggers                    triggerUI
 	credentialForm              credentialUI
 	proxyProfileForm            proxyProfileUI
@@ -3299,6 +3301,10 @@ func (state *State) endSession(id uint32, keepPane bool) {
 	// so the terminal PhaseClosed is never observed; the row is finalized here.
 	state.finishSessionLog(session, sessionlog.StatusEnded, sessionlog.ReasonUserClosed)
 	state.cancelReconnect(session)
+	state.stopBitwardenLookup(session.ID)
+	if state.bitwarden.unlockSession == session.ID {
+		state.stopBitwardenUnlock()
+	}
 	state.stopSessionForwards(session.ID, false)
 	if session.term != nil {
 		// Closing removes the session before the next pump can report shell
@@ -3795,6 +3801,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		}
 		if parsed.interactiveOnly {
 			chosen.InteractiveOnly = true
+			chosen.InteractiveSFTP = parsed.interactiveSFTP && !chosen.DeviceConsole
 		}
 		if parsed.idleKeepAlive > 0 {
 			chosen.IdleKeepAlive = parsed.idleKeepAlive
@@ -3840,7 +3847,7 @@ func (state *State) connectParsedInScope(parsed connection, allowed func(Host) b
 		Protocol: parsed.protocol, Terminal: parsed.terminal, ViaSSH: parsed.viaSSH,
 		AlternateShell: parsed.alternateShell,
 		DesktopWidth:   parsed.desktopSize.width, DesktopHeight: parsed.desktopSize.height,
-		InteractiveOnly: parsed.interactiveOnly, FTPMode: parsed.ftpMode, quickConnect: parsed.quickConnect,
+		InteractiveOnly: parsed.interactiveOnly, InteractiveSFTP: parsed.interactiveSFTP, FTPMode: parsed.ftpMode, quickConnect: parsed.quickConnect,
 	}
 	state.setLinkPassword(&adhoc, parsed.password)
 	adhoc.applyNewHostDefaults()
@@ -4995,7 +5002,7 @@ func (state *State) openHostSession(host Host) *Session {
 			// policy it dialed with, even after the saved host has been edited.
 			algoMode, algoList := host.savedAlgo()
 			if (host.isSSH() && host.ID != localHostID || host.isDesktop()) && (session.dialedAlgoMode != algoMode || session.dialedAlgoList != algoList ||
-				(host.isSSH() && (session.interactiveOnly != host.InteractiveOnly || session.deviceConsole != host.DeviceConsole)) ||
+				(host.isSSH() && (session.interactiveOnly != host.InteractiveOnly || session.interactiveSFTP != host.InteractiveSFTP || session.deviceConsole != host.DeviceConsole)) ||
 				!session.reuseOptions.Equal(host.SSHOptions) ||
 				session.dialedHostAuth != host.Auth ||
 				session.dialedHostIdentity != host.Identity ||
