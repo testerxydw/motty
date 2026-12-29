@@ -2882,6 +2882,7 @@ var englishTools = ToolsMessages{
 	PinToInput:          "Pin to command input",
 	UnpinFromInput:      "Unpin",
 	LoadDraft:           "Insert into draft",
+	ReplaceDraft:        "Replace draft",
 	CommandInputHint:    "Enter a command, Enter to send, Shift + Enter for a new line",
 	CommandsBarShow:     "Show snippets bar",
 	CommandsPlacement:   "Snippets position",
