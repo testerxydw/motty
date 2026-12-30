@@ -440,6 +440,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsGeneral, m.SettingsWorkspaceMaxPanes, m.SettingsWorkspaceMaxPanesDescription)
 	row(settingsGeneral, m.SettingsFileRenameOnClick, m.SettingsFileRenameOnClickDescription)
 	row(settingsGeneral, m.SettingsRDPConfirmFiles, m.SettingsRDPConfirmFilesDescription)
+	row(settingsGeneral, m.SettingsSearchMode, m.SettingsSearchModeDescription)
 	if state.options.D3D11Renderer {
 		rowSearch(settingsGeneral, m.SettingsD3D11Memory, m.SettingsD3D11MemoryDescription, "graphics GPU memory")
 	}
@@ -954,6 +955,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	group(settingsMCP, ai.MCPSecPermissions, ai.MCPSecPermissions, "")
 	row(settingsMCP, ai.MCPMode, ai.MCPModeDesc)
 	if !browserPlatform() {
+		row(settingsMCP, ai.MCPQuietApproval, ai.MCPQuietApprovalDesc)
 		row(settingsMCP, ai.AgentMode, ai.AgentModeDesc)
 		rowSearch(settingsMCP, ai.MCPHostTerminals, ai.MCPHostTerminalsDesc, "terminal_sudo_exec terminal_shell_open terminal_shell_send")
 	}

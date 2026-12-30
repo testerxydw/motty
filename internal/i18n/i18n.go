@@ -369,6 +369,10 @@ type Messages struct {
 	SettingsFileRenameOnClickDescription      string
 	SettingsRDPConfirmFiles                   string
 	SettingsRDPConfirmFilesDescription        string
+	SettingsSearchMode                        string
+	SettingsSearchModeDescription             string
+	SettingsSearchModeFuzzy                   string
+	SettingsSearchModeExact                   string
 	SettingsOutputAlertsDescription           string
 	SettingsTabOrientation                    string
 	SettingsHorizontalTabWidth                string
@@ -1899,6 +1903,7 @@ type Messages struct {
 	ConnDetailJumpReadyFmt     string
 	ConnDetailServerFmt        string
 	ConnDetailKnownHost        string
+	ConnDetailAutoTrustedFmt   string
 	ConnDetailKeyAskFmt        string
 	ConnDetailAgent            string
 	ConnDetailKeyPassphraseFmt string

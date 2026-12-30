@@ -135,6 +135,9 @@ const (
 	// reconnect arrow, which dials the same one again.
 	iconSwitchConnection
 	iconLocalProxy
+	// iconPortForwards is the toolbar's button for the session's forwards, which
+	// can sit next to iconSwitchConnection.
+	iconPortForwards
 	// The solid folders mark a group in the host trees, open or closed.
 	iconFolderSolid
 	iconFolderSolidOpen
@@ -4022,6 +4025,7 @@ var lucideIcons = [...]gfx.Icon{
 	iconNotebook:            icons.Notebook,
 	iconSnippets:            icons.Zap,
 	iconLocalProxy:          icons.Waypoints,
+	iconPortForwards:        icons.Route,
 	iconSFTPTransfer:        icons.SftpTransfer,
 	iconSFTPBrowseSync:      icons.SftpSync,
 	iconSFTPProfiles:        icons.SftpProfiles,
