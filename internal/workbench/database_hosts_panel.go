@@ -299,7 +299,10 @@ func (state *State) appendDatabaseHostsPanelRows(panel *hostsPanel, words []stri
 	sidebar := &state.database.sidebar
 	sidebar.rows = sidebar.rows[:0]
 	sidebar.first = -1
-	if !state.databaseSidebarShowsDatabases() {
+	// The connected-only filter is about live sessions: saved database
+	// profiles are bookmarks, not connections, so they stand aside with the
+	// disconnected hosts.
+	if !state.databaseSidebarShowsDatabases() || panel.connectedOnly {
 		sidebar.count = 0
 		return
 	}
