@@ -44,14 +44,30 @@ type terminalPrimaryOwner struct {
 }
 
 // terminalBlockModifiers is the chord held to start a block selection, by the
-// platform's own terminal: Option on macOS (Terminal), Alt on Windows (Windows
-// Terminal), and Ctrl+Alt on Linux (Konsole and Ghostty), where a window
-// manager usually takes Alt+drag for moving the window.
+// platform's own terminal: Option on macOS (Terminal) and Alt on Windows
+// (Windows Terminal). On Linux Konsole and Ghostty take Ctrl+Alt, because a
+// window manager often owns Alt+drag for moving the window; WindTerm still
+// answers Alt+drag there (issue #4575), so on Linux Alt starts a rectangle too
+// and Ctrl+Alt keeps working for the muscle memory the other terminals taught.
 func terminalBlockModifiers() gfx.Modifiers {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		return gfx.ModifierAlt
 	}
 	return gfx.ModifierControl | gfx.ModifierAlt
+}
+
+// terminalBlockChord reports whether modifiers ask for a block selection. Alt
+// is the heart of the chord on every platform; on Linux Control may ride
+// along, so both Alt and Ctrl+Alt draw a rectangle there. Shift is the
+// selection's own stretch gesture and rides along with the chord the way it
+// always has; anything else would surprise.
+func terminalBlockChord(modifiers gfx.Modifiers) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return modifiers&gfx.ModifierAlt != 0
+	}
+	modifiers &^= gfx.ModifierShift
+	return modifiers&gfx.ModifierAlt != 0 &&
+		modifiers&^(gfx.ModifierAlt|gfx.ModifierControl) == 0
 }
 
 // selectionUnit is the granularity a drag snaps to.
@@ -796,7 +812,7 @@ func (state *State) terminalPointer(session *Session, event gfx.PointerEvent) gf
 		// keeps it unless Shift above took the press back. The press starts the
 		// rectangle and the drag that continues it keeps the same mode; a press
 		// that never moves is still a click, links included.
-		if chord := terminalBlockModifiers(); event.Modifiers&chord == chord {
+		if terminalBlockChord(event.Modifiers) {
 			state.expandTerminalCommands(terminal)
 			if linksEnabled && event.Button == gfx.PointerButtonPrimary {
 				linkChanged = terminal.links.press(terminal.screen, linkPosition) || linkChanged

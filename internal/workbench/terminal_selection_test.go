@@ -1690,6 +1690,34 @@ func TestBlockPressWithoutADragStaysAClick(t *testing.T) {
 	}
 }
 
+// WindTerm answers Alt+drag with a rectangle on Linux too (issue #4575), so a
+// plain Alt drag selects one, Ctrl+Alt keeps working, and an extra modifier
+// beyond those stays out of the way.
+func TestAltDragStartsABlockSelectionOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the extra Alt chord is Linux's own")
+	}
+	state, session, geometry := selectionState()
+	session.term.write([]byte("name    value\r\nalpha   1234\r\nbeta    5678\r\n"))
+
+	blockGesture(state, session, geometry, gfx.ModifierAlt, [2]int{0, 8}, [2]int{2, 12})
+	if got := selectedText(session); got != "value\n1234\n5678" {
+		t.Fatalf("Alt drag selected %q", got)
+	}
+
+	session.term.selection.clear()
+	blockGesture(state, session, geometry, gfx.ModifierControl|gfx.ModifierAlt, [2]int{0, 8}, [2]int{2, 12})
+	if got := selectedText(session); got != "value\n1234\n5678" {
+		t.Fatalf("Ctrl+Alt drag selected %q", got)
+	}
+
+	session.term.selection.clear()
+	blockGesture(state, session, geometry, gfx.ModifierAlt|gfx.ModifierMeta, [2]int{0, 8}, [2]int{2, 12})
+	if session.term.selection.block {
+		t.Fatal("Alt+Super drag drew a rectangle")
+	}
+}
+
 func TestBlockSelectionYieldsToProgramsUsingTheMouse(t *testing.T) {
 	state, session, geometry := selectionState()
 	shell := &fakeShell{}
