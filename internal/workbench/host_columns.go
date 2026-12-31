@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/vivaui/viva/components"
@@ -27,6 +28,25 @@ const (
 )
 
 type hostColumnWidths [hostColCount]float32
+
+// UnmarshalJSON keeps a saved width list only when it names every column this
+// build shows. A list saved by a build with fewer columns (the account column
+// was appended last) would otherwise zero-fill its missing slot and replay old
+// fits on every paint, so a drag never appears to stick. Such a list reads as
+// absent, and the header opens at its defaults. A malformed element still
+// fails the decode.
+func (w *hostColumnWidths) UnmarshalJSON(data []byte) error {
+	var list []float32
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	if len(list) != hostColCount {
+		*w = hostColumnWidths{}
+		return nil
+	}
+	copy(w[:], list)
+	return nil
+}
 
 type hostListColumns struct {
 	chosen, widths, minimum  hostColumnWidths
