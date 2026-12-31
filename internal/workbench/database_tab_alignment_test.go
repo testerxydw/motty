@@ -946,7 +946,7 @@ func TestDatabaseTabDoubleClickFollowsSetting(t *testing.T) {
 	}
 }
 
-func TestDatabaseTabHintGuardUsesTooltipGap(t *testing.T) {
+func TestDatabaseTabHintGuardUsesTooltipQuietStrip(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	openEmptyTab(state)
 	window := databaseTabFixture(t, state, 5201, "Local", "app")
@@ -976,8 +976,8 @@ func TestDatabaseTabHintGuardUsesTooltipGap(t *testing.T) {
 		t.Fatalf("no gap before close: title=%v close=%v", title, closeHit.Bounds)
 	}
 	state.Pointer(gfx.PointerEvent{Kind: gfx.PointerMove, Device: gfx.PointerMouse, Target: id, X: gapX, Y: title.Y + title.Height/2})
-	if state.chrome.bar.tooltipGapTab != id {
-		t.Fatalf("tooltip gap = %v, want %v", state.chrome.bar.tooltipGapTab, id)
+	if state.chrome.bar.tooltipQuietTab != id {
+		t.Fatalf("tooltip quiet strip = %v, want %v", state.chrome.bar.tooltipQuietTab, id)
 	}
 	var gapCanvas gfx.Canvas
 	state.Paint(&gapCanvas, size)
@@ -986,11 +986,11 @@ func TestDatabaseTabHintGuardUsesTooltipGap(t *testing.T) {
 		t.Fatal("database tab hit missing in gap paint")
 	}
 	if hit.Hint != "" {
-		t.Fatalf("Hint = %q in the tooltip gap, want empty", hit.Hint)
+		t.Fatalf("Hint = %q in the tooltip quiet strip, want empty", hit.Hint)
 	}
 	state.Pointer(gfx.PointerEvent{Kind: gfx.PointerMove, Device: gfx.PointerMouse, Target: id, X: title.X, Y: title.Y + title.Height/2})
-	if state.chrome.bar.tooltipGapTab == id {
-		t.Fatal("leaving the tooltip gap kept it set")
+	if state.chrome.bar.tooltipQuietTab == id {
+		t.Fatal("leaving the tooltip quiet strip kept it set")
 	}
 	var contentCanvas gfx.Canvas
 	state.Paint(&contentCanvas, size)
