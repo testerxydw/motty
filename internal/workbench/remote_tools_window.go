@@ -74,7 +74,7 @@ func (w *remoteToolsWindow) subtitle() string {
 	sub := w.session.Title
 	if w.session.Address != "" && w.session.Address != w.session.Title {
 		if sub != "" {
-			sub += " · " + w.session.Address
+			sub += " (" + w.session.Address + ")"
 		} else {
 			sub = w.session.Address
 		}
@@ -222,7 +222,7 @@ func (w *remoteToolsWindow) configWithBounds(width, height int, origin *gfx.Poin
 	gen := w.windowGen
 	title := w.windowTitle()
 	if sub := w.subtitle(); sub != "" {
-		title += " · " + sub
+		title = sub + " — " + title
 	}
 	base := app.Config{
 		Title: title,
@@ -331,6 +331,7 @@ func (w *remoteToolsWindow) bind(owner *State, source *Session) {
 	w.session.dialedProtocol = source.dialedProtocol
 	w.session.serverVersion = source.serverVersion
 	w.session.sudoCommands, w.session.sudoPassword = source.sudoCommands, source.sudoPassword
+	w.session.containerToolOverride = source.containerToolOverride
 	// The widths belong to the workbench presenting the session, so a window
 	// that moves to another workbench follows that workbench's sizes.
 	w.ui.remote.columnWidths = &owner.remoteColumnWidths

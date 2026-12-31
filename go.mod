@@ -17,6 +17,7 @@ require (
 	github.com/pkg/sftp v1.13.11
 	github.com/redis/go-redis/v9 v9.24.0
 	github.com/refraction-networking/utls v1.8.2
+	github.com/saintfish/chardet v0.0.0-20230101081208-5e3ef4b5456d
 	github.com/shibukawa/hwmediacodec v0.6.0
 	github.com/vivaui/viva v0.0.0
 	github.com/zkrebbekx/go-mermaid v0.4.3

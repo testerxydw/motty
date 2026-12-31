@@ -20,6 +20,9 @@ import (
 
 const sectionCardMargin = float32(7)
 
+// sectionHeaderInset aligns the headers of the hosts and workspace pages.
+const sectionHeaderInset = float32(22)
+
 // workspaceBorder is the hairline the workspace slot draws around the page a
 // section paints, and the inset that keeps that page's content inside it.
 const workspaceBorder = float32(1)
@@ -405,7 +408,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	workspaceSlot := chrome.workspaceSlot
 	state.paintWindowBarParts(canvas, geometry.area)
 	state.paintWindowBarScrollbar(canvas)
-	if !fullPage && chrome.lockup != (ui.Box{}) {
+	if chrome.lockup != (ui.Box{}) {
 		state.paintLockup(canvas, chrome.lockup.Rect())
 	}
 
@@ -521,9 +524,10 @@ func (state *State) sectionCardLeft() float32 {
 	return sectionCardMargin
 }
 
-// With no neighboring panel, Settings and Hosts can meet the window edges.
+// Settings can meet the window edges when the navigation rail is visible and
+// the assistant is closed.
 func (state *State) sectionFullBleed() bool {
-	return (state.activeSection == sectionSettings || state.paintsHostsPage()) && state.navigationRailShown() && !state.aiPanelVisible()
+	return state.activeSection == sectionSettings && state.navigationRailShown() && !state.aiPanelVisible()
 }
 
 // sectionCardBottom is the margin under the section card.
@@ -558,6 +562,9 @@ const (
 	barDragGap = float32(28)
 	barTabMin  = float32(96)
 	barTabMax  = float32(170)
+	// tabCloseQuiet limits the part of the spacer immediately before Close
+	// where the hover tooltip stays hidden.
+	tabCloseQuiet = float32(10)
 )
 
 // tabGlideMotion is how a horizontal tab slides to the place its neighbours'
@@ -582,7 +589,7 @@ type windowBar struct {
 	title           ui.Box
 	titleLabel      string
 	tabs            []barTab
-	tooltipGapTab   gfx.ID
+	tooltipQuietTab gfx.ID
 }
 
 // tabBadgeSpec is a tab's optional icon and ink for its badge. It is neutral
@@ -593,18 +600,18 @@ type tabBadgeSpec struct {
 }
 
 type barTab struct {
-	badgeSpec    *tabBadgeSpec
-	badge, light ui.Box
-	box          ui.Box // the tab's place, for a file drag looking for a target
-	keepLabelEnd bool
-	foreground   gfx.Color
-	title        ui.Box
-	output       outputAlertKind
-	program      programAlertKind
-	label        string
-	number       string // the tab's number, empty for a tab no number key reaches
-	workspace    layoutcore.WorkspaceInfo
-	fileSession  uint32
+	badgeSpec            *tabBadgeSpec
+	badge, light, spacer ui.Box
+	box                  ui.Box // the tab's place, for a file drag looking for a target
+	keepLabelEnd         bool
+	foreground           gfx.Color
+	title                ui.Box
+	output               outputAlertKind
+	program              programAlertKind
+	label                string
+	number               string // the tab's number, empty for a tab no number key reaches
+	workspace            layoutcore.WorkspaceInfo
+	fileSession          uint32
 	// settings marks the settings page's tab, which has no session or workspace.
 	settings     bool
 	document     bool
@@ -793,12 +800,6 @@ func (state *State) retryWindowPage() {
 	state.beginMenus()
 }
 
-// windowRendererConfig applies the device's choice when Viva creates a renderer.
-func (state *State) windowRendererConfig(config app.Config) app.Config {
-	config.D3D11LowMemoryUploads = state.options.D3D11Renderer && state.d3d11LowMemoryUploads
-	return config
-}
-
 // CanvasConfig attaches Viva's page routes and clipboard to the workbench's
 // own painter. Both the native window and the browser host use this page.
 func (state *State) CanvasConfig(base app.Config) app.Config {
@@ -813,7 +814,7 @@ func (state *State) CanvasConfig(base app.Config) app.Config {
 // window's Paint stays its own, because it also paints the panes, the docks and
 // the bodies the page only lays out.
 func (state *State) WindowConfig(base app.Config) app.Config {
-	config := state.CanvasConfig(state.windowRendererConfig(base))
+	config := state.CanvasConfig(base)
 	if state.options.TerminalTransparency {
 		if state.options.DynamicWindowTransparency {
 			config.WindowTransparency = func() bool {
@@ -872,6 +873,7 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 	}
 	deactivate := config.OnDeactivate
 	config.OnDeactivate = func() gfx.EventResult {
+		state.cancelCtrlCArm()
 		state.tabHover = windowTabHover{}
 		state.appLockWindowDeactivated()
 		state.setMenuBarTerminalInput(false)
@@ -889,11 +891,20 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 		}
 		return gfx.EventResult{}
 	}
+	focusLost := config.OnFocusLost
+	config.OnFocusLost = func() gfx.EventResult {
+		state.cancelCtrlCArm()
+		if focusLost != nil {
+			return focusLost()
+		}
+		return gfx.EventResult{}
+	}
 	// A lock may arrive between the previous paint and the next input. Do not
 	// let a stale business control in the page consume that event before the
 	// workbench handler can check the profile lock.
 	key, shortcut, pointer, input := config.OnKey, config.OnShortcut, config.OnPointer, config.TextInput
 	config.OnKey = func(event gfx.KeyEvent) gfx.EventResult {
+		state.observeCtrlCKey(event)
 		if state.modal == modalAppLock && state.appLockBusy() {
 			return gfx.EventResult{Handled: true}
 		}
@@ -912,12 +923,16 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 		return result
 	}
 	config.OnShortcut = func(event gfx.KeyEvent) gfx.EventResult {
+		state.observeCtrlCKey(event)
 		if state.appAccessBlocked() || state.modal == modalAppLock {
 			return state.Shortcut(event)
 		}
 		return shortcut(event)
 	}
 	config.OnPointer = func(event gfx.PointerEvent) gfx.EventResult {
+		if event.Kind == gfx.PointerDown {
+			state.cancelCtrlCArm()
+		}
 		if state.modal == modalAppLock && state.appLockBusy() {
 			return gfx.EventResult{Handled: true}
 		}
@@ -953,6 +968,7 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 // the wheel over its backdrop: the panel keeps still behind it, as it did when
 // its list was painted by hand and the window's own handler saw the event first.
 func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
+	state.cancelCtrlCArm()
 	state.tabHover = windowTabHover{}
 	if state.appAccessBlocked() {
 		return gfx.EventResult{Handled: true}
@@ -1102,26 +1118,35 @@ func (state *State) declareShell() {
 	root.Children(func() {
 		state.declareWindowBar(&chrome.bar, false, chrome.shellBackdrop, chrome.shellGeometry, chrome.shellScroll)
 		if chrome.shellFullPage {
+			if state.verticalTabsInRail() && !state.verticalTabs.autoHide {
+				ui.Row().Grow(1).Shrink(1).Children(state.declareNavigation)
+			}
 			return
 		}
 		ui.Row().Grow(1).Shrink(1).MarginSides(0, 0, state.toolbarDockBottomReserve(false), 0).Children(func() {
-			ui.Slot().Width(state.toolbarDockSideReserveFor(true, false)).Shrink(0)
-			cardLeft := float32(0)
+			leftDock := state.toolbarDockSideReserveFor(true, false)
+			if state.tabOrientation != tabsVertical {
+				ui.Slot().Width(leftDock).Shrink(0)
+			}
 			if state.navigationRailShown() {
 				state.declareNavigation()
-			} else {
+			}
+			if state.tabOrientation == tabsVertical {
+				ui.Slot().Width(leftDock).Shrink(0)
+			}
+			cardLeft := float32(0)
+			if !state.navigationRailShown() {
 				cardLeft = sectionCardMargin
 			}
 			ground, edge := pal.workspace, pal.windowStroke
 			if fullBleed {
 				edge = pal.line
-				if !pal.customApplicationColors && !pal.fromTerminalScheme {
-					if pal.dark {
-						ground = gfx.RGB(25, 28, 33)
-					} else if state.paintsHostsPage() {
-						ground = gfx.RGB(255, 255, 255)
-					}
+				if pal.dark && !pal.customApplicationColors && !pal.fromTerminalScheme {
+					ground = gfx.RGB(25, 28, 33)
 				}
+			}
+			if state.paintsHostsPage() && !pal.dark && !pal.customApplicationColors && !pal.fromTerminalScheme {
+				ground = pal.surface
 			}
 			workspace := ui.Slot().Grow(1).MarginSides(0, chrome.shellCardRight, chrome.shellCardBottom, cardLeft+chrome.shellCardAssistant).
 				Radius(cardRadius).Border(workspaceBorder, edge).Background(state.applicationGround(ground))
@@ -1165,8 +1190,7 @@ func (state *State) declareShell() {
 		} else {
 			state.declareDocumentTab()
 		}
-		// The sidebar is an overlay over the full-page workspace: it paints on
-		// the pane-chrome band and blocks presses on its blank surface.
+		// Only the auto-hiding sidebar needs to expand over the workspace.
 		state.declareVerticalTabsOverlay()
 	}
 	// The connection monitor's panel is part of this page too: a drawer at
@@ -1535,8 +1559,9 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 	// Every tab shows its full name as a tooltip on hover, so a long, elided
 	// label (a deep path or a long host label among many tabs) stays readable.
 	// The shared hover tooltip paints Hit, so naming it here is all it takes.
+	// Editing leaves the name to the field, and the spacer's quiet strip
+	// yields to Close.
 	if !editing && state.tabHintAllowed(id) {
-		// Keep the keyboard hint even when the pointer is on the spacer.
 		tabOptions.Hint = state.workspaceTabHint(workspace, label, entry.number)
 	}
 	if editing {
@@ -1605,7 +1630,7 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 		}
 		entry.light = ui.Slot().Size(9, 20).MarginSides(0, 0, 0, 7)
 		if !vertical {
-			ui.Spacer()
+			entry.spacer = ui.Spacer()
 		}
 		if !active && !hovered {
 			ui.Slot().Size(20, 20)
@@ -2383,14 +2408,22 @@ type hostToggleBoxes struct {
 // both shows less of the list and never none of the sessions.
 func (state *State) declareNavigation() {
 	m := state.messages
-	ui.Column().Width(navigationWidth).Shrink(0).Children(func() {
+	width := state.navigationRailWidth()
+	sidebar := ui.Column().Width(width).Shrink(0).FillHeight()
+	if state.chrome.shellFullPage {
+		sidebar.Background(state.wallpaperSurface(state.pal.shell))
+	}
+	sidebar.Children(func() {
 		// The logo with the name beside it, painted into this slot after layout.
-		if !state.appNavigationPagesHidden() {
+		if !state.chrome.shellFullPage && !state.appNavigationPagesHidden() {
 			width, height := state.lockupDimensions()
 			state.chrome.lockup = ui.Slot().Size(width, height).MarginSides(15, 0, 20, 0).Self(ui.Center)
 		}
 		if state.verticalTabsInRail() {
-			state.declareVerticalTabsNav()
+			state.declareVerticalTabsNav(width)
+			if !state.verticalTabs.autoHide {
+				state.verticalTabsGripSlot().Right(0)
+			}
 		} else {
 			// A window shorter than every page row shows the rows it has room
 			// for and scrolls to the rest, leaving the logo above and Settings
@@ -2400,7 +2433,7 @@ func (state *State) declareNavigation() {
 		// Above the Settings, at the bottom of the sidebar, the lock when the
 		// application has one. A dev build also puts the component gallery there
 		// (see devDeclareNavigation).
-		if state.appNavigationPagesHidden() {
+		if state.chrome.shellFullPage || state.appNavigationPagesHidden() {
 			return
 		}
 		if state.appLockEnabled() {
@@ -2554,11 +2587,10 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 	// rather than the other way round: a label that is wider than expected (a
 	// heavier or wider font) must not slide a button under its neighbour.
 	const (
-		toolbarMargin = float32(18)  // the toolbar row's own margin inside the section card
-		buttonGap     = float32(10)  // the air between the search box and the buttons
-		searchLeast   = float32(140) // the narrowest the search box stays a search box at
-		rowPad        = float32(18)
-		actionGap     = float32(4)
+		buttonGap   = float32(10)  // the air between the search box and the buttons
+		searchLeast = float32(140) // the narrowest the search box stays a search box at
+		rowPad      = float32(18)
+		actionGap   = float32(4)
 	)
 	viewControlsWidth := float32(82 + 6 + 26 + 6 + 26 + 6 + 26)
 	var plan hostsHeaderPlan
@@ -2574,7 +2606,7 @@ func (state *State) hostsHeaderPlan(canvas *gfx.Canvas, layout hostsLayout) host
 		buttonGap + toolbarButtonWidth(canvas, m.LocalTerminal, true) +
 		buttonGap + toolbarButtonWidth(canvas, m.ImportMenu, true) +
 		buttonGap + toolbarButtonWidth(canvas, m.NewHost, true)
-	plan.condensed = labeled > layout.pageWidth-2*toolbarMargin
+	plan.condensed = labeled > layout.pageWidth-2*sectionHeaderInset
 	plan.connectWidth, plan.connectIcon = toolbarButtonLayout(canvas, connectLabel, 0, iconPlug, plan.condensed)
 	plan.localWidth, plan.localIcon = toolbarButtonLayout(canvas, m.LocalTerminal, iconTerminal, iconTerminal, plan.condensed)
 	plan.importWidth, plan.importIcon = toolbarButtonLayout(canvas, m.ImportMenu, iconDownload, iconDownload, plan.condensed)
@@ -2671,12 +2703,12 @@ func (state *State) declareHostsToolbar(width float32, plan hostsHeaderPlan) {
 		searchLeast = float32(140)
 	)
 	searchWidth := min(max(width*0.41, 330), 485)
-	ui.Row().Absolute().Left(hostsBodyMargin).Right(hostsBodyMargin).Top(hostsToolbarTop).Height(toolbarHeight).Items(ui.Center).Children(func() {
+	ui.Row().Absolute().Left(sectionHeaderInset).Right(sectionHeaderInset).Top(hostsToolbarTop).Height(toolbarHeight).Items(ui.Center).Children(func() {
 		if !plan.condensed {
-			titleWidth := ui.Canvas().TextWidthWeight(m.NavHosts, 21, gfx.WeightSemibold)
-			available := width - 2*hostsBodyMargin - plan.connectWidth - plan.localWidth - plan.importWidth - plan.newHostWidth - state.hostFiltersWidth() - 5*buttonGap - titleWidth - 20
+			titleWidth := ui.Canvas().TextWidthWeight(m.NavHosts, 20, gfx.WeightSemibold)
+			available := width - 2*sectionHeaderInset - plan.connectWidth - plan.localWidth - plan.importWidth - plan.newHostWidth - state.hostFiltersWidth() - 5*buttonGap - titleWidth - 20
 			if available >= 220 {
-				ui.Text(m.NavHosts).FontSize(21).Weight(gfx.WeightSemibold).Color(state.pal.text).Shrink(0).MarginRight(20)
+				ui.Text(m.NavHosts).FontSize(20).Weight(gfx.WeightSemibold).Color(state.pal.text).LineHeight(28).Shrink(0).MarginRight(20)
 				searchWidth = min(searchWidth, available)
 				ui.Spacer()
 			}
@@ -2730,7 +2762,7 @@ func (state *State) declareHostsToolbar(width float32, plan hostsHeaderPlan) {
 		b.newHost = state.declareButtonSized(hitAddHost, m.NewHost, plan.newHostIcon, true, false, true, toolbarFont, plan.condensed).Size(plan.newHostWidth, toolbarHeight)
 	})
 	if state.hostFiltersBelow(width) {
-		ui.Row().Absolute().Left(hostsBodyMargin).Right(hostsBodyMargin).Top(hostsToolbarTop + toolbarHeight + hostsBodyGap).Height(toolbarHeight).
+		ui.Row().Absolute().Left(sectionHeaderInset).Right(sectionHeaderInset).Top(hostsToolbarTop + toolbarHeight + hostsBodyGap).Height(toolbarHeight).
 			Children(func() { state.declareHostsFilters() })
 	}
 }
@@ -4931,10 +4963,8 @@ func (state *State) declareMoveHostGroupDialog() {
 	})
 }
 
-// The delete-a-group dialog's body is the two choice rows; a refusal notice,
-// when shown, adds its measured lines above them.
 const (
-	groupDeleteChoiceRows = float32(130)
+	groupDeleteChoiceRows = float32(130) // Fixed body height of the snippet group delete dialog.
 	groupDeleteNoticeLine = float32(20)
 	groupDeleteNoticeGap  = float32(4)
 )
@@ -4943,26 +4973,15 @@ const (
 // dialog: two radio choices for what happens to the hosts in it.
 func (state *State) declareHostGroupDeleteDialog() {
 	m := state.messages.HostGroupActions
-	body := groupDeleteChoiceRows
-	if state.dialogError != "" {
-		// The reason can name a host, so it may wrap: give it as many lines as its
-		// words take at the body's width, measured the way it is drawn.
-		probe := dialogContentRect(ui.Canvas(), *ui.PageTheme(), dialogViewport(), 480, "", body)
-		var scratch [8]string
-		lines := ui.Canvas().WrapLines(scratch[:0], state.dialogError, metrics.FontSizeS, gfx.WeightMedium, max(probe.Body.Width, 1), math.MaxInt32)
-		body += float32(len(lines))*groupDeleteNoticeLine + groupDeleteNoticeGap
-	}
-	layout := dialogContentRect(ui.Canvas(), *ui.PageTheme(), dialogViewport(), 480, "", body)
+	layout := dialogContentRect(ui.Canvas(), *ui.PageTheme(), dialogViewport(), 480, "", 0)
 	description := elide(ui.Canvas(), state.groupActions.path, ui.PageTheme().Metrics.FontSizeM, gfx.WeightRegular, layout.Header.Width)
-	viewport := dialogViewport()
-	height := dialogContentHeight(ui.Canvas(), *ui.PageTheme(), viewport, 480, description, body)
 	dialog := ui.Dialog(ui.DialogSpec{
-		Title: m.Delete, Description: description, Width: 480, Height: height, Layer: dialogLayer,
+		Title: m.Delete, Description: description, Width: 480, Layer: dialogLayer,
 		Scope: dialogScope, DismissID: hitMoveGroupDismiss, CloseID: hitMoveGroupClose, InitialFocusID: hitGroupDeleteParent,
 	})
 	dialog.Body(func() {
 		choices := state.groupDeleteChoices()
-		ui.Column().Fill().Children(func() {
+		ui.Column().FillWidth().Gap(groupDeleteNoticeGap).Children(func() {
 			// A deletion the parent group cannot take is refused, and the dialog
 			// is the only place that can say why: it stays open, so the reason
 			// goes here rather than into the status line behind the scrim.
@@ -4971,12 +4990,11 @@ func (state *State) declareHostGroupDeleteDialog() {
 					ui.Paragraph(state.dialogError, 0).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.danger).LineHeight(groupDeleteNoticeLine)
 				})
 			}
-			// The body's remaining 130 pixels are the two choices' rows, as the
-			// hand-painted group stretched them: a radio centres its circle and
-			// label in the row.
-			ui.RadioGroup().Fill().Children(func() {
-				ui.Radio(&state.groupActions.ungroup, false, choices[0], ui.WithID(hitGroupDeleteParent)).Grow(1)
-				ui.Radio(&state.groupActions.ungroup, true, choices[1], ui.WithID(hitGroupDeleteUngroup)).Grow(1)
+			// Keep the standard radio height. Center the group by its natural
+			// width, capped at the dialog body so long labels still elide.
+			ui.RadioGroup().MaxWidthPercent(100).Self(ui.Center).Children(func() {
+				ui.Radio(&state.groupActions.ungroup, false, choices[0], ui.WithID(hitGroupDeleteParent)).Justify(ui.Start)
+				ui.Radio(&state.groupActions.ungroup, true, choices[1], ui.WithID(hitGroupDeleteUngroup)).Justify(ui.Start)
 			})
 		})
 	})

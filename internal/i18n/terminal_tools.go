@@ -5,7 +5,6 @@ package i18n
 type ToolsMessages struct {
 	// Color schemes.
 	SchemeGroup             string
-	SchemeDescription       string
 	SchemeDefault           string
 	SchemeLookDark          string
 	SchemeLookLight         string
@@ -29,7 +28,6 @@ type ToolsMessages struct {
 	// Keyword highlighting.
 	HighlightGroup               string
 	HighlightEnabled             string
-	HighlightEnabledDescription  string
 	HighlightRules               string
 	HighlightAdd                 string
 	HighlightImport              string
@@ -88,13 +86,12 @@ type ToolsMessages struct {
 
 	// Snippets.
 	SnippetsTitle             string
+	SnippetDoubleClickHint    string
 	SnippetTip                string
 	SnippetPickerPlaceholder  string
 	SnippetPickerEmpty        string
 	SnippetPickerAdd          string
-	SnippetsPageDescription   string
 	SnippetEmpty              string
-	SnippetEmptySub           string
 	SnippetCountFmt           string
 	SnippetListScroll         string
 	SnippetColumnName         string
@@ -328,7 +325,6 @@ type ToolsMessages struct {
 	AutoLogRetention                string
 	AutoLogLimit                    string
 	AutoLogSegment                  string
-	AutoLogSegmentDescription       string
 	AutoLogKeep                     string
 	AutoLogKeepDescription          string
 	AutoLogDaysFmt                  string
@@ -336,7 +332,6 @@ type ToolsMessages struct {
 	AutoLogFull                     string
 	AutoLogSlow                     string
 	OutputLogTimeRow                string
-	OutputLogTimeDescription        string
 	OutputLogSeconds                string
 	OutputLogMilliseconds           string
 	GutterOff                       string
@@ -345,13 +340,11 @@ type ToolsMessages struct {
 	GutterBoth                      string
 	AIGutterHint                    string
 	IntenseRow                      string
-	IntenseDescription              string
 	IntenseBoth                     string
 	IntenseBright                   string
 	IntenseBold                     string
 	IntensePlain                    string
 	CursorRow                       string
-	CursorDescription               string
 	CursorThicknessRow              string
 	CursorThin                      string
 	CursorNormal                    string
@@ -376,11 +369,9 @@ type ToolsMessages struct {
 	CursorShapeBar                  string
 	CursorShapeUnderline            string
 	CursorProgramRow                string
-	CursorProgramDescription        string
 	ScrollbarLabel                  string
 	CopyOnSelectRow                 string
 	WordSeparatorsRow               string
-	WordSeparatorsDescription       string
 	WordSeparatorsPlaceholder       string
 	RightClickPasteRow              string
 	RightClickPasteDescription      string
@@ -388,26 +379,20 @@ type ToolsMessages struct {
 	MiddleClickPasteDescription     string
 	RightPasteShiftHint             string // shown under the row while right-click pastes
 	CtrlVPasteRow                   string
-	CtrlVPasteDescription           string
 	InputClickRow                   string
 	InputClickDescription           string
 	LinkDetectRow                   string
-	LinkDetectDescription           string
 	LinkPlainClickRow               string
 	LinkPlainClickDescription       string
 	BellRow                         string
-	BellDescription                 string
 	TabTitleConnection              string
 	TabTitleTerminal                string
 	TabTitleDirectory               string
 	TabTitleRow                     string
-	TabTitleDescription             string
 	LatencyRow                      string
-	LatencyDescription              string
 
 	// The terminal's font.
 	FontChoose              string
-	FontCurrentFmt          string
 	FontMissingFmt          string
 	FontPickerTitle         string
 	FontPickerPlaceholder   string
@@ -432,12 +417,16 @@ type ToolsMessages struct {
 	FontFallbackPickerTitle string
 
 	// Notifications.
-	NotifyRow         string
-	NotifyDescription string
+	NotifyRow             string
+	NotifyDescription     string
+	NotifyDockDescription string
+	NotifySystem          string
+	NotifyDock            string
 
 	// Pasting an image into a terminal on a server.
 	PasteImageRow           string
 	PasteImageDescription   string
+	PasteImageHint          string
 	PasteImageUploading     string
 	PasteImageDoneFmt       string // the path on the server
 	PasteImageFailedFmt     string // the reason
@@ -450,7 +439,6 @@ type ToolsMessages struct {
 
 	// Container default shell setting and context menu custom command dialog.
 	ContainerShellRow               string
-	ContainerShellDescription       string
 	ContainerShellAuto              string
 	ContainerShellCustom            string
 	ContainerShellCustomRow         string
@@ -735,7 +723,6 @@ type ToolsMessages struct {
 	CatFiles                                       string
 	FilesPanelAutoOpen                             string
 	FilesPinnedTab                                 string
-	FilesPinnedTabDescription                      string
 	FilesDirectoryTree                             string
 	FilesPreviewLimit                              string
 	FilesPreviewLimitDescription                   string
@@ -749,7 +736,6 @@ type ToolsMessages struct {
 	FilesOpenInMotty                               string
 	FilesOpenLocally                               string
 	FilesDoubleClickUpload                         string
-	FilesPathDescription                           string
 	FilesPathBreadcrumbs                           string
 	FilesPathLabel                                 string
 	FilesPathPlaceholder                           string
@@ -793,7 +779,6 @@ type ToolsMessages struct {
 	FilesSearchNoMatches            string
 	FilesRevealMissingFmt           string
 	FilesKeepTimes                  string
-	FilesKeepTimesDescription       string
 	FilesCompressFolders            string
 	FilesCompressFoldersDescription string
 	FilesFollow                     string
@@ -804,10 +789,10 @@ type ToolsMessages struct {
 	FilesLocateTerminalMissing      string
 	FilesTerminalFollow             string
 	FilesTerminalFollowDescription  string
+	FilesTerminalFollowHint         string
 	FilesTerminalFollowSkipped      string
 	FilesTerminalFollowUnsupported  string
 	FilesFollowSetup                string
-	FilesFollowSetupDescription     string
 	FilesFollowSetupCopy            string
 	FilesFollowSetupCopied          string
 	FilesEditor                     string
@@ -966,7 +951,6 @@ type ToolsMessages struct {
 	GeneralCloseTray                     string
 	GeneralCloseQuit                     string
 	GeneralKeepWindows                   string
-	GeneralKeepWindowsDescription        string
 	GeneralKeepWindowsKeep               string
 	GeneralKeepWindowsDiscard            string
 	GeneralKeepWindowsAsk                string
@@ -978,13 +962,11 @@ type ToolsMessages struct {
 	GeneralRelaunchRaise                 string
 	GeneralRelaunchNewWindow             string
 	GeneralUpdate                        string
-	GeneralUpdateDescription             string
 	GeneralUpdateCheck                   string
 	GeneralUpdateDirectRetry             string
 	GeneralUpdateDirectRetryNote         string
 	GeneralUpdateDownload                string
 	GeneralUpdateSource                  string
-	GeneralUpdateSourceDescription       string
 	GeneralUpdateSourceOfficial          string
 	GeneralUpdateSourceCNB               string
 	GeneralUpdateStartup                 string
@@ -1061,7 +1043,6 @@ type ToolsMessages struct {
 	ActionCopyFmt                        string
 	ActionDownloadFmt                    string
 	DiagnosticsRow                       string
-	DiagnosticsDescription               string
 	DiagnosticsExport                    string
 	DiagnosticsSaveTitle                 string
 	DiagnosticsSavedFmt                  string
@@ -1089,6 +1070,7 @@ type ToolsMessages struct {
 	BackupSaveTitle                      string
 	BackupSavedFmt                       string
 	BackupFailedFmt                      string
+	BackupPartialRestoreFmt              string
 	BackupRestoreTitle                   string
 	BackupRestoreDescription             string
 	BackupRestoreConfirm                 string
@@ -1103,6 +1085,14 @@ type ToolsMessages struct {
 	BackupErrVault                       string
 	BackupSecretsFailedFmt               string
 	SyncRow                              string
+	SyncAddServer                        string
+	SyncUseServer                        string
+	SyncEdit                             string
+	SyncStop                             string
+	SyncRemove                           string
+	SyncRemoveServer                     string
+	SyncRemoveServerFmt                  string
+	SyncTargetChanged                    string
 	SyncRowNone                          string
 	SyncRowFmt                           string
 	SyncConfigure                        string
@@ -1157,14 +1147,12 @@ type ToolsMessages struct {
 	SyncScopeHosts                       string
 	SyncScopeHostsDescription            string
 	SyncScopeSettings                    string
-	SyncScopeSettingsDescription         string
 	SyncScopeNotes                       string
 	SyncScopeNotesDescription            string
 	SyncScopeSnippets                    string
 	SyncScopeRoutes                      string
 	SyncScopeForwards                    string
 	SyncScopeWorkspaces                  string
-	SyncScopeWorkspacesDescription       string
 	SyncScopeCredentials                 string
 	SyncScopeCredentialsDescription      string
 	SyncScopeKeys                        string
@@ -1174,7 +1162,6 @@ type ToolsMessages struct {
 	SyncScopeRules                       string
 	SyncScopeRulesDescription            string
 	SyncScopeKnownHosts                  string
-	SyncScopeKnownHostsDescription       string
 	S3DialogTitle                        string
 	S3DialogDescription                  string
 	S3Endpoint                           string
@@ -1184,7 +1171,7 @@ type ToolsMessages struct {
 	S3PathStyle                          string
 	S3LoginTitle                         string
 	S3LoginDescription                   string
-	S3Next, S3Back, S3Stop               string
+	S3Next, S3Back                       string
 	S3AccessKey                          string
 	S3Secret                             string
 	S3ErrFields                          string
@@ -1225,7 +1212,6 @@ type ToolsMessages struct {
 	MenuGutterDate                       string
 	MenuGutterMillis                     string
 	MenuWordWrap                         string
-	WordWrapDescription                  string
 	MenuEncoding                         string
 	EncodingTipFmt                       string
 	StatusEncodingFmt                    string
@@ -1254,6 +1240,7 @@ type ToolsMessages struct {
 	RemoteTabCompose                     string
 	RemoteDockerContext                  string
 	RemoteDockerContextFmt               string
+	RemoteContainerRuntime               string
 	RemoteColConfig                      string
 	RemoteEmptyCompose                   string
 	RemoteConfirmDownTitle               string
@@ -1636,7 +1623,6 @@ type ToolsMessages struct {
 	BgPickerTitle                     string
 	BgEnabled                         string
 	BgHideApplication                 string
-	BgHideApplicationDescription      string
 	BgGlobal                          string
 	BgVisibility                      string
 	BgBlur                            string
@@ -1776,11 +1762,9 @@ type ToolsMessages struct {
 	// The file list's configurable columns and default download destination.
 	FilesDisplaySettings                 string
 	FilesColumns                         string
-	FilesColumnsDescription              string
 	FilesColumnsEnabledFmt               string
 	FilesColumnsCustomize                string
 	FilesColumnsTitle                    string
-	FilesColumnsHint                     string
 	FilesColumnDragFmt                   string
 	FilesColumnName                      string
 	FilesColumnSize                      string
@@ -1789,7 +1773,6 @@ type ToolsMessages struct {
 	FilesColumnsClose                    string
 	FilesDownloadDirectory               string
 	FilesDownloadByHostDate              string
-	FilesDownloadByHostDateDescription   string
 	FilesDownloadOrganizeFailedFmt       string
 	FilesResizeColumn                    string
 	FilesDownloadAskDescription          string
@@ -1799,7 +1782,6 @@ type ToolsMessages struct {
 	FilesReceiveQuiet                    string
 	FilesReceiveQuietDescription         string
 	FilesSZOverwrite                     string
-	FilesSZOverwriteDescription          string
 	FilesDropRZ                          string
 	FilesDropRZDescription               string
 	FilesDownloadChooseFailed            string
@@ -1808,18 +1790,18 @@ type ToolsMessages struct {
 	FilesDownloadAskSaved                string
 	FilesDownloadDirectoryUnavailableFmt string
 
-	FilesTransferAutoOpen                               string
-	FilesClearCompleted, FilesClearCompletedDescription string
+	FilesTransferAutoOpen string
+	FilesClearCompleted   string
 
-	FilesPanelGroup                               string
-	FilesDefaultSort, FilesDefaultSortDescription string
-	FilesSortName                                 string
-	FilesSortCreatedDesc                          string
-	FilesSortCreatedAsc                           string
-	FilesSortModifiedDesc                         string
-	FilesSortModifiedAsc                          string
-	FilesSortSizeAsc                              string
-	FilesSortSizeDesc                             string
-	FilesWindowGroup                              string
-	FilesCommonGroup                              string
+	FilesPanelGroup       string
+	FilesDefaultSort      string
+	FilesSortName         string
+	FilesSortCreatedDesc  string
+	FilesSortCreatedAsc   string
+	FilesSortModifiedDesc string
+	FilesSortModifiedAsc  string
+	FilesSortSizeAsc      string
+	FilesSortSizeDesc     string
+	FilesWindowGroup      string
+	FilesCommonGroup      string
 }
